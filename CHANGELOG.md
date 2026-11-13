@@ -34,36 +34,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rename any `[metrics]` key built on the old form, such as `1e-05` for `0.00001`.
 - Give each target every run position, and every predecessor, equally often when a comparison has
   three or more targets.
-- Open every plain-mode `supervise` progress line with the time elapsed since launch.
 
 ### Fixed
 
-- Fail a bench run whose stdout overran the capture cap instead of parsing the cut-off output, and
-  mark any overrun stream as truncated.
+- Fail a bench run whose stdout overran the capture cap or whose stdin payload could not be written,
+  and mark any overrun stream as truncated.
 - Stop the quantized-readings warning from firing on finely spaced readings that repeat, and correct
   the `resolution` it advises.
-- Trace commands and export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let
-  `gymrat export --endpoint` override it, and fail the export when spans are dropped.
-- Keep the records another command appends out of a command's trace span.
+- Trace commands when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, and keep the records another
+  command appends out of a command's trace span.
+- Export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let `gymrat export --endpoint`
+  override it, and fail the export when spans are dropped.
 - Refuse `iterate` once the supervised deadline has passed, and refuse `iterate` and `probe` typed in
   a shell for as long as `supervise` holds its lock.
 - Report an oversized integer in `mitata` or `tinybench` output as an adapter error instead of
   crashing.
-- Let a termination signal end a hung git read or worktree creation.
+- Let a termination signal end a hung git read or worktree creation, and report a worktree removal
+  or prune it interrupts instead of losing it.
 - Copy working-tree renames in `gymrat sync`, and refuse a git path outside the worktree instead of
   writing or removing a file elsewhere on disk.
 - Write files atomically under a umask that strips owner-write and on filesystems without hard
   links, instead of failing.
-- Report a worktree removal or prune that a termination signal interrupts, instead of losing it.
-- Print times under 100 ns and unitless values below 100 with three significant figures, so a
-  median below 1 no longer reads 0.
-- Refuse `gymrat init` when a file sits where one of its directories belongs, and name the config
-  file `gymrat doctor` read in its runbook hint.
+- Print small times and unitless values with three significant figures, so a median below 1 no
+  longer reads 0.
+- Refuse `gymrat init` when a file sits where one of its directories belongs, and keep a file that
+  appears while it runs instead of overwriting it.
 - Drop `null` defaults the published log schemas' own property types reject.
 - Exit with git's own error from `measure`, `compare` and `probe` when git cannot resolve the
   repository, instead of silently dropping the budget trailer and over-budget warning.
-- Fail a bench run whose stdin payload could not be written, instead of reporting a normal run.
-- Keep a file that appears while `gymrat init` runs, instead of overwriting it.
 - Keep a failed `start`'s new workspace and session log instead of restoring the closed session's
   log over them, and warn when removing a stale session worktree fails.
 - End a single-kind comparison with no gating metrics on that kind's geometric mean, instead of
@@ -256,8 +254,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Refuse to launch `supervise` when a stop condition is already met.
-- Downgrade launch refusals to a warning when `--force` is passed.
+- Refuse to launch `supervise` when a stop condition is already met, and downgrade every launch
+  refusal to a warning when `--force` is passed.
 - Open the session and record the baseline in `supervise` before the agent starts.
 
 ### Fixed
@@ -272,12 +270,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sessions.
 - Add `supervise --effort <level>` to set the agent's reasoning effort, overriding the configured
   level.
-- Print a time-left line from `iterate`, `keep`, `discard`, `measure`, `compare`, `status`, and
-  `sync` when a supervised session has a wall-clock cap active.
-- Add a top-level `budget` object to the JSON output of `iterate`, `keep`, `discard`, `measure`,
-  `compare`, and `status`.
-- Add elapsed duration to baseline records and iteration records.
-- Add a fingerprint of the experiment worktree at measurement time to iteration records.
+- Report the time left on a supervised session's wall-clock cap from each measuring and session
+  command, as a text line and a top-level `budget` object in JSON output.
+- Add elapsed duration to baseline and iteration records, and a fingerprint of the experiment
+  worktree at measurement time to iteration records.
 
 ### Changed
 
@@ -362,9 +358,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- Remove the interactive wizard prompts in `gymrat init` and the `--adapter`, `--checks`,
-  `--stop-target`, `--stop-max-iterations`, `--primary`, `--runbook PATH`, and `--yes` flags.
-- Remove `gymrat doctor --no-bench` and the smoke benchmark run it used to skip.
+- **Breaking:** Remove the interactive wizard prompts in `gymrat init` and the `--adapter`,
+  `--checks`, `--stop-target`, `--stop-max-iterations`, `--primary`, `--runbook PATH`, and `--yes`
+  flags; set those values in `gymrat.toml` instead, and drop `--yes`.
+- **Breaking:** Remove `gymrat doctor --no-bench` and the smoke benchmark run it used to skip; drop
+  the flag from scripts.
 
 ## [0.11.0] - 2026-08-25
 
