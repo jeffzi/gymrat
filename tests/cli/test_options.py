@@ -34,16 +34,20 @@ from tests.cli._runner import (
 def test_parse_positional_when_value_given_does_label_only_the_text_before_the_first_equals(
     positional: str, expected: TargetSpec
 ):
-    assert parse_positional(positional) == expected
+    assert parse_positional(positional, "TARGET") == expected
 
 
 @pytest.mark.parametrize(
     "positional",
     [pytest.param("=HEAD", id="empty-label"), pytest.param("HEAD=", id="empty-target")],
 )
-def test_parse_positional_when_a_side_of_the_equals_is_empty_does_reject(positional: str):
-    with pytest.raises(typer.BadParameter):
-        parse_positional(positional)
+def test_parse_positional_when_a_side_of_the_equals_is_empty_does_reject_naming_the_positional(
+    positional: str,
+):
+    with pytest.raises(typer.BadParameter) as rejection:
+        parse_positional(positional, "BASELINE")
+
+    assert "BASELINE" in rejection.value.format_message()
 
 
 # ---------------------------------------------------------------------------
@@ -131,3 +135,29 @@ def test_cli_option_when_invalid_does_name_the_bound_on_stderr(argv: list[str], 
     result = runner.invoke(app, argv)
 
     assert named in unwrap_panel(result.stderr)
+
+
+# ---------------------------------------------------------------------------
+# invalid positionals through the CLI
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "named"),
+    [
+        pytest.param(["compare", "=main", "feature"], "BASELINE", id="compare-baseline"),
+        pytest.param(
+            ["compare", "main", "feature", "fast="], "CANDIDATES", id="compare-later-candidate"
+        ),
+        pytest.param(["measure", "=main"], "TARGET", id="measure-target"),
+    ],
+)
+@pytest.mark.usefixtures("_in_non_repo")
+def test_cli_positional_when_a_side_of_the_equals_is_empty_does_exit_two_naming_it_on_stderr(
+    argv: list[str], named: str
+):
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 2
+    # The usage line carries the bare name too; only the rejection quotes it.
+    assert f"'{named}'" in unwrap_panel(result.stderr)

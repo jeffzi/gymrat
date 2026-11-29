@@ -138,5 +138,8 @@
     "xdist",
     "xhigh"
   ],
-  "useGitignore": true
+  "useGitignore": true,
+  "ignorePaths": [
+    "uv.lock"
+  ]
 }

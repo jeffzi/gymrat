@@ -82,12 +82,14 @@ VERDICT_GLOSSES: dict[DisplayClass, str] = {cls: cls.replace("-", " ") for cls i
 Used in the verdict tally and as the delta cell of an unstable verdict.
 """
 
-QUIET_VERDICTS: frozenset[DisplayClass] = frozenset({
-    "within-noise",
-    "identical",
-    "inconclusive",
-    "unstable",
-})
+QUIET_VERDICTS: frozenset[DisplayClass] = frozenset(
+    {
+        "within-noise",
+        "identical",
+        "inconclusive",
+        "unstable",
+    }
+)
 """The display classes that report no real change.
 
 A metric row draws a quiet verdict's delta in the verdict color, and a geomean whose metrics are

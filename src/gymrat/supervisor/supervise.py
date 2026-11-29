@@ -374,7 +374,8 @@ class _Supervision:
         self._end_scan = EndConditionScan(
             config.context.config, session_jsonl_path(config.context.root)
         )
-        self._guards: GuardState
+        # run() replaces this with the count of the launch records before any turn is classified.
+        self._guards = GuardState(initial_record_count=0)
         self._reply_outstanding = False
         self._tasks: dict[_TaskSlot, asyncio.Task[None]] = {}
         self._last_cost_usd = 0.0

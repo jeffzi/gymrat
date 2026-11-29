@@ -57,10 +57,12 @@ def test_supervise_when_tracing_enabled_does_export_the_session_and_run_spans_on
     with memory_tracing(SESSION_ID) as exporter:
         run()
 
-    assert Counter(s.name for s in exporter.get_finished_spans()) == Counter([
-        RUN_SPAN,
-        SESSION_SPAN,
-    ])
+    assert Counter(s.name for s in exporter.get_finished_spans()) == Counter(
+        [
+            RUN_SPAN,
+            SESSION_SPAN,
+        ]
+    )
     assert [r for r in caplog.records if r.name == "opentelemetry.sdk.trace"] == []
 
 

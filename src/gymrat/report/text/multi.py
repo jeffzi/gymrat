@@ -93,9 +93,9 @@ def _measure_columns(
         for index in range(candidate_count)
     ]
     col_verdicts = [
-        verdict_widths([
-            v.parts for row in ordered if (v := row.candidates[index].verdict) is not None
-        ])
+        verdict_widths(
+            [v.parts for row in ordered if (v := row.candidates[index].verdict) is not None]
+        )
         for index in range(candidate_count)
     ]
     return _ColumnFields(values=col_values, verdicts=col_verdicts)

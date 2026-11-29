@@ -204,11 +204,13 @@ def collapse_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
-UNICODE_LINE_BREAKS = str.maketrans({
-    "\N{NEXT LINE}": "\\u0085",
-    "\N{LINE SEPARATOR}": "\\u2028",
-    "\N{PARAGRAPH SEPARATOR}": "\\u2029",
-})
+UNICODE_LINE_BREAKS = str.maketrans(
+    {
+        "\N{NEXT LINE}": "\\u0085",
+        "\N{LINE SEPARATOR}": "\\u2028",
+        "\N{PARAGRAPH SEPARATOR}": "\\u2029",
+    }
+)
 """Translation table for the non-ASCII characters ``str.splitlines`` breaks on.
 
 Inside a JSON document they occur only within strings, so translating a

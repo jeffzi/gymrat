@@ -198,8 +198,9 @@ class HeldReaper:
             self._hold(pid)
         return os.waitpid(pid, options)
 
+    _P_PID: ClassVar[int] = getattr(os, "P_PID", 0)
+
     if _os_waitid is not None:
-        _P_PID: ClassVar[int] = getattr(os, "P_PID", 0)
 
         def waitid(
             self,

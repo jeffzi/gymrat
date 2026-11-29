@@ -73,10 +73,12 @@ def replay_session(
         if (run := _parse_one_supervisor_log(log_path, session_id)) is not None
     ]
 
-    latest_at = max([
-        *(rec.at for rec in records),
-        *(run.last_at for run in runs),
-    ])
+    latest_at = max(
+        [
+            *(rec.at for rec in records),
+            *(run.last_at for run in runs),
+        ]
+    )
 
     session_span = start_session_span(
         session_id, branch=first_record.branch, start_time=first_record.at

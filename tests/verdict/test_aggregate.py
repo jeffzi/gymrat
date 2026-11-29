@@ -138,20 +138,22 @@ def test_compute_geomean_when_unstable_delta_nan_does_report_unstable_over_undef
 def test_compute_geomean_when_exact_metric_beside_noisy_one_does_add_no_noise_to_band():
     # An exact verdict carries no noise figure, but it is judged, so the geomean
     # takes it and the band halves the noisy metric's noise across both.
-    verdicts, meta = build_inputs([
-        MetricSpec(name="metric1", verdict=exact_verdict(delta=-50.0, n=4)),
-        MetricSpec(
-            name="metric2",
-            verdict=band_verdict(
-                verdict="improved",
-                usable_n=4,
-                noise_pct=6.0,
-                noise_abs=3.0,
-                delta=-50.0,
-                n=4,
+    verdicts, meta = build_inputs(
+        [
+            MetricSpec(name="metric1", verdict=exact_verdict(delta=-50.0, n=4)),
+            MetricSpec(
+                name="metric2",
+                verdict=band_verdict(
+                    verdict="improved",
+                    usable_n=4,
+                    noise_pct=6.0,
+                    noise_abs=3.0,
+                    delta=-50.0,
+                    n=4,
+                ),
             ),
-        ),
-    ])
+        ]
+    )
 
     result = compute_geomean(verdicts, meta)
 

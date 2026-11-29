@@ -6,7 +6,7 @@ them. It sits below :mod:`gymrat.cli.exit` and must never import it.
 """
 
 import sys
-from typing import override
+from typing import ClassVar, override
 
 from rich.console import Console, HighlighterType, JustifyMethod, OverflowMethod
 from rich.style import Style
@@ -19,7 +19,7 @@ from gymrat.utils import is_broken_pipe, point_stream_at_devnull, stream_color_f
 class _DebugState:
     """Holds the global ``--debug`` flag without reaching for a ``global`` statement."""
 
-    enabled: bool = False
+    enabled: ClassVar[bool] = False
 
 
 def set_debug_mode(*, enabled: bool) -> None:
@@ -40,7 +40,7 @@ class _ColorState:
     shares a single truth.
     """
 
-    override: bool | None = None
+    override: ClassVar[bool | None] = None
 
 
 def set_color_override(*, override: bool | None) -> None:

@@ -46,23 +46,25 @@ from tests.loop._settle import start_with
 #: pytest's untruncated assertion output; the last four are the Windows
 #: process set a child Python, ``expanduser``, ``shell=True`` and
 #: ``shutil.which`` need.
-BASELINE_ENV_NAMES = frozenset({
-    "PATH",
-    "HOME",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "USER",
-    "LOGNAME",
-    "SHELL",
-    "VIRTUAL_ENV",
-    "PYTHONPATH",
-    "CI",
-    "SYSTEMROOT",
-    "USERPROFILE",
-    "PATHEXT",
-    "COMSPEC",
-})
+BASELINE_ENV_NAMES = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "VIRTUAL_ENV",
+        "PYTHONPATH",
+        "CI",
+        "SYSTEMROOT",
+        "USERPROFILE",
+        "PATHEXT",
+        "COMSPEC",
+    }
+)
 
 #: Prefixes of inherited names kept alongside ``BASELINE_ENV_NAMES``: uv's
 #: own settings, pytest's and its plugins' (xdist marks its workers with

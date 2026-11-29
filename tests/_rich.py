@@ -83,7 +83,6 @@ class Clock[T: (int, float)]:
         Args:
             amount: How far to move ``now`` forward.
         """
-        # pyrefly: ignore[unsupported-operation] -- T is int or float, and each adds to itself
         self.now += amount
 
 

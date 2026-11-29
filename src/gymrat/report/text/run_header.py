@@ -34,13 +34,15 @@ def run_header(
     Returns:
         The header parts joined into one markup line.
     """
-    return join_header_parts([
-        markup(f"gymrat {command}", "bold"),
-        target,
-        escape(samples),
-        f"adapter: {escape(adapter)}",
-        *extra,
-    ])
+    return join_header_parts(
+        [
+            markup(f"gymrat {command}", "bold"),
+            target,
+            escape(samples),
+            f"adapter: {escape(adapter)}",
+            *extra,
+        ]
+    )
 
 
 def target_run_header(

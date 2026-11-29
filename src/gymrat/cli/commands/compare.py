@@ -28,11 +28,11 @@ from gymrat.cli.options import (
     DebugOption,
     FormatOption,
     OutputFormat,
-    PositionalParamType,
     PrepareOption,
     SamplesOption,
     TimeoutOption,
     parse_fail_on,
+    parse_positional,
 )
 from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
@@ -52,19 +52,13 @@ from gymrat.sampling import RunOptions, TargetSpec
 from gymrat.utils import warn_to_stderr
 
 _BaselineArgument = Annotated[
-    TargetSpec,
-    typer.Argument(
-        click_type=PositionalParamType(),
-        metavar="BASELINE",
-        help="[label=]<ref|dir> to measure against",
-    ),
+    str,
+    typer.Argument(metavar="BASELINE", help=r"\[label=]<ref|dir> to measure against"),
 ]
 _CandidatesArgument = Annotated[
-    list[TargetSpec],
+    list[str],
     typer.Argument(
-        click_type=PositionalParamType(),
-        metavar="CANDIDATES...",
-        help="[label=]<ref|dir>, each judged against the baseline",
+        metavar="CANDIDATES", help=r"\[label=]<ref|dir>, each judged against the baseline"
     ),
 ]
 _VerboseOption = Annotated[
@@ -201,6 +195,8 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
 ) -> None:
     """Run each candidate against the baseline and exit non-zero when --fail-on fires."""
     apply_command_flags(debug=debug, color=color)
+    baseline_spec = parse_positional(baseline, "BASELINE")
+    candidate_specs = [parse_positional(candidate, "CANDIDATES") for candidate in candidates]
     flags = CompareFlags(
         bench=bench,
         prepare=prepare,
@@ -217,13 +213,13 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         warn_duration_over_budget(halve=False)
         trace_args = config_trace_args(
             flags,
-            baseline=baseline.display_label,
-            candidates=[spec.display_label for spec in candidates],
+            baseline=baseline_spec.display_label,
+            candidates=[spec.display_label for spec in candidate_specs],
             fail_on=_serialize_fail_on(flags.fail_on) or None,
         )
 
         async def body(trace: CommandTrace) -> tuple[ComparisonResult, bool]:
-            comparison = await _compare_body(flags, baseline, candidates)
+            comparison = await _compare_body(flags, baseline_spec, candidate_specs)
             warn_empty_geomean_gates(flags.fail_on, comparison)
             gate_tripped = should_fail_gate(flags.fail_on, comparison)
             if gate_tripped:

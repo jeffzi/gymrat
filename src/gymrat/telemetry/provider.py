@@ -201,10 +201,12 @@ def configure_tracing(
     except ImportError:
         return False
 
-    resource = Resource.create({
-        "service.name": "gymrat",
-        "service.version": importlib.metadata.version("gymrat"),
-    })
+    resource = Resource.create(
+        {
+            "service.name": "gymrat",
+            "service.version": importlib.metadata.version("gymrat"),
+        }
+    )
 
     id_generator = _deterministic_id_generator(trace_id_of(session_id))
     provider = _TracerProvider(resource=resource, id_generator=id_generator)

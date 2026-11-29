@@ -122,10 +122,12 @@ def test_parse_when_metric_name_holds_line_terminator_does_skip_run_with_one_lin
 def test_parse_when_skip_warning_names_alias_holding_line_terminator_does_escape_it(
     fields: dict[str, Any],
 ):
-    stdout = build_stdout([
-        {"alias": _LINE_TERMINATOR_ALIAS, **fields},
-        VALID_BENCHMARK,
-    ])
+    stdout = build_stdout(
+        [
+            {"alias": _LINE_TERMINATOR_ALIAS, **fields},
+            VALID_BENCHMARK,
+        ]
+    )
     warnings: list[str] = []
 
     mitata_adapter.parse(stdout, warnings.append)
@@ -158,10 +160,12 @@ def test_parse_when_metric_prefix_contains_hash_does_raise_adapter_error():
 # here the empty segment arrives through a substituted argument, proving the adapter
 # checks the prefix after substitution.
 def test_parse_when_metric_name_has_empty_path_segment_does_skip_run_with_one_warning():
-    stdout = build_stdout([
-        benchmark("op/$v", args={"v": "a//b"}, stats={"p50": 42, "heap": {"avg": 7}}),
-        VALID_BENCHMARK,
-    ])
+    stdout = build_stdout(
+        [
+            benchmark("op/$v", args={"v": "a//b"}, stats={"p50": 42, "heap": {"avg": 7}}),
+            VALID_BENCHMARK,
+        ]
+    )
     warnings: list[str] = []
 
     result = mitata_adapter.parse(stdout, warnings.append)
@@ -247,12 +251,14 @@ def test_parse_when_heap_is_malformed_does_keep_time_metric_with_one_warning(hea
 
 
 def test_parse_when_run_has_error_field_does_skip_only_the_errored_run_with_one_warning():
-    stdout = build_stdout([
-        {
-            "alias": "test",
-            "runs": [{"args": {}, "error": "boom"}, {"args": {}, "stats": {"p50": 20}}],
-        }
-    ])
+    stdout = build_stdout(
+        [
+            {
+                "alias": "test",
+                "runs": [{"args": {}, "error": "boom"}, {"args": {}, "stats": {"p50": 20}}],
+            }
+        ]
+    )
     warnings: list[str] = []
 
     result = mitata_adapter.parse(stdout, warnings.append)
@@ -263,11 +269,13 @@ def test_parse_when_run_has_error_field_does_skip_only_the_errored_run_with_one_
 
 
 def test_parse_when_error_field_is_null_does_process_run_normally():
-    stdout = build_stdout([
-        {
-            "alias": "test",
-            "runs": [{"args": {}, "error": None, "stats": {"p50": 10}}],
-        }
-    ])
+    stdout = build_stdout(
+        [
+            {
+                "alias": "test",
+                "runs": [{"args": {}, "error": None, "stats": {"p50": 10}}],
+            }
+        ]
+    )
 
     assert mitata_adapter.parse(stdout) == {f"test{TIME_SUFFIX}": 10}
