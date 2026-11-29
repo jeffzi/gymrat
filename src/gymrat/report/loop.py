@@ -222,10 +222,12 @@ def format_verdict_block(
     # The delta renders blank when the ratio had no value, so the parts are
     # joined rather than interpolated: a blank between a space and the separator
     # would read as a gap.
-    verdict_line = join_header_parts([
-        f"primary:{_format_primary_delta(primary.delta_pct)}",
-        f"verdict: {verdict}",
-    ])
+    verdict_line = join_header_parts(
+        [
+            f"primary:{_format_primary_delta(primary.delta_pct)}",
+            f"verdict: {verdict}",
+        ]
+    )
     lines = [_format_rerun_line(rerun) for rerun in reruns]
     lines.append(verdict_line)
     if target_reached and outcome != "regressed":
@@ -354,11 +356,13 @@ def format_status_header(session: SessionRecord) -> list[str]:
     """
     baseline = format_baseline_ref(session.baseline)
     return [
-        join_header_parts([
-            markup(f"session {session.session_id}", "bold"),
-            f"baseline {escape(baseline)}",
-            f"adapter {escape(session.config.adapter)}",
-        ]),
+        join_header_parts(
+            [
+                markup(f"session {session.session_id}", "bold"),
+                f"baseline {escape(baseline)}",
+                f"adapter {escape(session.config.adapter)}",
+            ]
+        ),
         f"branch {escape(session.branch)}",
         f"experiment worktree {escape(session.worktrees.experiment)}",
         f"baseline worktree {escape(session.worktrees.baseline)}",
@@ -411,11 +415,13 @@ def format_status_iteration(iteration: StatusIteration) -> str:
     glyph = markup(
         GLYPHS[OUTCOME_DISPLAY_CLASSES[iteration.outcome]], _OUTCOME_STYLES[iteration.outcome]
     )
-    return join_header_parts([
-        f"iteration {iteration.seq}",
-        f"{glyph}{_format_primary_delta(iteration.delta_pct)}",
-        format_status_settle(iteration.settle),
-    ])
+    return join_header_parts(
+        [
+            f"iteration {iteration.seq}",
+            f"{glyph}{_format_primary_delta(iteration.delta_pct)}",
+            format_status_settle(iteration.settle),
+        ]
+    )
 
 
 def format_status_baseline(record: BaselineRecord) -> str:
@@ -466,11 +472,13 @@ def format_status_footer(summary: StatusSummary) -> list[str]:
     Returns:
         The totals line, and the stop-progress line when configured.
     """
-    totals = join_header_parts([
-        pluralize(summary.iteration_count, "iteration"),
-        f"{summary.keep_count} kept",
-        f"{summary.discard_count} discarded",
-    ])
+    totals = join_header_parts(
+        [
+            pluralize(summary.iteration_count, "iteration"),
+            f"{summary.keep_count} kept",
+            f"{summary.discard_count} discarded",
+        ]
+    )
     stop = _format_stop_state(summary)
     return [totals] if stop is None else [totals, stop]
 
@@ -493,11 +501,13 @@ def format_status_finalized(finalized: FinalizeRecord) -> str:
     Returns:
         A single rich-markup line naming the branch and short commit.
     """
-    return join_header_parts([
-        markup("finalized", "bold"),
-        f"branch {escape(finalized.branch)}",
-        f"commit {finalized.commit[:SHORT_SHA_LENGTH]}",
-    ])
+    return join_header_parts(
+        [
+            markup("finalized", "bold"),
+            f"branch {escape(finalized.branch)}",
+            f"commit {finalized.commit[:SHORT_SHA_LENGTH]}",
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------

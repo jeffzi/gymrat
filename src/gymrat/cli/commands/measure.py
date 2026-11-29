@@ -24,10 +24,10 @@ from gymrat.cli.options import (
     DebugOption,
     FormatOption,
     OutputFormat,
-    PositionalParamType,
     PrepareOption,
     SamplesOption,
     TimeoutOption,
+    parse_positional,
 )
 from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import with_repo_lock
@@ -42,11 +42,10 @@ from gymrat.session.store import RequiredSession, append_record, require_open_se
 from gymrat.utils import write_and_flush
 
 _TargetArgument = Annotated[
-    TargetSpec | None,
+    str | None,
     typer.Argument(
-        click_type=PositionalParamType(),
-        metavar="[TARGET]",
-        help="[label=]<ref|dir> to measure; defaults to the current directory",
+        metavar="TARGET",
+        help=r"\[label=]<ref|dir> to measure; defaults to the current directory",
     ),
 ]
 _RecordOption = Annotated[
@@ -104,7 +103,9 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
 ) -> None:
     """Measure one revision or directory on its own, with nothing to compare it to."""
     apply_command_flags(debug=debug, color=color)
-    resolved_target = target if target is not None else TargetSpec(label=None, target=".")
+    resolved_target = (
+        TargetSpec(label=None, target=".") if target is None else parse_positional(target, "TARGET")
+    )
     flags = MeasureFlags(
         bench=bench,
         prepare=prepare,

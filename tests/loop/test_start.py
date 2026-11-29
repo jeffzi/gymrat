@@ -446,10 +446,12 @@ def test_start_session_when_the_log_cannot_be_read_back_after_the_failure_does_k
         start_session(repo, "main", CONFIG, warn=warnings.append)
 
     assert len(session_branches(repo)) == 1
-    assert sorted(list_worktree_dirs(repo, include_main=False)) == sorted([
-        experiment_worktree_dir(repo),
-        baseline_worktree_dir(repo),
-    ])
+    assert sorted(list_worktree_dirs(repo, include_main=False)) == sorted(
+        [
+            experiment_worktree_dir(repo),
+            baseline_worktree_dir(repo),
+        ]
+    )
     assert any(str(log) in warning for warning in warnings), warnings
 
 

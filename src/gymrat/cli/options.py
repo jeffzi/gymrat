@@ -20,16 +20,22 @@ from gymrat.utils import ASCII_DECIMAL_PATTERN, is_positive_integer, parse_bound
 _GEOMEAN_CONDITION_RE = re.compile(rf"geomean:(-?{ASCII_DECIMAL_PATTERN})")
 
 
-def parse_positional(positional: str) -> TargetSpec:
+def parse_positional(positional: str, name: str) -> TargetSpec:
     """Parse the ``label=target`` syntax of a positional, splitting on the first ``=`` only.
 
     A target containing its own ``=`` survives intact — ``a=b=c`` parses to label
     ``a``, target ``b=c``. An empty half is always a typo, so each raises its own
     usage error rather than resolving to a silent default.
 
+    Commands declare these positionals as plain text and call this before any
+    work starts: typer labels a positional in the help by its annotated type,
+    so a parsed one would show ``TargetSpec`` there.
+
     Args:
         positional: The raw positional argument in ``label=target`` or bare
             ``target`` form.
+        name: The positional's name as the usage line shows it, which the
+            usage error points at.
 
     Returns:
         The parsed label and target.
@@ -46,41 +52,12 @@ def parse_positional(positional: str) -> TargetSpec:
             'the label before "=" is empty; '
             'write the positional as "label=<ref|dir>" or drop the "=".'
         )
-        raise typer.BadParameter(message)
+        raise typer.BadParameter(message, param_hint=[name])
     if target == "":
         message = 'the target is empty; write the positional as "[label=]<ref|dir>".'
-        raise typer.BadParameter(message)
+        raise typer.BadParameter(message, param_hint=[name])
 
     return TargetSpec(label=label, target=target)
-
-
-class PositionalParamType:
-    """Typer parser for ``[label=]<ref|dir>`` positional arguments.
-
-    Wraps :func:`parse_positional` in a callable whose ``__name__`` typer
-    renders as the help panel's type column, so it reads ``<ref|dir>`` instead
-    of the parser function name. It deliberately has no ``click.ParamType``
-    base: typer bundles its own click, so a real-click usage error raised here
-    would escape typer's handling and exit 1 instead of 2.
-    """
-
-    __name__ = "ref|dir"
-
-    def __call__(self, value: str | TargetSpec) -> TargetSpec:
-        """Parse ``value`` into a target, passing an already-parsed one through.
-
-        Args:
-            value: The raw positional, or a target typer already converted.
-
-        Returns:
-            The parsed label and target.
-
-        Raises:
-            typer.BadParameter: When the label or target half is empty.
-        """
-        if isinstance(value, TargetSpec):
-            return value
-        return parse_positional(value)
 
 
 def parse_positive_int(value: str, maximum: int) -> int:

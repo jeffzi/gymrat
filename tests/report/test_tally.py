@@ -39,10 +39,12 @@ if TYPE_CHECKING:
 
 
 _TWO_CANDIDATES: MetricComparisons = {
-    "decode/time": shared_baseline_metric([
-        permutation_candidate(verdict="improved", delta=-10, median=90),
-        permutation_candidate(verdict="regressed", delta=8, median=108),
-    ]),
+    "decode/time": shared_baseline_metric(
+        [
+            permutation_candidate(verdict="improved", delta=-10, median=90),
+            permutation_candidate(verdict="regressed", delta=8, median=108),
+        ]
+    ),
 }
 
 

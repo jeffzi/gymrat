@@ -105,12 +105,14 @@ async def test_supervise_when_injected_turn_end_arrives_while_reply_outstanding_
     # via EmitStep (not TurnEndStep) so the mock does not block waiting for
     # send/end — the supervisor ignores it because reply is outstanding.
     # Then the agent turn end arrives, clears outstanding, classifies, stop → end.
-    driver = create_mock_driver([
-        TurnEndStep(cost_usd=0.01, origin="agent"),
-        emit_turn_end(origin="injected"),
-        append_step(root, stop_record()),
-        TurnEndStep(cost_usd=0.01, origin="agent"),
-    ])
+    driver = create_mock_driver(
+        [
+            TurnEndStep(cost_usd=0.01, origin="agent"),
+            emit_turn_end(origin="injected"),
+            append_step(root, stop_record()),
+            TurnEndStep(cost_usd=0.01, origin="agent"),
+        ]
+    )
     probe = collecting_observer()
 
     result = await run_supervised(root, driver, observer=probe.observer)
@@ -167,14 +169,16 @@ async def test_supervise_when_turn_end_arrives_while_waiting_on_the_lock_does_fo
         await lock.release()
         await watch.until(lambda seen: "replied" in seen or "ended" in seen)
 
-    driver = create_mock_driver([
-        emit_turn_end(),
-        ActionStep(action=lambda: watch.until(lambda seen: "waiting" in seen)),
-        emit_turn_end(),
-        ActionStep(action=release_lock),
-        append_step(root, stop_record(), delay_ms=200),
-        TurnEndStep(cost_usd=0.01),
-    ])
+    driver = create_mock_driver(
+        [
+            emit_turn_end(),
+            ActionStep(action=lambda: watch.until(lambda seen: "waiting" in seen)),
+            emit_turn_end(),
+            ActionStep(action=release_lock),
+            append_step(root, stop_record(), delay_ms=200),
+            TurnEndStep(cost_usd=0.01),
+        ]
+    )
 
     result = await run_supervised(
         root, driver, observer=watch, settle_window_ms=50, is_lock_held=lock.is_held
@@ -219,14 +223,16 @@ async def test_supervise_when_lock_retaken_during_the_poll_settle_does_wait_agai
             return False
         return lock.is_held()
 
-    driver = create_mock_driver([
-        emit_turn_end(),
-        ActionStep(action=lambda: watch.until(lambda seen: seen.count("waiting") == 2)),
-        *agent_steps,
-        ActionStep(action=lock.release),
-        append_step(root, stop_record(), delay_ms=200),
-        TurnEndStep(cost_usd=0.01),
-    ])
+    driver = create_mock_driver(
+        [
+            emit_turn_end(),
+            ActionStep(action=lambda: watch.until(lambda seen: seen.count("waiting") == 2)),
+            *agent_steps,
+            ActionStep(action=lock.release),
+            append_step(root, stop_record(), delay_ms=200),
+            TurnEndStep(cost_usd=0.01),
+        ]
+    )
 
     async with asyncio.timeout(FOLLOW_UP_TIMEOUT_S):
         result = await run_supervised(
@@ -264,13 +270,15 @@ async def test_supervise_when_agent_acts_while_a_reply_is_pending_does_cancel_it
     # pending reply the activity failed to cancel would fire in between and send text.
     lock = LockSwitch(held=lock_starts_held)
     probe = collecting_observer()
-    driver = create_mock_driver([
-        emit_turn_end(),
-        EmitStep(emit=TextDeltaEvent(at=now_ns(), chunk="typing"), delay_ms=delay_ms),
-        ActionStep(action=lock.release),
-        append_step(root, stop_record(), delay_ms=200),
-        TurnEndStep(cost_usd=0.01, origin="agent"),
-    ])
+    driver = create_mock_driver(
+        [
+            emit_turn_end(),
+            EmitStep(emit=TextDeltaEvent(at=now_ns(), chunk="typing"), delay_ms=delay_ms),
+            ActionStep(action=lock.release),
+            append_step(root, stop_record(), delay_ms=200),
+            TurnEndStep(cost_usd=0.01, origin="agent"),
+        ]
+    )
 
     result = await run_supervised(
         root,
@@ -302,12 +310,14 @@ async def test_supervise_when_a_passive_event_arrives_during_settle_does_still_r
 ):
     probe = collecting_observer()
     # The passive event lands on the next loop turn, inside the window by construction.
-    driver = create_mock_driver([
-        emit_turn_end(),
-        EmitStep(emit=event),
-        append_step(root, stop_record(), delay_ms=200),
-        TurnEndStep(cost_usd=0.01, origin="agent"),
-    ])
+    driver = create_mock_driver(
+        [
+            emit_turn_end(),
+            EmitStep(emit=event),
+            append_step(root, stop_record(), delay_ms=200),
+            TurnEndStep(cost_usd=0.01, origin="agent"),
+        ]
+    )
 
     result = await run_supervised(root, driver, observer=probe.observer, settle_window_ms=50)
 
@@ -342,11 +352,13 @@ async def test_supervise_when_wall_clock_cap_then_turn_end_does_not_emit_follow_
         if events_of(probe.events, ToolStartEvent):
             state_reached.set()
 
-    inner = create_mock_driver([
-        EmitStep(emit=tool_start_event("Read", "t1", input_summary="/x")),
-        supervisor_clock.jump_step(supervisor_clock.deadline_ms, after=state_reached),
-        blocked_step(),
-    ])
+    inner = create_mock_driver(
+        [
+            EmitStep(emit=tool_start_event("Read", "t1", input_summary="/x")),
+            supervisor_clock.jump_step(supervisor_clock.deadline_ms, after=state_reached),
+            blocked_step(),
+        ]
+    )
     driver = InterruptEmitsEndDriver(inner)
 
     await run_supervised(

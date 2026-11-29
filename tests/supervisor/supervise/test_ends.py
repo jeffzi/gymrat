@@ -163,11 +163,13 @@ async def test_supervise_when_condition_lands_before_tool_end_does_end_run_after
     root: str,
 ):
     probe = collecting_observer()
-    driver = create_mock_driver([
-        append_step(root, iteration_record(seq=1)),
-        _tool_end(),
-        blocked_step(),
-    ])
+    driver = create_mock_driver(
+        [
+            append_step(root, iteration_record(seq=1)),
+            _tool_end(),
+            blocked_step(),
+        ]
+    )
 
     result = await run_supervised(
         root,
@@ -188,10 +190,12 @@ async def test_supervise_when_nothing_new_ends_run_at_tool_end_does_complete_as_
     root: str,
 ):
     append_records(root, command_record(), _FAILED_HOOK)
-    driver = create_mock_driver([
-        append_step(root, hook_record(stage="before", seq=3)),
-        _tool_end(),
-    ])
+    driver = create_mock_driver(
+        [
+            append_step(root, hook_record(stage="before", seq=3)),
+            _tool_end(),
+        ]
+    )
 
     result = await run_supervised(root, driver)
 
@@ -264,11 +268,13 @@ async def test_supervise_when_two_tool_ends_find_the_log_unreadable_does_end_onc
         driver.observer(_tool_end("t1").emit)
         driver.observer(_tool_end("t2").emit)
 
-    inner = create_mock_driver([
-        ActionStep(action=break_log),
-        ActionStep(action=deliver_two_tool_ends),
-        TurnEndStep(),
-    ])
+    inner = create_mock_driver(
+        [
+            ActionStep(action=break_log),
+            ActionStep(action=deliver_two_tool_ends),
+            TurnEndStep(),
+        ]
+    )
     driver = WrapDriver(inner)
 
     result = await run_supervised(root, driver, observer=watch)
@@ -373,13 +379,15 @@ async def test_supervise_when_lock_held_at_detection_does_end_at_first_tool_end_
 ):
     lock = LockSwitch(held=True)
     probe = collecting_observer()
-    driver = create_mock_driver([
-        append_step(root, _FAILED_HOOK),
-        _tool_end("t1"),
-        ActionStep(action=lock.release),
-        _tool_end("t2"),
-        blocked_step(),
-    ])
+    driver = create_mock_driver(
+        [
+            append_step(root, _FAILED_HOOK),
+            _tool_end("t1"),
+            ActionStep(action=lock.release),
+            _tool_end("t2"),
+            blocked_step(),
+        ]
+    )
 
     await run_supervised(root, driver, observer=probe.observer, is_lock_held=lock.is_held)
 
@@ -474,12 +482,14 @@ async def test_supervise_when_spend_cap_reached_at_turn_end_with_condition_pendi
     root: str,
 ):
     lock = LockSwitch(held=True)
-    driver = create_mock_driver([
-        append_step(root, _FAILED_HOOK),
-        _tool_end(),
-        ActionStep(action=lock.release),
-        TurnEndStep(cost_usd=5.0),
-    ])
+    driver = create_mock_driver(
+        [
+            append_step(root, _FAILED_HOOK),
+            _tool_end(),
+            ActionStep(action=lock.release),
+            TurnEndStep(cost_usd=5.0),
+        ]
+    )
 
     result = await run_supervised(root, driver, is_lock_held=lock.is_held, max_usd=1.0)
 

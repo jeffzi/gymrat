@@ -106,10 +106,12 @@ def _render_text(result: str, _options: ReportOptions) -> str:
 
 def _render_result_json(result: str, /, *, budget: BudgetSummary | None = None) -> str:
     """A JSON renderer that carries the result and the budget summary it was handed."""
-    return json.dumps({
-        "result": result,
-        "budget": None if budget is None else [budget.cap_minutes, budget.remaining_seconds],
-    })
+    return json.dumps(
+        {
+            "result": result,
+            "budget": None if budget is None else [budget.cap_minutes, budget.remaining_seconds],
+        }
+    )
 
 
 def _emit(output_format: Literal["text", "json"]) -> None:

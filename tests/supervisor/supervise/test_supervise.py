@@ -92,10 +92,12 @@ async def test_supervise_when_wall_clock_caps_a_long_session_does_interrupt_with
     root: str, supervisor_clock: SupervisorClock
 ):
     probe = collecting_observer()
-    driver = create_mock_driver([
-        supervisor_clock.jump_step(supervisor_clock.deadline_ms),
-        blocked_step(),
-    ])
+    driver = create_mock_driver(
+        [
+            supervisor_clock.jump_step(supervisor_clock.deadline_ms),
+            blocked_step(),
+        ]
+    )
 
     result = await run_supervised(
         root,
@@ -131,10 +133,12 @@ def _abort_bound_driver(clock: SupervisorClock) -> tuple[WrapDriver, list[float]
         aborted_at.append(time.perf_counter())
 
     wrapper = WrapDriver(
-        create_mock_driver([
-            clock.jump_step(clock.deadline_ms),
-            ActionStep(action=wait_for_abort),
-        ])
+        create_mock_driver(
+            [
+                clock.jump_step(clock.deadline_ms),
+                ActionStep(action=wait_for_abort),
+            ]
+        )
     )
     return wrapper, aborted_at
 
@@ -336,10 +340,12 @@ async def test_supervise_when_interrupt_fails_does_recover_via_grace_with_one_wa
     make_session: Callable[[DriverSession], DriverSession],
     supervisor_clock: SupervisorClock,
 ):
-    inner = create_mock_driver([
-        supervisor_clock.jump_step(supervisor_clock.deadline_ms),
-        blocked_step(),
-    ])
+    inner = create_mock_driver(
+        [
+            supervisor_clock.jump_step(supervisor_clock.deadline_ms),
+            blocked_step(),
+        ]
+    )
     driver = WrapDriver(inner, lambda session, _abort: make_session(session))
     warned: list[str] = []
 
@@ -389,10 +395,12 @@ async def test_supervise_when_session_ends_does_cancel_interrupt_task(
         slow_session = _SlowInterruptSession(inner)
         return slow_session
 
-    inner = create_mock_driver([
-        supervisor_clock.jump_step(supervisor_clock.deadline_ms),
-        blocked_step(),
-    ])
+    inner = create_mock_driver(
+        [
+            supervisor_clock.jump_step(supervisor_clock.deadline_ms),
+            blocked_step(),
+        ]
+    )
     driver = WrapDriver(inner, wrap)
 
     result = await run_supervised(

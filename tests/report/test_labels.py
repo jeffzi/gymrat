@@ -96,11 +96,13 @@ def test_truncate_labels_when_a_label_overflows_does_join_head_and_tail():
 def test_truncate_labels_when_widening_past_a_fitting_label_does_not_lengthen_it():
     short_enough = "release/candidate-2.1"
 
-    result = truncate_labels([
-        "feature/experiment-one-fastpath",
-        "feature/exploration-two-fastpath",
-        short_enough,
-    ])
+    result = truncate_labels(
+        [
+            "feature/experiment-one-fastpath",
+            "feature/exploration-two-fastpath",
+            short_enough,
+        ]
+    )
 
     assert result == [
         "feature/ex…e-fastpath",

@@ -245,10 +245,12 @@ async def test_start_when_tool_result_matches_start_does_report_monotonic_durati
     monkeypatch: pytest.MonkeyPatch,
 ):
     monotonic = install_monotonic_clock(monkeypatch)
-    client = FiniteClient([
-        assistant(ToolUseBlock(id="tu_1", name="Read", input={"file_path": "/a"})),
-        tool_results(ToolResultBlock(tool_use_id="tu_1", content="done")),
-    ])
+    client = FiniteClient(
+        [
+            assistant(ToolUseBlock(id="tu_1", name="Read", input={"file_path": "/a"})),
+            tool_results(ToolResultBlock(tool_use_id="tu_1", content="done")),
+        ]
+    )
     events: list[SessionEvent] = []
 
     def advance_on_tool_start(event: SessionEvent) -> None:

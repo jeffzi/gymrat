@@ -81,10 +81,12 @@ def _dimming_result() -> ComparisonResult:
             create_candidate(label="candidate-b"),
         ],
         metrics={
-            "flat/time": shared_baseline_metric([
-                permutation_candidate(verdict="no-signal", delta=0.3, median=100),
-                permutation_candidate(verdict="unstable", delta=-50, median=50),
-            ]),
+            "flat/time": shared_baseline_metric(
+                [
+                    permutation_candidate(verdict="no-signal", delta=0.3, median=100),
+                    permutation_candidate(verdict="unstable", delta=-50, median=50),
+                ]
+            ),
         },
     )
 

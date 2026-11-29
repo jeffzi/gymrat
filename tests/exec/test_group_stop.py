@@ -118,15 +118,17 @@ def slow_cleanup_command(
     Returns:
         The command, for ``exec`` to run under ``sh -c``.
     """
-    cleaner = shlex.join([
-        sys.executable,
-        "-c",
-        _CLEANER_SCRIPT,
-        str(cleanup_s),
-        _CLEANED_MARKER,
-        _CLEANER_PID_FILE,
-        _STOP_REQUESTED_MARKER,
-    ])
+    cleaner = shlex.join(
+        [
+            sys.executable,
+            "-c",
+            _CLEANER_SCRIPT,
+            str(cleanup_s),
+            _CLEANED_MARKER,
+            _CLEANER_PID_FILE,
+            _STOP_REQUESTED_MARKER,
+        ]
+    )
     if release_stdio:
         cleaner = f"{cleaner} </dev/null >/dev/null 2>&1"
     return f"{cleaner}; true" if nested else f"exec {cleaner}"

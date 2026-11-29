@@ -572,56 +572,64 @@ def test_build_doctor_report_when_bench_is_a_path_does_resolve_it_against_the_re
 
 def _mixed_status_report() -> DoctorReport:
     """A report with a passing, a warning and a failing check, each kind with a hint where it applies."""
-    return doctor_report([
-        CheckSection(
-            title="Environment",
-            checks=[
-                Check("git", "ok", "git 2.45.0"),
-                Check("skill", "warn", "skill not installed", hint="run gymrat init"),
-            ],
-        ),
-        CheckSection(
-            title="Bench",
-            checks=[Check("bench", "fail", "bench not set", hint="set bench in gymrat.toml")],
-        ),
-    ])
+    return doctor_report(
+        [
+            CheckSection(
+                title="Environment",
+                checks=[
+                    Check("git", "ok", "git 2.45.0"),
+                    Check("skill", "warn", "skill not installed", hint="run gymrat init"),
+                ],
+            ),
+            CheckSection(
+                title="Bench",
+                checks=[Check("bench", "fail", "bench not set", hint="set bench in gymrat.toml")],
+            ),
+        ]
+    )
 
 
 def _multiline_detail_report() -> DoctorReport:
     """A report with one check whose detail spans three lines."""
-    return doctor_report([
-        CheckSection(
-            title="Bench",
-            checks=[Check("bench", "ok", "line one\nline two\nline three")],
-        )
-    ])
+    return doctor_report(
+        [
+            CheckSection(
+                title="Bench",
+                checks=[Check("bench", "ok", "line one\nline two\nline three")],
+            )
+        ]
+    )
 
 
 def _workflow_skipped_report() -> DoctorReport:
     """A report whose workflow checks were skipped behind config errors."""
-    return doctor_report([
-        CheckSection(
-            title="Workflow",
-            checks=[Check("workflow", "ok", "Skipped — fix config errors first")],
-        )
-    ])
+    return doctor_report(
+        [
+            CheckSection(
+                title="Workflow",
+                checks=[Check("workflow", "ok", "Skipped — fix config errors first")],
+            )
+        ]
+    )
 
 
 def _plural_counts_report() -> DoctorReport:
     """A report with one passing, two warning and three failing checks."""
-    return doctor_report([
-        CheckSection(
-            title="All",
-            checks=[
-                Check("a", "ok", ""),
-                Check("b", "warn", ""),
-                Check("c", "warn", ""),
-                Check("d", "fail", ""),
-                Check("e", "fail", ""),
-                Check("f", "fail", ""),
-            ],
-        )
-    ])
+    return doctor_report(
+        [
+            CheckSection(
+                title="All",
+                checks=[
+                    Check("a", "ok", ""),
+                    Check("b", "warn", ""),
+                    Check("c", "warn", ""),
+                    Check("d", "fail", ""),
+                    Check("e", "fail", ""),
+                    Check("f", "fail", ""),
+                ],
+            )
+        ]
+    )
 
 
 @pytest.mark.parametrize(
