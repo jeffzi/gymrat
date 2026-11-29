@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: prek-${{ github.ref }}
-  cancel-in-progress: true
+  group: prek-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   prek:
@@ -25,6 +25,6 @@ jobs:
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           enable-cache: true
-      - run: uv sync --locked
+      - run: uv sync --locked --all-extras
       - uses: ./.github/actions/setup-dprint # zizmor: ignore[self-repository] — actionlint rejects $/
       - run: uv run prek run -a --show-diff-on-failure
