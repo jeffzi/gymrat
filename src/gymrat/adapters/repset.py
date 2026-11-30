@@ -116,6 +116,9 @@ def _time_median(time: dict[str, object], subject: str, warn: WarnSink) -> float
 def _record_step(
     time: dict[str, object], name: str, quoted: str, steps: dict[str, float], warn: WarnSink
 ) -> None:
+    # The step pairs with the median just recorded under ``name``: when a later
+    # result displaced an earlier one, the earlier result's step must not survive it.
+    steps.pop(name, None)
     subject = f"step of {quoted}"
     try:
         resolution = _Step.model_validate(time).resolution
