@@ -10,9 +10,8 @@ benchmarks carry ``$name`` placeholders in the alias that are substituted with
 import json
 import math
 import re
-from typing import Annotated
 
-from pydantic import BaseModel, Field, Strict, ValidationError
+from pydantic import BaseModel, Field, StrictStr, ValidationError
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -146,7 +145,7 @@ class _Run(BaseModel):
 class _Benchmark(BaseModel):
     """One entry of the top-level ``benchmarks`` array."""
 
-    alias: Annotated[str, Strict()]
+    alias: StrictStr
     runs: list[object]
 
 

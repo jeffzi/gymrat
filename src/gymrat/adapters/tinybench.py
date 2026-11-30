@@ -9,9 +9,8 @@ task logs cannot shadow it.
 """
 
 import json
-from typing import Annotated
 
-from pydantic import BaseModel, Strict, ValidationError
+from pydantic import BaseModel, StrictStr, ValidationError
 
 from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -40,7 +39,7 @@ class _Task(BaseModel):
             task carries.
     """
 
-    name: Annotated[str, Strict()]
+    name: StrictStr
     result: dict[str, object]
 
 

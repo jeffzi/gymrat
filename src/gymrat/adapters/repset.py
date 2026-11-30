@@ -13,7 +13,7 @@ the run ends, after anything a wrapper such as ``npm run`` prints.
 import json
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, Strict, ValidationError
+from pydantic import BaseModel, Field, StrictStr, ValidationError
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX, AdapterError
 from gymrat.adapters.payload_entry import (
@@ -36,7 +36,7 @@ _COLLISION_ADVICE = "give the cases distinct ids"
 class _Runtime(BaseModel):
     """A result's ``runtime`` object; only ``name`` is read, other keys are ignored."""
 
-    name: Annotated[str, Strict()]
+    name: StrictStr
 
 
 class _Result(BaseModel):
@@ -57,7 +57,7 @@ class _Result(BaseModel):
             one costs only the ``#memory`` metric.
     """
 
-    id: Annotated[str, Strict()]
+    id: StrictStr
     runtime: _Runtime
     status: Literal["ok", "failed"]
     error: object = None
