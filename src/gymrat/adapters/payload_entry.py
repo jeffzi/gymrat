@@ -1,18 +1,18 @@
 """What the adapters for harnesses that print a JSON payload share.
 
-``mitata`` and ``tinybench`` each print their results as a JSON object holding one
-array. The payload is located by attempting ``json.JSONDecoder().raw_decode`` at
-each ``{`` position in stdout, so banner text a harness prints around it —
-including unbalanced braces like ``cpu: {model`` — does not prevent the real
-payload from being found. :class:`JsonArrayAdapter` can hand the payload object
-to a per-harness check first, then hands every array entry to a per-harness
-extractor, which validates it with pydantic, skips a malformed entry with a
-warning, checks each metric name it builds with :func:`accepts_metric_prefix`,
+``mitata``, ``tinybench`` and ``repset`` each print their results as a JSON object
+holding one array. The payload is located by attempting
+``json.JSONDecoder().raw_decode`` at each ``{`` position in stdout, so banner text a
+harness prints around it — including unbalanced braces like ``cpu: {model`` — does
+not prevent the real payload from being found. :class:`JsonArrayAdapter` can hand
+the payload object to a per-harness check first, then hands every array entry to a
+per-harness extractor, which validates it with pydantic, skips a malformed entry
+with a warning, checks each metric name it builds with :func:`accepts_metric_prefix`,
 and can state a step for each metric it adds.
 
 The extractors validate each entry, word the warning that skips a malformed one,
-and store the metrics that survive through the helpers here, so both harnesses
-phrase a skipped entry the same way.
+and store the metrics that survive through the helpers here, so all three
+harnesses phrase a skipped entry the same way.
 """
 
 import json
