@@ -107,12 +107,13 @@ gymrat parses your bench command's stdout through an adapter:
   `overriddenDuration` moves in the step divided by its call count.
 - **`repset`**: reads the JSON report of the repset benchmark runner. End the bench command with
   `--output -`, as in `bench = "npx repset --output -"`, so repset writes the report to stdout and
-  its table to stderr. Each result becomes `<runtime>/<id>#time`, holding the median nanoseconds
-  per call, and, when the run measured memory, `<runtime>/<id>#memory`, holding the median bytes per
-  call: `node/concat/loop#time`. The runtime leads every name, even in a run on one runtime. gymrat
-  reads each time metric's step from the report's `time.resolution`, the timer's resolution per
-  call, so a repset time metric needs no declared [`resolution`](#configuration). gymrat skips each
-  case that failed, and warns about it.
+  its table to stderr. Each result becomes `<runtime>/<id>#time` when repset measured time, holding
+  the median nanoseconds per call, and `<runtime>/<id>#memory` when it measured memory, holding the
+  median bytes per call. For example, case `concat/loop` on Node.js gives `node/concat/loop#time`.
+  The runtime leads every name, even in a run on one runtime. gymrat reads each time metric's step
+  from the report's `time.resolution`, the timer's resolution per call, so a repset time metric
+  needs no declared [`resolution`](#configuration). gymrat skips each result that failed, and warns
+  about it.
 
   In a bench file that holds contests, a contender's `#time` metric is the median of its
   repetitions' medians, and its `#memory` metric comes from its first repetition. Each repetition
@@ -196,15 +197,18 @@ that ticks at 24 MHz and is read in nanoseconds, when each reading times one cal
 averages several calls moves in smaller steps: the tick divided by the number of calls, about 10.4
 ns for four. Declaring the tick there would hide real changes up to 1.25 ticks. gymrat gives
 `#memory` metrics a built-in step of one byte. An adapter can also read a metric's step from the
-bench output, as `repset` does for each time metric; a declared `resolution` overrides it. A change
-of one step never signals, because the true change behind it can be anything from nothing to two
-steps. Where the bench allows it, time more iterations per reading instead of declaring a step: the
-step then shrinks relative to each reading, so smaller changes can signal. gymrat warns when a time
-metric's readings look quantized and it has no step, neither declared nor read from the bench
-output. With four or more distinct readings and a nonzero median, the warning names the step the
-readings fit. Otherwise it names the smallest gap between readings as an upper bound on the step, or
-names no step when every reading is the same value. Either way, declare the timer's tick divided by
-the calls each reading averages, rather than the value the warning names.
+bench output, as `repset` does for each time metric; a declared `resolution` overrides it.
+
+A change of one step never signals, because the true change behind it can be anything from nothing
+to two steps. Where the bench allows it, time more iterations per reading instead of declaring a
+step: the step then shrinks relative to each reading, so smaller changes can signal.
+
+gymrat warns when a time metric's readings look quantized and the metric has no step, neither
+declared nor read from the bench output. With four or more distinct readings and a nonzero median,
+the warning names the step the readings fit. Otherwise it names the smallest gap between readings as
+an upper bound on the step, or names no step when every reading is the same value. Either way,
+declare the timer's tick divided by the calls each reading averages, rather than the value the
+warning names.
 
 Precedence: command-line flag > `GYMRAT_*` environment variable (`GYMRAT_BENCH`, `GYMRAT_SAMPLES`,
 …) > `gymrat.toml` > built-in default.
