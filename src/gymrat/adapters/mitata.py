@@ -210,7 +210,7 @@ def _extract_run_metrics(
 
 
 def _extract_benchmark_metrics(
-    benchmark: object, metrics: dict[str, float], warn: WarnSink
+    benchmark: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
 ) -> None:
     try:
         parsed = _Benchmark.model_validate(benchmark)

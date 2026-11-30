@@ -1,7 +1,9 @@
 """Behavioral tests for metric-meta resolution.
 
-Adapter defaults, then kind, then metric, including the warning for time
-readings that look quantized, and the direction of the configured primary.
+Adapter defaults, then kind, then metric, with the steps the targets' runs
+stated ranked between kind and adapter for resolution, including the warning
+for time readings that look quantized, and the direction of the configured
+primary.
 """
 
 from collections.abc import Callable
@@ -9,7 +11,7 @@ from dataclasses import replace
 
 import pytest
 
-from gymrat.adapters.contract import TIME_SUFFIX, Adapter, MetricDefaults
+from gymrat.adapters.contract import TIME_SUFFIX, Adapter, MetricDefaults, ParsedOutput
 from gymrat.adapters.metric_lines import metric_lines_adapter
 from gymrat.config import KindEntry, MetricEntry
 from gymrat.errors import GymratError
@@ -19,6 +21,8 @@ from gymrat.metric_meta import (
     resolve_metric_meta_from_samples,
 )
 from gymrat.model import GEOMEAN_DIRECTION, ResolvedMetricMeta
+from gymrat.sampling import TargetContext, TargetSamples
+from gymrat.targets import InPlaceTarget
 from gymrat.utils import WarnSink, warn_to_stderr
 from tests._config import resolved_config
 from tests._pipeline import is_quantized_warning
@@ -33,8 +37,8 @@ def make_adapter(
     class MockAdapter:
         name = "test-adapter"
 
-        def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
-            return {}
+        def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
+            return ParsedOutput(metrics={}, steps={})
 
         def defaults(self, metric_name: str) -> MetricDefaults:
             return defaults_fn(metric_name)
@@ -161,11 +165,25 @@ def _by_metric_suffix(name: str) -> MetricDefaults:
     return MetricDefaults(direction="lower", kind="time", short_name="time")
 
 
+def _targets(
+    sample_sets: list[list[dict[str, float]]], step_sets: list[dict[str, float]] | None = None
+) -> list[TargetSamples]:
+    steps = step_sets if step_sets is not None else [{} for _ in sample_sets]
+    return [
+        TargetSamples(
+            ctx=TargetContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
+            samples=samples,
+            steps=target_steps,
+        )
+        for samples, target_steps in zip(sample_sets, steps, strict=True)
+    ]
+
+
 def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_raise():
     sample_sets = [[{}, {}], [{}, {}]]
 
     with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(sample_sets, None, make_adapter(), None)
+        resolve_metric_meta_from_samples(_targets(sample_sets), None, make_adapter(), None)
 
 
 @pytest.mark.parametrize(
@@ -206,11 +224,63 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
     expected: dict[str, ResolvedMetricMeta],
 ):
     result = resolve_metric_meta_from_samples(
-        sample_sets, config_metrics, make_adapter(defaults_fn), config_kinds
+        _targets(sample_sets),
+        config_metrics,
+        make_adapter(defaults_fn),
+        config_kinds,
     )
 
     assert list(result) == list(expected)
     assert result == expected
+
+
+@pytest.mark.parametrize(
+    ("entry", "config_kinds", "step_sets", "expected"),
+    [
+        pytest.param(
+            MetricEntry(resolution=8.0),
+            _MEMORY_STEP,
+            [{_HEAP_METRIC: 64.0}],
+            8.0,
+            id="metric-resolution-beats-kind-and-stated-step",
+        ),
+        pytest.param(
+            None,
+            _MEMORY_STEP,
+            [{_HEAP_METRIC: 64.0}],
+            1024.0,
+            id="kind-resolution-beats-stated-step",
+        ),
+        pytest.param(
+            None, None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-adapter-default"
+        ),
+        pytest.param(None, None, [{}], 1.0, id="no-stated-step-keeps-adapter-default"),
+        pytest.param(
+            None,
+            None,
+            [{_HEAP_METRIC: 512.0}, {_HEAP_METRIC: 64.0}, {}],
+            512.0,
+            id="largest-step-across-targets",
+        ),
+    ],
+)
+def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_between_kind_and_adapter(
+    entry: MetricEntry | None,
+    config_kinds: dict[str, KindEntry] | None,
+    step_sets: list[dict[str, float]],
+    expected: float,
+):
+    sample_sets = [[{_HEAP_METRIC: 1.0}] for _ in step_sets]
+    config_metrics = None if entry is None else {_HEAP_METRIC: entry}
+
+    result = resolve_metric_meta_from_samples(
+        _targets(sample_sets, step_sets),
+        config_metrics,
+        make_adapter(lambda _name: _HEAP_STEP),
+        config_kinds,
+    )
+
+    assert result[_HEAP_METRIC].resolution == expected
 
 
 _TIME = f"bench{TIME_SUFFIX}"
@@ -269,7 +339,11 @@ def test_resolve_metric_meta_from_samples_when_time_readings_look_quantized_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        sample_sets, None, metric_lines_adapter, None, warn=warnings.append
+        _targets(sample_sets),
+        None,
+        metric_lines_adapter,
+        None,
+        warn=warnings.append,
     )
 
     assert [is_quantized_warning(warning, _TIME, gap) for warning in warnings] == [True]
@@ -290,7 +364,11 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        sample_sets, config_metrics, metric_lines_adapter, None, warn=warnings.append
+        _targets(sample_sets),
+        config_metrics,
+        metric_lines_adapter,
+        None,
+        warn=warnings.append,
     )
 
     assert warnings == []
@@ -321,7 +399,11 @@ def test_resolve_metric_meta_from_samples_when_readings_not_quantized_does_not_w
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        sample_sets, None, metric_lines_adapter, None, warn=warnings.append
+        _targets(sample_sets),
+        None,
+        metric_lines_adapter,
+        None,
+        warn=warnings.append,
     )
 
     assert warnings == []

@@ -6,10 +6,13 @@ samples.
 
 import asyncio
 import itertools
+import json
+from collections.abc import Callable
 
 import pytest
 
 from gymrat.adapters.metric_lines import metric_lines_adapter
+from gymrat.adapters.payload_entry import JsonArrayAdapter
 from gymrat.errors import CommandError, GymratError
 from gymrat.exec import OUTPUT_CAP, ExecResult, ExecTimeoutError
 from gymrat.progress_events import (
@@ -26,6 +29,7 @@ from gymrat.sampling import (
     collect_samples,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
+from gymrat.utils import WarnSink
 from tests._config import resolved_config
 from tests._exec_fixtures import (
     CAPPED_STDERR_BYTES,
@@ -396,6 +400,66 @@ async def test_collect_samples_when_only_stderr_overran_the_cap_does_parse_the_s
     )
 
     assert [ts.samples for ts in samples] == [[{"x": 1.0}]]
+
+
+def _copy_metrics_and_steps(
+    entry: object, metrics: dict[str, float], steps: dict[str, float], _warn: WarnSink
+) -> None:
+    if isinstance(entry, dict):
+        metrics.update(entry["metrics"])
+        steps.update(entry["steps"])
+
+
+_STEPPED_ADAPTER = JsonArrayAdapter(
+    name="stepped",
+    key="items",
+    last=False,
+    extract=_copy_metrics_and_steps,
+    empty_msg="No items yielded",
+)
+
+
+def _stepped_runs(steps_by_call: dict[int, dict[str, float]]) -> Callable[[int], ExecResult]:
+    """Answer run ``call`` with metric ``x`` and the steps ``steps_by_call`` holds for it."""
+
+    def answer(call: int) -> ExecResult:
+        entry = {"metrics": {"x": call}, "steps": steps_by_call.get(call, {})}
+        return expected_result(json.dumps({"items": [entry]}))
+
+    return answer
+
+
+# Two targets over two samples run /a, /b, /b, /a: target old gets calls 1 and 4,
+# target new gets calls 2 and 3.
+@pytest.mark.parametrize(
+    ("steps_by_call", "expected"),
+    [
+        pytest.param(
+            {1: {"x": 0.5}, 2: {"x": 0.25}, 3: {"x": 0.75}, 4: {"x": 0.125}},
+            [{"x": 0.5}, {"x": 0.75}],
+            id="steps-differ-across-runs",
+        ),
+        pytest.param(
+            {1: {"x": 0.5}, 3: {"x": 0.75}},
+            [{"x": 0.5}, {"x": 0.75}],
+            id="step-stated-in-some-runs-only",
+        ),
+        pytest.param({}, [{}, {}], id="no-run-states-a-step"),
+    ],
+)
+async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_largest_step_per_metric(
+    monkeypatch: pytest.MonkeyPatch,
+    steps_by_call: dict[int, dict[str, float]],
+    expected: list[dict[str, float]],
+):
+    install_exec(monkeypatch, SAMPLING_EXEC, _stepped_runs(steps_by_call))
+    options = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
+
+    result = await collect_samples(
+        _STEPPED_ADAPTER, two_in_place_targets(), options, asyncio.Event()
+    )
+
+    assert [ts.steps for ts in result] == expected
 
 
 def _prepare_overruns_the_cap(call: int) -> ExecResult:

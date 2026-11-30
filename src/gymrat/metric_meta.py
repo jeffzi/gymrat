@@ -3,8 +3,9 @@
 For each metric name the samples carry, the adapter's defaults give the unit,
 direction and resolution, and the kind and short name when the adapter reports
 them (otherwise ``other`` and the metric name itself); gating defaults to on and
-exact to off. A per-kind config entry may set gating and resolution, and a
-per-metric entry overrides direction, gating, exact and resolution.
+exact to off. A step the bench output stated for the metric overrides the
+adapter's resolution, a per-kind config entry may set gating and resolution, and
+a per-metric entry overrides direction, gating, exact and resolution.
 
 Resolving metadata from samples also warns about a time metric with no
 resolution whose readings look like a quantized timer's.
@@ -21,6 +22,7 @@ from gymrat.config import GEOMEAN_PRIMARY, KindEntry, MetricEntry, ResolvedConfi
 from gymrat.errors import GymratError
 from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
 from gymrat.report.format import format_value
+from gymrat.sampling import TargetSamples, raise_steps
 from gymrat.utils import WarnSink, first_set, own_values, warn_to_stderr
 
 DEFAULT_METRIC_KIND: Final[str] = "other"
@@ -35,14 +37,16 @@ def resolve_metric_meta(
     entry: MetricEntry | None,
     adapter: Adapter,
     config_kinds: dict[str, KindEntry] | None,
+    *,
+    stated_step: float | None = None,
 ) -> ResolvedMetricMeta:
     """Resolve one metric's metadata from its config entry, its kind and the adapter.
 
     The adapter's defaults for the metric are the base. The ``metrics`` entry
     overrides direction, gating, exact and resolution wherever it sets them.
     Gating and resolution the entry leaves unset come from the ``kinds`` entry
-    of the metric's kind; past that, gating is on and resolution is the
-    adapter's. A ``kinds`` entry for another kind is ignored.
+    of the metric's kind; past that, gating is on and resolution is the stated
+    step, else the adapter's. A ``kinds`` entry for another kind is ignored.
 
     Every reader of a metric's direction resolves it here, so a verdict and a
     display of the same metric cannot disagree about which way is better.
@@ -54,6 +58,8 @@ def resolve_metric_meta(
         adapter: The adapter whose defaults seed the metadata.
         config_kinds: Per-kind overrides from config, keyed by kind name, or
             ``None``.
+        stated_step: The step the bench output stated for the metric, or
+            ``None`` when it stated none.
 
     Returns:
         The metric's resolved metadata.
@@ -66,7 +72,7 @@ def resolve_metric_meta(
 
     gating = first_set(metric_entry.gating, kind_entry.gating, default=_DEFAULT_GATING)
     resolution = first_set(
-        metric_entry.resolution, kind_entry.resolution, default=defaults.resolution
+        metric_entry.resolution, kind_entry.resolution, stated_step, default=defaults.resolution
     )
 
     exact = first_set(metric_entry.exact, default=False)
@@ -103,19 +109,20 @@ def primary_direction(config: ResolvedConfig) -> Direction:
 
 
 def resolve_metric_meta_from_samples(
-    sample_sets: Sequence[list[dict[str, float]]],
+    targets: Sequence[TargetSamples],
     config_metrics: dict[str, MetricEntry] | None,
     adapter: Adapter,
     config_kinds: dict[str, KindEntry] | None,
     *,
     warn: WarnSink = warn_to_stderr,
 ) -> dict[str, ResolvedMetricMeta]:
-    """Collect every metric name across the sample sets and resolve its metadata.
+    """Collect every metric name across the targets' samples and resolve its metadata.
 
     The union of names is taken in first-appearance order across the flattened
     samples, so the resolved metadata — and every report drawn from it — reads in
     the order the run first reported each metric. Each metric resolves as
-    :func:`resolve_metric_meta` describes.
+    :func:`resolve_metric_meta` describes, its stated step the largest any
+    target stated for it.
 
     A statistical ``ns`` metric with no resolution gets one warning when its
     readings look quantized. Readings pool across targets, and readings within
@@ -136,7 +143,8 @@ def resolve_metric_meta_from_samples(
     The warning never changes the resolved metadata.
 
     Args:
-        sample_sets: One list of per-round metric records per target.
+        targets: Each target's per-round metric records and the largest step
+            its runs stated for each metric.
         config_metrics: Per-metric overrides from config, keyed by metric name,
             or ``None``.
         adapter: The adapter whose defaults seed each metric's metadata.
@@ -151,10 +159,15 @@ def resolve_metric_meta_from_samples(
         GymratError: No sample set reported any metric. Adapters reject empty
             output themselves, so this guards the otherwise-unreachable case.
     """
+    sample_sets = [target.samples for target in targets]
     names = dict.fromkeys(name for samples in sample_sets for sample in samples for name in sample)
     if not names:
         message = "No metrics found in benchmark output"
         raise GymratError(message)
+
+    stated_steps: dict[str, float] = {}
+    for target in targets:
+        raise_steps(stated_steps, target.steps)
 
     resolved = {
         name: resolve_metric_meta(
@@ -162,6 +175,7 @@ def resolve_metric_meta_from_samples(
             config_metrics.get(name) if config_metrics is not None else None,
             adapter,
             config_kinds,
+            stated_step=stated_steps.get(name),
         )
         for name in names
     }

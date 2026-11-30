@@ -10,7 +10,9 @@ from gymrat.utils import WarnSink
 from tests.adapters._inputs import VALID_BENCHMARK, VALID_TASK, build_stdout, build_tinybench_stdout
 
 
-def _copy_entry(entry: object, metrics: dict[str, float], _warn: WarnSink) -> None:
+def _copy_entry(
+    entry: object, metrics: dict[str, float], _steps: dict[str, float], _warn: WarnSink
+) -> None:
     if isinstance(entry, dict):
         metrics.update(entry)
 
@@ -48,13 +50,13 @@ _PAYLOAD = _payload({"a": 1})
 def test_parse_when_payload_surrounded_by_text_does_extract_metrics():
     stdout = f"cpu: {{model}}\n{_PAYLOAD}\nfooter: {{info}}"
 
-    assert _FIRST.parse(stdout) == {"a": 1}
+    assert _FIRST.parse(stdout).metrics == {"a": 1}
 
 
 def test_parse_when_key_holds_no_list_does_skip_that_object():
     stdout = f"{json.dumps({'items': 'done'})}\n{_PAYLOAD}"
 
-    assert _FIRST.parse(stdout) == {"a": 1}
+    assert _FIRST.parse(stdout).metrics == {"a": 1}
 
 
 @pytest.mark.parametrize(
@@ -69,7 +71,103 @@ def test_parse_when_several_objects_carry_the_key_does_pick_by_last_flag(
 ):
     stdout = f"{_payload({'first': 1})}\n{_payload({'second': 2})}"
 
-    assert adapter.parse(stdout) == expected
+    assert adapter.parse(stdout).metrics == expected
+
+
+# ---------------------------------------------------------------------------
+# per-metric steps
+# ---------------------------------------------------------------------------
+
+
+def _copy_entry_with_steps(
+    entry: object, metrics: dict[str, float], steps: dict[str, float], _warn: WarnSink
+) -> None:
+    if isinstance(entry, dict):
+        metrics.update(entry["metrics"])
+        steps.update(entry["steps"])
+
+
+def test_parse_when_extractor_states_steps_does_return_them_for_those_metrics_only():
+    adapter = JsonArrayAdapter(
+        name="items",
+        key="items",
+        last=False,
+        extract=_copy_entry_with_steps,
+        empty_msg="No items yielded",
+    )
+    stdout = _payload(
+        {"metrics": {"a": 1}, "steps": {"a": 0.5}},
+        {"metrics": {"b": 2}, "steps": {}},
+    )
+
+    parsed = adapter.parse(stdout)
+
+    assert (parsed.metrics, parsed.steps) == ({"a": 1, "b": 2}, {"a": 0.5})
+
+
+# ---------------------------------------------------------------------------
+# payload check
+# ---------------------------------------------------------------------------
+
+
+def test_parse_when_check_given_does_call_it_once_on_the_winning_payload_before_extraction():
+    events: list[object] = []
+
+    def check(payload: dict[str, object], warn: WarnSink) -> None:
+        events.append(("check", payload))
+        warn("checked")
+
+    def extract(
+        entry: object, metrics: dict[str, float], _steps: dict[str, float], _warn: WarnSink
+    ) -> None:
+        events.append(("extract", entry))
+        metrics["n"] = 1
+
+    adapter = JsonArrayAdapter(
+        name="items",
+        key="items",
+        last=True,
+        extract=extract,
+        empty_msg="No items yielded",
+        check=check,
+    )
+    stdout = f"{_payload({'first': 1})}\n{_payload({'second': 2})}"
+
+    adapter.parse(stdout, lambda message: events.append(("warn", message)))
+
+    assert events == [
+        ("check", {"items": [{"second": 2}]}),
+        ("warn", "checked"),
+        ("extract", {"second": 2}),
+    ]
+
+
+def test_parse_when_check_raises_adapter_error_does_abort_before_extraction():
+    extracted: list[object] = []
+
+    def check(_payload: dict[str, object], _warn: WarnSink) -> None:
+        msg = "rejected payload"
+        raise AdapterError(msg)
+
+    def extract(
+        entry: object, metrics: dict[str, float], _steps: dict[str, float], _warn: WarnSink
+    ) -> None:
+        extracted.append(entry)
+        metrics["n"] = 1
+
+    adapter = JsonArrayAdapter(
+        name="items",
+        key="items",
+        last=False,
+        extract=extract,
+        empty_msg="No items yielded",
+        check=check,
+    )
+
+    with pytest.raises(AdapterError, match="rejected payload"):
+        adapter.parse(_PAYLOAD)
+
+    assert extracted == []
 
 
 # ---------------------------------------------------------------------------
@@ -111,7 +209,7 @@ def test_parse_when_payload_holds_oversized_integer_does_raise_adapter_error(
 def test_parse_when_decoy_holds_oversized_integer_does_skip_it():
     stdout = f'{{"count": {_OVERSIZED_INT}}}\n{_PAYLOAD}'
 
-    assert _FIRST.parse(stdout) == {"a": 1}
+    assert _FIRST.parse(stdout).metrics == {"a": 1}
 
 
 def test_parse_when_pathological_nesting_does_raise_adapter_error_not_recursion_error():

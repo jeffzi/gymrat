@@ -100,7 +100,9 @@ def _completed_p50_ns(quoted_name: str, result: dict[str, object], warn: WarnSin
     return p50_ns
 
 
-def _extract_task_metric(entry: object, metrics: dict[str, float], warn: WarnSink) -> None:
+def _extract_task_metric(
+    entry: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
+) -> None:
     try:
         task = _Task.model_validate(entry)
     except ValidationError as exc:
