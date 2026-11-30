@@ -114,10 +114,13 @@ class TargetSamples:
     Attributes:
         ctx: The context the samples were collected under.
         samples: One metric record per successful bench run, in round order.
+        steps: The largest step any of the target's runs stated for each
+            metric. A metric no run stated a step for is absent.
     """
 
     ctx: TargetContext
     samples: list[dict[str, float]]
+    steps: dict[str, float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -221,6 +224,17 @@ _STDOUT_CAP_HINT = (
 _LABEL_WIDTH = 11
 
 
+def raise_steps(steps: dict[str, float], stated: dict[str, float]) -> None:
+    """Raise each metric's step in ``steps`` to the larger of it and the stated one.
+
+    Args:
+        steps: The largest step so far for each metric; updated in place.
+        stated: The steps to fold in, keyed by metric name.
+    """
+    for name, step in stated.items():
+        steps[name] = max(step, steps.get(name, step))
+
+
 async def collect_samples(
     adapter: Adapter,
     targets: Sequence[TargetContext],
@@ -237,7 +251,8 @@ async def collect_samples(
     :func:`_williams_order`, cycling through it, so each target holds each run
     position and runs directly after each other target equally often. Each
     successful bench run contributes one parsed metric record to its target, so
-    a target's samples stay in round order whatever the run order.
+    a target's samples stay in round order whatever the run order, and raises
+    the target's step of each metric whose step the run states.
 
     Args:
         adapter: Parses a bench run's stdout into a metric record.
@@ -260,7 +275,7 @@ async def collect_samples(
     """
     require_balanced_samples(options.samples, len(targets))
     timeout_ms = int(options.timeout_seconds * MS_PER_SECOND)
-    collected = [TargetSamples(ctx=ctx, samples=[]) for ctx in targets]
+    collected = [TargetSamples(ctx=ctx, samples=[], steps={}) for ctx in targets]
 
     def emit_pass(
         event: type[PassStarted] | type[PassFinished], round_number: int, ctx: TargetContext
@@ -296,7 +311,9 @@ async def collect_samples(
             )
             stdout = _require_whole_stdout(round_number, options.bench, target.ctx, result)
             emit_pass(PassFinished, round_number, target.ctx)
-            target.samples.append(adapter.parse(stdout, options.warn))
+            parsed = adapter.parse(stdout, options.warn)
+            target.samples.append(parsed.metrics)
+            raise_steps(target.steps, parsed.steps)
 
     return collected
 

@@ -9,9 +9,8 @@ task logs cannot shadow it.
 """
 
 import json
-from typing import Annotated
 
-from pydantic import BaseModel, Strict, ValidationError
+from pydantic import BaseModel, StrictStr, ValidationError
 
 from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -23,9 +22,8 @@ from gymrat.adapters.payload_entry import (
     is_finite_or_warn,
     named_subject,
     record_metric,
-    warn_skip,
 )
-from gymrat.utils import NS_PER_MS, Number, WarnSink
+from gymrat.utils import NS_PER_MS, Number, WarnSink, warn_skip
 
 _COLLISION_ADVICE = "give the tasks distinct names"
 
@@ -40,7 +38,7 @@ class _Task(BaseModel):
             task carries.
     """
 
-    name: Annotated[str, Strict()]
+    name: StrictStr
     result: dict[str, object]
 
 
@@ -100,7 +98,9 @@ def _completed_p50_ns(quoted_name: str, result: dict[str, object], warn: WarnSin
     return p50_ns
 
 
-def _extract_task_metric(entry: object, metrics: dict[str, float], warn: WarnSink) -> None:
+def _extract_task_metric(
+    entry: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
+) -> None:
     try:
         task = _Task.model_validate(entry)
     except ValidationError as exc:

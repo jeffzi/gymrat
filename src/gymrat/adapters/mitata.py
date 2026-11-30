@@ -10,9 +10,8 @@ benchmarks carry ``$name`` placeholders in the alias that are substituted with
 import json
 import math
 import re
-from typing import Annotated
 
-from pydantic import BaseModel, Field, Strict, ValidationError
+from pydantic import BaseModel, Field, StrictStr, ValidationError
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -24,9 +23,8 @@ from gymrat.adapters.payload_entry import (
     is_finite_or_warn,
     named_subject,
     record_metric,
-    warn_skip,
 )
-from gymrat.utils import Number, WarnSink
+from gymrat.utils import Number, WarnSink, warn_skip
 
 _COLLISION_ADVICE = "give the benchmark aliases distinct $placeholders to separate the runs"
 
@@ -146,7 +144,7 @@ class _Run(BaseModel):
 class _Benchmark(BaseModel):
     """One entry of the top-level ``benchmarks`` array."""
 
-    alias: Annotated[str, Strict()]
+    alias: StrictStr
     runs: list[object]
 
 
@@ -210,7 +208,7 @@ def _extract_run_metrics(
 
 
 def _extract_benchmark_metrics(
-    benchmark: object, metrics: dict[str, float], warn: WarnSink
+    benchmark: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
 ) -> None:
     try:
         parsed = _Benchmark.model_validate(benchmark)

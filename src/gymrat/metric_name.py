@@ -79,6 +79,20 @@ class EmptyPathSegmentError(MetricNameError):
     flaw = "an empty path segment"
 
 
+def flaw_tail(flaw: str, shown: str) -> str:
+    """Word why an entry whose metric name breaks a rule is skipped.
+
+    Args:
+        flaw: The rule the name breaks, as :attr:`MetricNameError.flaw` phrases it.
+        shown: How the warning names the offending name, already escaped so a line
+            terminator in it cannot split the warning.
+
+    Returns:
+        The tail ``" with <flaw> in its metric name: <shown>"``, for a skip warning.
+    """
+    return f" with {flaw} in its metric name: {shown}"
+
+
 def parse(name: str) -> MetricName:
     """Parse a metric name string into a :class:`MetricName`.
 

@@ -1,17 +1,18 @@
 """What the adapters for harnesses that print a JSON payload share.
 
-``mitata`` and ``tinybench`` each print their results as a JSON object holding one
-array. The payload is located by attempting ``json.JSONDecoder().raw_decode`` at
-each ``{`` position in stdout, so banner text a harness prints around it —
-including unbalanced braces like ``cpu: {model`` — does not prevent the real
-payload from being found. :class:`JsonArrayAdapter` hands every array entry to a
+``mitata``, ``tinybench`` and ``repset`` each print their results as a JSON object
+holding one array. The payload is located by attempting
+``json.JSONDecoder().raw_decode`` at each ``{`` position in stdout, so banner text a
+harness prints around it — including unbalanced braces like ``cpu: {model`` — does
+not prevent the real payload from being found. :class:`JsonArrayAdapter` can hand
+the payload object to a per-harness check first, then hands every array entry to a
 per-harness extractor, which validates it with pydantic, skips a malformed entry
-with a warning, and checks each metric name it builds with
-:func:`accepts_metric_prefix`.
+with a warning, checks each metric name it builds with :func:`accepts_metric_prefix`,
+and can state a step for each metric it adds.
 
 The extractors validate each entry, word the warning that skips a malformed one,
-and store the metrics that survive through the helpers here, so both harnesses
-phrase a skipped entry the same way.
+and store the metrics that survive through the helpers here, so all three
+harnesses phrase a skipped entry the same way.
 """
 
 import json
@@ -23,8 +24,8 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from gymrat.adapters.contract import AdapterError, defaults_from_suffixes
-from gymrat.metric_name import MetricNameError
+from gymrat.adapters.contract import AdapterError, ParsedOutput
+from gymrat.metric_name import MetricNameError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
     LINE_TERMINATORS,
@@ -33,24 +34,11 @@ from gymrat.utils import (
     drop_prefix_errors,
     expected_got,
     phrase_for_error,
+    warn_skip,
     warn_to_stderr,
 )
 
 _JSON_DECODER = json.JSONDecoder()
-
-
-def warn_skip(warn: WarnSink, subject: str, tail: str) -> None:
-    """Send a "Skipping <subject><tail>" warning.
-
-    Args:
-        warn: The sink that receives the warning.
-        subject: What is being skipped, e.g. ``'run of "my-bench"'``. Any alias or
-            task name it names is JSON-escaped, so a line terminator in it cannot
-            split the warning.
-        tail: The reason, from :func:`~gymrat.adapters.payload_entry.first_problem`
-            or written by the caller.
-    """
-    warn(f"warning: skipping {subject}{tail}")
 
 
 def _scan_json_objects(text: str) -> tuple[list[dict[str, object]], str | None]:
@@ -93,7 +81,7 @@ def _scan_json_objects(text: str) -> tuple[list[dict[str, object]], str | None]:
     return candidates, first_failure
 
 
-def _extract_array(stdout: str, key: str, *, last: bool) -> list[object]:
+def _extract_array(stdout: str, key: str, *, last: bool) -> tuple[dict[str, object], list[object]]:
     """Find a harness's result array under ``key`` using :func:`_scan_json_objects`.
 
     A candidate carrying a ``key`` list wins over any record that does not, so a
@@ -117,7 +105,7 @@ def _extract_array(stdout: str, key: str, *, last: bool) -> list[object]:
         last: Whether the last carrier of a ``key`` list wins rather than the first.
 
     Returns:
-        The non-empty ``key`` list of the winning JSON object.
+        The winning JSON object and its non-empty ``key`` list.
 
     Raises:
         AdapterError: When no JSON object is found, the most promising candidate
@@ -125,13 +113,17 @@ def _extract_array(stdout: str, key: str, *, last: bool) -> list[object]:
     """
     candidates, first_failure = _scan_json_objects(stdout)
 
-    arrays = [value for candidate in candidates if isinstance(value := candidate.get(key), list)]
-    if arrays:
-        array = arrays[-1 if last else 0]
+    carriers = [
+        (candidate, value)
+        for candidate in candidates
+        if isinstance(value := candidate.get(key), list)
+    ]
+    if carriers:
+        payload, array = carriers[-1 if last else 0]
         if not array:
             msg = f"{key} array is empty"
             raise AdapterError(msg)
-        return array
+        return payload, array
 
     if first_failure is not None:
         msg = f"Failed to parse JSON: {first_failure}"
@@ -152,22 +144,28 @@ class JsonArrayAdapter:
         name: The adapter's identifier, as named by the ``adapter`` config key.
         key: The top-level key holding the result array.
         last: Whether the last carrier of a ``key`` list wins rather than the first.
-        extract: Adds one array entry's metrics to the map, warning on a skip.
+        extract: Adds one array entry's metrics to the metric map and the step of
+            each one whose step the entry states to the step map, warning on a
+            skip.
         empty_msg: The error message when no entry yields a metric.
+        check: Inspects the winning payload object before any entry is
+            extracted, warning through the sink or raising :class:`AdapterError`
+            to abort the parse; ``None`` for no check.
     """
 
     name: str
     key: str
     last: bool
-    extract: Callable[[object, dict[str, float], WarnSink], None]
+    extract: Callable[[object, dict[str, float], dict[str, float], WarnSink], None]
     empty_msg: str
-    defaults = staticmethod(defaults_from_suffixes)
+    check: Callable[[dict[str, object], WarnSink], None] | None = None
 
-    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
-        """Parse the ``key`` array in ``stdout`` into a metric map.
+    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
+        """Parse the ``key`` array in ``stdout`` into metrics and their steps.
 
-        Every array entry goes through ``extract``, which skips a malformed entry
-        with a warning rather than failing the parse.
+        ``check``, when set, sees the winning payload object once, before any
+        entry. Every array entry then goes through ``extract``, which skips a
+        malformed entry with a warning rather than failing the parse.
 
         Args:
             stdout: The bench script's full standard output.
@@ -175,21 +173,28 @@ class JsonArrayAdapter:
                 stderr.
 
         Returns:
-            One value per metric name.
+            One value per metric name, and the step ``extract`` stated for each
+            metric that has one.
 
         Raises:
             AdapterError: When no JSON object is found, the JSON is malformed, the
-                ``key`` array is missing or empty, a metric name contains more
-                than one ``#``, or no entry yields a usable metric.
+                ``key`` array is missing or empty, ``check`` rejects the payload,
+                a metric name contains more than one ``#``, or no entry yields a
+                usable metric.
         """
+        payload, array = _extract_array(stdout, self.key, last=self.last)
+        if self.check is not None:
+            self.check(payload, warn)
+
         metrics: dict[str, float] = {}
-        for entry in _extract_array(stdout, self.key, last=self.last):
-            self.extract(entry, metrics, warn)
+        steps: dict[str, float] = {}
+        for entry in array:
+            self.extract(entry, metrics, steps, warn)
 
         if not metrics:
             raise AdapterError(self.empty_msg)
 
-        return metrics
+        return ParsedOutput(metrics=metrics, steps=steps)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,18 +250,13 @@ def accepts_metric_prefix(prefix: str, warn: WarnSink, wording: NameWording) -> 
         warn_skip(
             warn,
             wording.skipped,
-            " with a line terminator in its metric name: "
-            f"{wording.origin}{wording.terminator_note}",
+            flaw_tail("a line terminator", f"{wording.origin}{wording.terminator_note}"),
         )
         return False
     try:
         parse_metric_name(prefix)
     except MetricNameError as exc:
-        warn_skip(
-            warn,
-            wording.skipped,
-            f" with {exc.flaw} in its metric name: {json.dumps(prefix)}",
-        )
+        warn_skip(warn, wording.skipped, flaw_tail(exc.flaw, json.dumps(prefix)))
         return False
     return True
 
@@ -360,7 +360,7 @@ def is_finite_or_warn(value: float, warn: WarnSink, subject: str, key: str) -> b
     Args:
         value: The reading to check.
         warn: The sink that receives the warning.
-        subject: What is being skipped, as for :func:`warn_skip`.
+        subject: What is being skipped, as for :func:`~gymrat.utils.warn_skip`.
         key: The dotted path of ``value``, named in the warning.
 
     Returns:

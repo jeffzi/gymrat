@@ -207,9 +207,8 @@ async def bench_and_judge(
         metric_meta
         if metric_meta is not None
         else resolve_metric_meta_from_samples(
-            [baseline.samples, experiment.samples],
+            [baseline, experiment],
             ctx.config.metrics,
-            adapter,
             ctx.config.kinds,
             warn=ctx.options.warn,
         )

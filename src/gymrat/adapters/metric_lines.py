@@ -8,14 +8,15 @@ several samples yields one value per name.
 import json
 import re
 
-from gymrat.adapters.contract import AdapterError, defaults_from_suffixes
-from gymrat.metric_name import MetricNameError, MultipleHashesError
+from gymrat.adapters.contract import AdapterError, ParsedOutput
+from gymrat.metric_name import MetricNameError, MultipleHashesError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
     LINE_TERMINATORS,
     WarnSink,
     finite_or_none,
     medians_by_name,
+    warn_skip,
     warn_to_stderr,
 )
 
@@ -102,10 +103,7 @@ def _follows_grammar(metric_name: str, warn: WarnSink) -> bool:
         )
         raise AdapterError(msg) from exc
     except MetricNameError as exc:
-        warn(
-            f"warning: skipping METRIC line with {exc.flaw} in its metric name: "
-            f"{json.dumps(metric_name)}"
-        )
+        warn_skip(warn, "METRIC line", flaw_tail(exc.flaw, json.dumps(metric_name)))
         return False
     return True
 
@@ -114,9 +112,8 @@ class _MetricLinesAdapter:
     """Adapter that reads ``METRIC name=value`` lines from a bench script's stdout."""
 
     name = "metric-lines"
-    defaults = staticmethod(defaults_from_suffixes)
 
-    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
+    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse ``METRIC`` lines from ``stdout`` into a median-per-name metric map.
 
         A line whose name has an empty path segment or an empty kind is skipped
@@ -128,7 +125,8 @@ class _MetricLinesAdapter:
                 stderr.
 
         Returns:
-            One value per metric name: the median of that name's samples.
+            One value per metric name: the median of that name's samples. A
+            ``METRIC`` line states no step, so the step map is empty.
 
         Raises:
             AdapterError: When no line yields a usable metric, or a metric name
@@ -178,7 +176,7 @@ class _MetricLinesAdapter:
             msg = "No valid METRIC lines found"
             raise AdapterError(msg)
 
-        return medians_by_name(readings)
+        return ParsedOutput(metrics=medians_by_name(readings), steps={})
 
 
 metric_lines_adapter = _MetricLinesAdapter()

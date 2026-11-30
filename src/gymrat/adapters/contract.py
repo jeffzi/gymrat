@@ -1,9 +1,10 @@
 """The contract every bench-harness adapter satisfies.
 
-An adapter turns a bench harness's stdout into gymrat's metric map. Every adapter
-satisfies the :class:`Adapter` contract. :class:`MetricDefaults` is what an
-adapter knows about a metric from its name alone; every built-in adapter derives
-it from one suffix table through :func:`defaults_from_suffixes`.
+An adapter turns a bench harness's stdout into a :class:`ParsedOutput`: gymrat's
+metric map, plus the step of each metric whose step the output states. Every
+adapter satisfies the :class:`Adapter` contract. :class:`MetricDefaults` is what
+a metric's name alone says about it, derived from one suffix table through
+:func:`defaults_from_suffixes`.
 
 An adapter sends a complaint about each part of the output it cannot read cleanly
 to a :data:`~gymrat.utils.WarnSink`; most such parts (a line, a run, a benchmark,
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from typing import Final, Protocol
 
 from gymrat.errors import GymratError
-from gymrat.model import Direction, MetricUnit
+from gymrat.model import MetricUnit
 from gymrat.utils import WarnSink, warn_to_stderr
 
 
@@ -35,39 +36,50 @@ class AdapterError(GymratError):
 
 @dataclass(frozen=True, slots=True)
 class MetricDefaults:
-    """What an adapter knows about a metric from its name alone.
+    """What a metric's name alone says about the metric.
 
     Attributes:
-        direction: Whether a lower or higher raw value is the better outcome.
-        unit: The metric's physical unit, or ``None`` when the adapter cannot
+        unit: The metric's physical unit, or ``None`` when the name does not
             tell, in which case the report prints the raw value rather than
             scaling it.
         kind: The label grouping metrics an adapter emits for the same benchmark
             (a harness may emit both a ``time`` and a ``memory`` metric per
-            benchmark), or ``None`` when the adapter cannot tell.
+            benchmark), or ``None`` when the name does not tell.
         short_name: The benchmark's name with the kind suffix stripped, or
-            ``None`` when the adapter cannot tell, leaving the full metric name
+            ``None`` when the name does not tell, leaving the full metric name
             as the only thing the report can show.
         resolution: The smallest step by which the metric's raw value can
-            change (``1.0`` for a byte count), or ``None`` when the adapter
-            cannot tell.
+            change (``1.0`` for a byte count), or ``None`` when the name does
+            not tell.
     """
 
-    direction: Direction
     unit: MetricUnit | None = None
     kind: str | None = None
     short_name: str | None = None
     resolution: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedOutput:
+    """What an adapter reads from one bench run's stdout.
+
+    Attributes:
+        metrics: One value per metric name.
+        steps: The step of each metric whose step the output states: the
+            smallest amount by which its value can change, a positive number in
+            the metric's unit. A metric absent from it has no step stated by the
+            output.
+    """
+
+    metrics: dict[str, float]
+    steps: dict[str, float]
+
+
 class Adapter(Protocol):
-    """Turns a benchmark harness's stdout into gymrat's metric map.
+    """Turns a benchmark harness's stdout into a :class:`ParsedOutput`.
 
-    Conformance is structural: any object exposing ``name``, ``parse``, and
-    ``defaults`` satisfies the protocol without inheriting from it.
-
-    ``defaults`` is consulted once per metric name during config resolution, and
-    only for fields the user's config does not override.
+    Conformance is structural: any object exposing ``name`` and ``parse``
+    satisfies the protocol without inheriting from it.
     """
 
     @property
@@ -75,25 +87,22 @@ class Adapter(Protocol):
         """The adapter's identifier, as named by the ``adapter`` config key."""
         ...
 
-    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
-        """Parse ``stdout`` into a metric map, routing complaints to ``warn``.
+    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
+        """Parse ``stdout`` into metrics and their steps, routing complaints to ``warn``.
 
         Args:
             stdout: The bench script's full standard output.
             warn: Where to send complaints about individual unreadable lines.
 
         Returns:
-            One value per metric name.
+            One value per metric name, and the step of each metric whose step
+            the output states.
 
         Raises:
             AdapterError: When ``stdout`` yields no usable metric, or yields a
                 metric name the adapter cannot accept (such as one carrying
                 more than one ``#``); either aborts the whole parse.
         """
-        ...
-
-    def defaults(self, metric_name: str) -> MetricDefaults:
-        """Return name-derived defaults for ``metric_name``."""
         ...
 
 
@@ -119,9 +128,11 @@ _METRIC_SUFFIXES: Final[tuple[tuple[str, MetricUnit, str, float | None], ...]] =
 
 Each entry is ``(suffix, unit, kind, resolution)``, with ``unit``, ``kind`` and
 ``resolution`` as described on :class:`MetricDefaults`. A memory metric counts
-whole bytes, so its resolution is one byte; a time metric has none, because a
-timer's step depends on the machine. :func:`defaults_from_suffixes` walks the
-entries in order, and the first matching suffix wins.
+whole bytes, so its resolution is one byte. A time metric has no resolution by
+name alone, because a timer's step depends on the machine; an adapter can still
+state one it reads from the output, through :attr:`ParsedOutput.steps`.
+:func:`defaults_from_suffixes` walks the entries in order, and the first matching
+suffix wins.
 """
 
 
@@ -136,16 +147,15 @@ def defaults_from_suffixes(metric_name: str) -> MetricDefaults:
 
     Returns:
         Defaults carrying the unit, kind and resolution of the first matching
-        suffix and the name with that suffix stripped, or direction-only
-        defaults when no suffix matches.
+        suffix and the name with that suffix stripped, or empty defaults when
+        no suffix matches.
     """
     for suffix, unit, kind, resolution in _METRIC_SUFFIXES:
         if metric_name.endswith(suffix):
             return MetricDefaults(
-                direction="lower",
                 unit=unit,
                 kind=kind,
                 short_name=metric_name.removesuffix(suffix),
                 resolution=resolution,
             )
-    return MetricDefaults(direction="lower")
+    return MetricDefaults()

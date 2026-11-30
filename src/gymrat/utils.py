@@ -667,6 +667,20 @@ def warn_to_stderr(message: str) -> None:
     sys.stderr.write(f"{message}\n")
 
 
+def warn_skip(warn: WarnSink, subject: str, tail: str) -> None:
+    """Send a ``warning: skipping <subject><tail>`` warning.
+
+    Args:
+        warn: The sink that receives the warning.
+        subject: What is being skipped, e.g. ``'run of "my-bench"'``. Any name it
+            quotes must already be JSON-escaped, so a line terminator in it cannot
+            split the warning.
+        tail: The reason, starting with the text that joins it to the subject,
+            e.g. ``" with missing name"``.
+    """
+    warn(f"warning: skipping {subject}{tail}")
+
+
 def os_error_reason(error: OSError) -> str:
     """Why a filesystem call failed, for a message that names the path itself.
 

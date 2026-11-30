@@ -52,7 +52,7 @@ def test_parse_when_alias_has_placeholders_does_substitute_arg_values(
 ):
     stdout = build_stdout([benchmark(alias, p50=p50, args=args)])
 
-    assert mitata_adapter.parse(stdout) == {metric_name: p50}
+    assert mitata_adapter.parse(stdout).metrics == {metric_name: p50}
 
 
 @pytest.mark.parametrize(
@@ -78,7 +78,7 @@ def test_parse_when_alias_has_placeholders_does_substitute_arg_values(
 def test_parse_when_arg_value_given_does_serialize_js_style(value: Any, serialized: str):
     stdout = build_stdout([benchmark("b/$v", args={"v": value})])
 
-    assert mitata_adapter.parse(stdout) == {f"b/v={serialized}{TIME_SUFFIX}": 1}
+    assert mitata_adapter.parse(stdout).metrics == {f"b/v={serialized}{TIME_SUFFIX}": 1}
 
 
 # ---------------------------------------------------------------------------
@@ -86,9 +86,10 @@ def test_parse_when_arg_value_given_does_serialize_js_style(value: Any, serializ
 # ---------------------------------------------------------------------------
 
 # One non-ASCII terminator per skip site catches both a missing escape and an
-# ``ensure_ascii=False`` regression; the per-character escape table is pinned once,
-# on error_tail in tests/adapters/test_payload_entry.py, and which characters
-# count as line terminators is pinned on LINE_TERMINATORS in tests/utils/test_utils.py.
+# ``ensure_ascii=False`` regression; that error_tail escapes a terminator and leaves
+# other characters as they are is pinned once in tests/adapters/test_payload_entry.py,
+# and which characters count as line terminators is pinned on LINE_TERMINATORS in
+# tests/utils/test_utils.py.
 _LINE_TERMINATOR_ALIAS = "enc\u2028ode"
 
 
@@ -105,7 +106,7 @@ def test_parse_when_metric_name_holds_line_terminator_does_skip_run_with_one_lin
     stdout = build_stdout([benchmark(alias, p50=42, args=args), VALID_BENCHMARK])
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"valid{TIME_SUFFIX}": 1}
     assert len(warnings) == 1
@@ -158,7 +159,8 @@ def test_parse_when_metric_prefix_contains_hash_does_raise_adapter_error():
 
 # Which name shape leaves an empty segment is pinned in tests/test_metric_name.py;
 # here the empty segment arrives through a substituted argument, proving the adapter
-# checks the prefix after substitution.
+# checks the prefix after substitution. The run also reports a heap average, so the
+# test proves a rejected prefix drops the memory metric along with the time metric.
 def test_parse_when_metric_name_has_empty_path_segment_does_skip_run_with_one_warning():
     stdout = build_stdout(
         [
@@ -168,7 +170,7 @@ def test_parse_when_metric_name_has_empty_path_segment_does_skip_run_with_one_wa
     )
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"valid{TIME_SUFFIX}": 1}
     assert len(warnings) == 1
@@ -190,7 +192,7 @@ def test_parse_when_run_is_malformed_does_skip_only_the_bad_run_with_one_warning
     stdout = build_stdout([{"alias": "test", "runs": [bad_run, {"args": {}, "stats": {"p50": 5}}]}])
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"test{TIME_SUFFIX}": 5}
     assert len(warnings) == 1
@@ -201,7 +203,7 @@ def test_parse_when_benchmark_is_malformed_does_skip_only_the_bad_benchmark_with
     stdout = build_stdout([{"alias": "orphan"}, VALID_BENCHMARK])
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert (result, len(warnings)) == ({f"valid{TIME_SUFFIX}": 1}, 1)
 
@@ -214,14 +216,17 @@ def test_parse_when_benchmark_is_malformed_does_skip_only_the_bad_benchmark_with
 def test_parse_when_heap_avg_present_does_emit_memory_metric():
     stdout = build_stdout([benchmark("test", stats={"p50": 42, "heap": {"avg": 1024}})])
 
-    assert mitata_adapter.parse(stdout) == {f"test{TIME_SUFFIX}": 42, f"test{MEMORY_SUFFIX}": 1024}
+    assert mitata_adapter.parse(stdout).metrics == {
+        f"test{TIME_SUFFIX}": 42,
+        f"test{MEMORY_SUFFIX}": 1024,
+    }
 
 
 def test_parse_when_heap_avg_not_given_does_skip_memory_metric_silently():
     stdout = build_stdout([benchmark("test", stats={"p50": 42, "heap": {"total": 1024}})])
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"test{TIME_SUFFIX}": 42}
     assert warnings == []
@@ -238,7 +243,7 @@ def test_parse_when_heap_is_malformed_does_keep_time_metric_with_one_warning(hea
     stdout = build_stdout([benchmark("test", stats={"p50": 42, "heap": heap_value})])
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"test{TIME_SUFFIX}": 42}
     assert len(warnings) == 1
@@ -261,7 +266,7 @@ def test_parse_when_run_has_error_field_does_skip_only_the_errored_run_with_one_
     )
     warnings: list[str] = []
 
-    result = mitata_adapter.parse(stdout, warnings.append)
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"test{TIME_SUFFIX}": 20}
     assert len(warnings) == 1
@@ -278,4 +283,4 @@ def test_parse_when_error_field_is_null_does_process_run_normally():
         ]
     )
 
-    assert mitata_adapter.parse(stdout) == {f"test{TIME_SUFFIX}": 10}
+    assert mitata_adapter.parse(stdout).metrics == {f"test{TIME_SUFFIX}": 10}

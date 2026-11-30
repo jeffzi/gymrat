@@ -10,7 +10,12 @@ import. :func:`build_tinybench_stdout` does the same for the
 :func:`benchmark` builds one mitata benchmark entry with a single run, and
 :data:`VALID_BENCHMARK` is the well-formed sibling a test places next to a bad
 entry to prove the adapter keeps parsing past it. :func:`task` and
-:data:`VALID_TASK` are their tinybench counterparts.
+:data:`VALID_TASK` are their tinybench counterparts, and :func:`build_repset_stdout`,
+:func:`repset_result` and :data:`VALID_RESULT` their repset counterparts.
+
+:data:`STEPPED_ADAPTER` is a :class:`~gymrat.adapters.payload_entry.JsonArrayAdapter`
+over an ``{"items": [...]}`` envelope whose entries each carry a ``metrics`` and a
+``steps`` mapping, copied as they stand, for tests of steps an adapter states.
 
 :func:`unknown_adapter_error` asks the registry itself for the error
 ``get_adapter`` raises on an unknown name. A test that only checks such an
@@ -24,8 +29,10 @@ carries no test functions of its own.
 import json
 from typing import Any
 
+from gymrat.adapters.payload_entry import JsonArrayAdapter
 from gymrat.adapters.registry import get_adapter
 from gymrat.errors import GymratError
+from gymrat.utils import WarnSink
 
 
 def unknown_adapter_error(name: str) -> GymratError:
@@ -121,3 +128,66 @@ def task(
 
 VALID_TASK = task("valid")
 """A well-formed completed task that parses to ``{"valid#time": 500_000}``."""
+
+
+def build_repset_stdout(results: list[Any], *, interrupted: bool = False) -> str:
+    """Serialize ``results`` into the schema-1 report ``repset --output -`` writes to stdout.
+
+    Args:
+        results: The raw result entries, well-formed or not.
+        interrupted: The report's ``interrupted`` flag.
+
+    Returns:
+        The JSON report the repset adapter reads from stdout.
+    """
+    return json.dumps({"schema": 1, "interrupted": interrupted, "results": results})
+
+
+def repset_result(
+    case_id: str,
+    runtime: str = "node",
+    median: float = 1000,
+    resolution: float = 40,
+    memory: float | None = None,
+) -> dict[str, Any]:
+    """Build an ok repset result as the report writes it.
+
+    Args:
+        case_id: The case id.
+        runtime: The runtime's name.
+        median: The median time per call, in nanoseconds.
+        resolution: The timer's resolution per call, in nanoseconds.
+        memory: The median heap per call, in bytes; ``None`` means ``memory: null``.
+
+    Returns:
+        The result entry, ready for :func:`build_repset_stdout`.
+    """
+    return {
+        "id": case_id,
+        "runtime": {"name": runtime, "version": "1.0.0"},
+        "status": "ok",
+        "error": None,
+        "time": {"unit": "ns/call", "median": median, "resolution": resolution},
+        "memory": None if memory is None else {"unit": "B/call", "median": memory},
+    }
+
+
+VALID_RESULT = repset_result("valid")
+"""A well-formed ok result that parses to ``{"node/valid#time": 1000}``."""
+
+
+def _copy_metrics_and_steps(
+    entry: object, metrics: dict[str, float], steps: dict[str, float], _warn: WarnSink
+) -> None:
+    if isinstance(entry, dict):
+        metrics.update(entry["metrics"])
+        steps.update(entry["steps"])
+
+
+STEPPED_ADAPTER = JsonArrayAdapter(
+    name="stepped",
+    key="items",
+    last=False,
+    extract=_copy_metrics_and_steps,
+    empty_msg="No items yielded",
+)

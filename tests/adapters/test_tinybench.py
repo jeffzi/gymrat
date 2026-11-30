@@ -15,7 +15,7 @@ def test_parse_when_median_is_zero_does_emit_zero_with_one_warning():
     stdout = build_tinybench_stdout([task("noop", p50=0)])
     warnings: list[str] = []
 
-    result = tinybench_adapter.parse(stdout, warnings.append)
+    result = tinybench_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"noop{TIME_SUFFIX}": 0}
     assert len(warnings) == 1
@@ -45,6 +45,7 @@ _NOT_COMPLETED_TASKS = [
 ]
 
 _MALFORMED_TASKS = [
+    pytest.param({"name": "t"}, r'"t".*result', id="result-missing"),
     pytest.param(task("t", result={"state": "completed"}), r'"t"', id="latency-missing"),
     pytest.param(task("t", p50=1e305), r'"t"', id="p50-overflows-on-conversion"),
 ]
@@ -67,28 +68,21 @@ def test_parse_when_task_is_skipped_does_skip_only_that_task_with_one_warning(
     stdout = build_tinybench_stdout([bad_task, VALID_TASK])
     warnings: list[str] = []
 
-    result = tinybench_adapter.parse(stdout, warnings.append)
+    result = tinybench_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"valid{TIME_SUFFIX}": 500_000}
     assert len(warnings) == 1
     assert re.search(pattern, warnings[0])
 
 
-# Rows whose warning text comes from shared helpers with their own tests.
-@pytest.mark.parametrize(
-    "bad_task",
-    [
-        pytest.param({"name": "t"}, id="result-missing"),
-        pytest.param(task("a//b", p50=0), id="empty-path-segment-zero-median"),
-    ],
-)
-def test_parse_when_task_fails_a_shared_check_does_skip_only_that_task_with_one_warning(
-    bad_task: object,
-):
-    stdout = build_tinybench_stdout([bad_task, VALID_TASK])
+# The name check runs before the zero-median warning, so a task whose name is
+# unusable is skipped with the name warning alone.
+def test_parse_when_task_name_unusable_does_skip_task_without_zero_median_warning():
+    stdout = build_tinybench_stdout([task("a//b", p50=0), VALID_TASK])
     warnings: list[str] = []
 
-    result = tinybench_adapter.parse(stdout, warnings.append)
+    result = tinybench_adapter.parse(stdout, warnings.append).metrics
 
     assert result == {f"valid{TIME_SUFFIX}": 500_000}
     assert len(warnings) == 1
+    assert "empty path segment" in warnings[0]

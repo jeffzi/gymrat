@@ -257,9 +257,8 @@ async def _compare_phase(
     )
 
     metric_meta = resolve_metric_meta_from_samples(
-        [baseline.samples, *(candidate.samples for candidate in candidates)],
+        [baseline, *candidates],
         run.config_metrics,
-        adapter,
         run.config_kinds,
         warn=run.sampling.warn,
     )
