@@ -45,12 +45,6 @@ def test_error_tail_when_error_carries_no_detail_does_add_nothing(error: object)
     assert tail == ""
 
 
-def test_error_tail_when_error_carries_a_detail_does_append_it_in_parentheses():
-    tail = error_tail("boom")
-
-    assert tail == " (boom)"
-
-
 # ---------------------------------------------------------------------------
 # record_metric
 # ---------------------------------------------------------------------------

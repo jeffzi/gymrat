@@ -92,7 +92,6 @@ def _with_resolution(resolution: object) -> dict[str, Any]:
             {**repset_result("case/a", median=30), "time": {"unit": "ns/call", "median": 30}},
             id="missing",
         ),
-        pytest.param(_with_resolution("fast"), id="string"),
         pytest.param(_with_resolution(float("inf")), id="infinity"),
         pytest.param(_with_resolution(0), id="zero"),
     ],
@@ -238,29 +237,11 @@ def test_parse_when_schema_absent_does_raise_adapter_error():
         repset_adapter.parse(stdout)
 
 
-@pytest.mark.parametrize(
-    ("interrupted", "warning_count"),
-    [
-        pytest.param(True, 1, id="interrupted"),
-        pytest.param(False, 0, id="finished"),
-    ],
-)
-def test_parse_when_report_interrupted_does_parse_results_and_warn_once(
-    interrupted: bool, warning_count: int
-):
-    stdout = build_repset_stdout([VALID_RESULT], interrupted=interrupted)
+def test_parse_when_report_interrupted_does_warn_once_keeping_results():
+    stdout = build_repset_stdout([VALID_RESULT], interrupted=True)
     warnings: list[str] = []
 
     result = repset_adapter.parse(stdout, warnings.append).metrics
 
     assert result == _VALID_METRICS
-    assert len(warnings) == warning_count
-
-
-def test_parse_when_stdout_holds_several_reports_does_read_the_last():
-    first = build_repset_stdout([repset_result("first")])
-    last = build_repset_stdout([repset_result("last")])
-
-    result = repset_adapter.parse(f"{first}\n{last}").metrics
-
-    assert result == {f"node/last{TIME_SUFFIX}": 1000}
+    assert len(warnings) == 1

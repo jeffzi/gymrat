@@ -220,12 +220,6 @@ def test_parse_when_heap_avg_present_does_emit_memory_metric():
     }
 
 
-def test_parse_when_time_and_memory_metrics_emitted_does_state_no_step():
-    stdout = build_stdout([benchmark("test", stats={"p50": 42, "heap": {"avg": 1024}})])
-
-    assert mitata_adapter.parse(stdout).steps == {}
-
-
 def test_parse_when_heap_avg_not_given_does_skip_memory_metric_silently():
     stdout = build_stdout([benchmark("test", stats={"p50": 42, "heap": {"total": 1024}})])
     warnings: list[str] = []

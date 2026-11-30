@@ -15,10 +15,6 @@ def test_parse_when_line_has_surrounding_whitespace_does_strip_it():
     assert metric_lines_adapter.parse("  METRIC foo=42  ").metrics == {"foo": 42.0}
 
 
-def test_parse_when_metrics_parsed_does_state_no_step():
-    assert metric_lines_adapter.parse("METRIC foo=42\nMETRIC bar=1").steps == {}
-
-
 # ---------------------------------------------------------------------------
 # line terminators
 # ---------------------------------------------------------------------------

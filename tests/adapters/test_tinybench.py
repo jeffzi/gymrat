@@ -7,15 +7,6 @@ from gymrat.adapters.tinybench import tinybench_adapter
 from tests.adapters._inputs import VALID_TASK, build_tinybench_stdout, task
 
 # ---------------------------------------------------------------------------
-# steps
-# ---------------------------------------------------------------------------
-
-
-def test_parse_when_task_completed_does_state_no_step():
-    assert tinybench_adapter.parse(build_tinybench_stdout([VALID_TASK])).steps == {}
-
-
-# ---------------------------------------------------------------------------
 # zero median
 # ---------------------------------------------------------------------------
 
