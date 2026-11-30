@@ -8,7 +8,7 @@ several samples yields one value per name.
 import json
 import re
 
-from gymrat.adapters.contract import AdapterError, defaults_from_suffixes
+from gymrat.adapters.contract import AdapterError, ParsedOutput, defaults_from_suffixes
 from gymrat.metric_name import MetricNameError, MultipleHashesError
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
@@ -116,7 +116,7 @@ class _MetricLinesAdapter:
     name = "metric-lines"
     defaults = staticmethod(defaults_from_suffixes)
 
-    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
+    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse ``METRIC`` lines from ``stdout`` into a median-per-name metric map.
 
         A line whose name has an empty path segment or an empty kind is skipped
@@ -128,7 +128,8 @@ class _MetricLinesAdapter:
                 stderr.
 
         Returns:
-            One value per metric name: the median of that name's samples.
+            One value per metric name: the median of that name's samples. A
+            ``METRIC`` line states no step, so the step map is empty.
 
         Raises:
             AdapterError: When no line yields a usable metric, or a metric name
@@ -178,7 +179,7 @@ class _MetricLinesAdapter:
             msg = "No valid METRIC lines found"
             raise AdapterError(msg)
 
-        return medians_by_name(readings)
+        return ParsedOutput(metrics=medians_by_name(readings), steps={})
 
 
 metric_lines_adapter = _MetricLinesAdapter()

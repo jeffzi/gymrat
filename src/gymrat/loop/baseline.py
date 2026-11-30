@@ -80,7 +80,7 @@ async def _measure_phase(
         label=ctx.label,
         samples=collected.samples,
         metric_meta=resolve_metric_meta_from_samples(
-            [collected.samples],
+            [collected],
             run.config_metrics,
             adapter,
             run.config_kinds,

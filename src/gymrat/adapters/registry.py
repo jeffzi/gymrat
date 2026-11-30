@@ -10,21 +10,24 @@ listing every valid name.
 from gymrat.adapters.contract import Adapter
 from gymrat.adapters.metric_lines import metric_lines_adapter
 from gymrat.adapters.mitata import mitata_adapter
+from gymrat.adapters.repset import repset_adapter
 from gymrat.adapters.tinybench import tinybench_adapter
 from gymrat.errors import GymratError
 
-_ADAPTERS: dict[str, Adapter] = {
-    metric_lines_adapter.name: metric_lines_adapter,
-    mitata_adapter.name: mitata_adapter,
-    tinybench_adapter.name: tinybench_adapter,
-}
+_BUILT_IN_ADAPTERS: tuple[Adapter, ...] = (
+    metric_lines_adapter,
+    mitata_adapter,
+    repset_adapter,
+    tinybench_adapter,
+)
+_ADAPTERS: dict[str, Adapter] = {adapter.name: adapter for adapter in _BUILT_IN_ADAPTERS}
 
 
 def get_adapter(name: str) -> Adapter:
     """Return the built-in adapter registered under ``name``.
 
     Args:
-        name: The adapter name to look up, e.g. ``"metric-lines"`` or ``"mitata"``.
+        name: The adapter name to look up, e.g. ``"metric-lines"`` or ``"repset"``.
 
     Returns:
         The singleton :class:`~gymrat.adapters.contract.Adapter` for ``name``.

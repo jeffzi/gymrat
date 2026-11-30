@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JSON output (`detectable_pct`) and the session log.
 - Add a `samples` check to `gymrat doctor` that lists the target counts the configured value
   balances, and fails when it balances none.
-- Add a built-in `tinybench` adapter, selected with `--adapter tinybench`, that reads the results a
-  tinybench 6 bench script prints.
+- Add built-in `tinybench` and `repset` adapters, selected with `--adapter`, that read the results a
+  tinybench 6 bench script prints and the JSON report `repset --output -` prints, taking each repset
+  time metric's step from the report.
 
 ### Changed
 

@@ -1,9 +1,10 @@
 """The contract every bench-harness adapter satisfies.
 
-An adapter turns a bench harness's stdout into gymrat's metric map. Every adapter
-satisfies the :class:`Adapter` contract. :class:`MetricDefaults` is what an
-adapter knows about a metric from its name alone; every built-in adapter derives
-it from one suffix table through :func:`defaults_from_suffixes`.
+An adapter turns a bench harness's stdout into a :class:`ParsedOutput`: gymrat's
+metric map, plus the step of each metric whose step the output states. Every
+adapter satisfies the :class:`Adapter` contract. :class:`MetricDefaults` is what
+an adapter knows about a metric from its name alone; every built-in adapter
+derives it from one suffix table through :func:`defaults_from_suffixes`.
 
 An adapter sends a complaint about each part of the output it cannot read cleanly
 to a :data:`~gymrat.utils.WarnSink`; most such parts (a line, a run, a benchmark,
@@ -60,8 +61,24 @@ class MetricDefaults:
     resolution: float | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ParsedOutput:
+    """What an adapter reads from one bench run's stdout.
+
+    Attributes:
+        metrics: One value per metric name.
+        steps: The step of each metric whose step the output states: the
+            smallest amount by which its value can change, a positive number in
+            the metric's unit. A metric absent from it has no step stated by the
+            output.
+    """
+
+    metrics: dict[str, float]
+    steps: dict[str, float]
+
+
 class Adapter(Protocol):
-    """Turns a benchmark harness's stdout into gymrat's metric map.
+    """Turns a benchmark harness's stdout into a :class:`ParsedOutput`.
 
     Conformance is structural: any object exposing ``name``, ``parse``, and
     ``defaults`` satisfies the protocol without inheriting from it.
@@ -75,15 +92,16 @@ class Adapter(Protocol):
         """The adapter's identifier, as named by the ``adapter`` config key."""
         ...
 
-    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> dict[str, float]:
-        """Parse ``stdout`` into a metric map, routing complaints to ``warn``.
+    def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
+        """Parse ``stdout`` into metrics and their steps, routing complaints to ``warn``.
 
         Args:
             stdout: The bench script's full standard output.
             warn: Where to send complaints about individual unreadable lines.
 
         Returns:
-            One value per metric name.
+            One value per metric name, and the step of each metric whose step
+            the output states.
 
         Raises:
             AdapterError: When ``stdout`` yields no usable metric, or yields a
@@ -119,9 +137,11 @@ _METRIC_SUFFIXES: Final[tuple[tuple[str, MetricUnit, str, float | None], ...]] =
 
 Each entry is ``(suffix, unit, kind, resolution)``, with ``unit``, ``kind`` and
 ``resolution`` as described on :class:`MetricDefaults`. A memory metric counts
-whole bytes, so its resolution is one byte; a time metric has none, because a
-timer's step depends on the machine. :func:`defaults_from_suffixes` walks the
-entries in order, and the first matching suffix wins.
+whole bytes, so its resolution is one byte. A time metric has no resolution by
+name alone, because a timer's step depends on the machine; an adapter can still
+state one it reads from the output, through :attr:`ParsedOutput.steps`.
+:func:`defaults_from_suffixes` walks the entries in order, and the first matching
+suffix wins.
 """
 
 

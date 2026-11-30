@@ -278,7 +278,7 @@ def _samples_by_dir(
         except KeyError as error:
             message = f"{stub}: unrecognized worktree dir {ctx.dir}"
             raise AssertionError(message) from error
-        collected.append(TargetSamples(ctx=ctx, samples=samples))
+        collected.append(TargetSamples(ctx=ctx, samples=samples, steps={}))
     return collected
 
 

@@ -12,7 +12,11 @@ from gymrat.metric_name import EmptyPathSegmentError
 
 
 def test_parse_when_line_has_surrounding_whitespace_does_strip_it():
-    assert metric_lines_adapter.parse("  METRIC foo=42  ") == {"foo": 42.0}
+    assert metric_lines_adapter.parse("  METRIC foo=42  ").metrics == {"foo": 42.0}
+
+
+def test_parse_when_metrics_parsed_does_state_no_step():
+    assert metric_lines_adapter.parse("METRIC foo=42\nMETRIC bar=1").steps == {}
 
 
 # ---------------------------------------------------------------------------
@@ -21,7 +25,10 @@ def test_parse_when_line_has_surrounding_whitespace_does_strip_it():
 
 
 def test_parse_when_lines_end_on_bare_carriage_return_does_split_into_metrics():
-    assert metric_lines_adapter.parse("METRIC foo=42\rMETRIC bar=1") == {"foo": 42.0, "bar": 1.0}
+    assert metric_lines_adapter.parse("METRIC foo=42\rMETRIC bar=1").metrics == {
+        "foo": 42.0,
+        "bar": 1.0,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +37,7 @@ def test_parse_when_lines_end_on_bare_carriage_return_does_split_into_metrics():
 
 
 def test_parse_when_name_contains_equals_does_split_at_last_equals():
-    assert metric_lines_adapter.parse("METRIC k=v=3.14") == {"k=v": 3.14}
+    assert metric_lines_adapter.parse("METRIC k=v=3.14").metrics == {"k=v": 3.14}
 
 
 # ---------------------------------------------------------------------------
@@ -47,7 +54,7 @@ def test_parse_when_name_contains_equals_does_split_at_last_equals():
     ],
 )
 def test_parse_when_value_matches_js_number_grammar_does_convert(stdout: str, expected: float):
-    assert metric_lines_adapter.parse(stdout) == {"val": expected}
+    assert metric_lines_adapter.parse(stdout).metrics == {"val": expected}
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +67,7 @@ def test_parse_when_non_metric_lines_present_does_ignore_them_silently():
 
     result = metric_lines_adapter.parse(
         "some other output\nMETRIC valid=1\nother log line", warnings.append
-    )
+    ).metrics
 
     assert result == {"valid": 1.0}
     assert warnings == []
@@ -100,7 +107,7 @@ def test_parse_when_metric_line_malformed_does_skip_line_with_warning(
 ):
     warnings: list[str] = []
 
-    result = metric_lines_adapter.parse(f"{offending}\nMETRIC valid=1", warnings.append)
+    result = metric_lines_adapter.parse(f"{offending}\nMETRIC valid=1", warnings.append).metrics
 
     assert (result, len(warnings)) == ({"valid": 1.0}, 1)
     assert json.dumps(offending) in warnings[0]
@@ -131,7 +138,9 @@ def test_parse_when_name_has_empty_part_does_skip_line_with_warning():
     name = 'a//b"c'
     warnings: list[str] = []
 
-    result = metric_lines_adapter.parse(f"METRIC {name}=42\nMETRIC valid=1", warnings.append)
+    result = metric_lines_adapter.parse(
+        f"METRIC {name}=42\nMETRIC valid=1", warnings.append
+    ).metrics
 
     assert result == {"valid": 1.0}
     assert len(warnings) == 1
@@ -145,7 +154,7 @@ def test_parse_when_name_has_empty_part_does_skip_line_with_warning():
 
 
 def test_parse_when_name_repeats_does_return_median_per_name():
-    result = metric_lines_adapter.parse("METRIC x=1\nMETRIC x=3")
+    result = metric_lines_adapter.parse("METRIC x=1\nMETRIC x=3").metrics
 
     assert result == {"x": 2.0}
 
@@ -169,7 +178,7 @@ def test_parse_when_name_embeds_metric_token_does_record_metric_with_warning():
     name = 'METRIC f"oo'
     warnings: list[str] = []
 
-    result = metric_lines_adapter.parse(f"METRIC {name}=42", warnings.append)
+    result = metric_lines_adapter.parse(f"METRIC {name}=42", warnings.append).metrics
 
     assert result == {name: 42.0}
     assert len(warnings) == 1
