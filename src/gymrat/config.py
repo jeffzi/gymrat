@@ -159,8 +159,8 @@ class MetricEntry:
     entry.
 
     Attributes:
-        direction: Whether a lower or a higher value is better; ``None`` keeps the
-            adapter's default.
+        direction: Whether a lower or a higher value is better; ``None`` keeps
+            lower.
         gating: Whether a regression on this metric fails the run; ``None`` defers
             to the metric's kind entry.
         exact: Whether the verdict comes from the plain median change instead of

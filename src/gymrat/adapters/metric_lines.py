@@ -8,7 +8,7 @@ several samples yields one value per name.
 import json
 import re
 
-from gymrat.adapters.contract import AdapterError, ParsedOutput, defaults_from_suffixes
+from gymrat.adapters.contract import AdapterError, ParsedOutput
 from gymrat.metric_name import MetricNameError, MultipleHashesError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
@@ -112,7 +112,6 @@ class _MetricLinesAdapter:
     """Adapter that reads ``METRIC name=value`` lines from a bench script's stdout."""
 
     name = "metric-lines"
-    defaults = staticmethod(defaults_from_suffixes)
 
     def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse ``METRIC`` lines from ``stdout`` into a median-per-name metric map.

@@ -24,7 +24,7 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from gymrat.adapters.contract import AdapterError, ParsedOutput, defaults_from_suffixes
+from gymrat.adapters.contract import AdapterError, ParsedOutput
 from gymrat.metric_name import MetricNameError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
@@ -159,7 +159,6 @@ class JsonArrayAdapter:
     extract: Callable[[object, dict[str, float], dict[str, float], WarnSink], None]
     empty_msg: str
     check: Callable[[dict[str, object], WarnSink], None] | None = None
-    defaults = staticmethod(defaults_from_suffixes)
 
     def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse the ``key`` array in ``stdout`` into metrics and their steps.

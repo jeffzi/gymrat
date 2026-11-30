@@ -82,7 +82,6 @@ async def _measure_phase(
         metric_meta=resolve_metric_meta_from_samples(
             [collected],
             run.config_metrics,
-            adapter,
             run.config_kinds,
             warn=run.sampling.warn,
         ),

@@ -209,7 +209,6 @@ async def bench_and_judge(
         else resolve_metric_meta_from_samples(
             [baseline, experiment],
             ctx.config.metrics,
-            adapter,
             ctx.config.kinds,
             warn=ctx.options.warn,
         )

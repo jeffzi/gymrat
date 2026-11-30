@@ -1,18 +1,14 @@
 """Behavioral tests for metric-meta resolution.
 
-Adapter defaults, then kind, then metric, with the steps the targets' runs
-stated ranked between kind and adapter for resolution, including the warning
+The metric name's suffix, then kind, then metric, with the steps the targets'
+runs stated ranked between kind and suffix for resolution, including the warning
 for time readings that look quantized, and the direction of the configured
 primary.
 """
 
-from collections.abc import Callable
-from dataclasses import replace
-
 import pytest
 
-from gymrat.adapters.contract import TIME_SUFFIX, Adapter, MetricDefaults, ParsedOutput
-from gymrat.adapters.metric_lines import metric_lines_adapter
+from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.config import KindEntry, MetricEntry
 from gymrat.errors import GymratError
 from gymrat.metric_meta import (
@@ -20,49 +16,32 @@ from gymrat.metric_meta import (
     resolve_metric_meta,
     resolve_metric_meta_from_samples,
 )
-from gymrat.model import GEOMEAN_DIRECTION, ResolvedMetricMeta
+from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
 from gymrat.sampling import TargetContext, TargetSamples
 from gymrat.targets import InPlaceTarget
-from gymrat.utils import WarnSink, warn_to_stderr
 from tests._config import resolved_config
 from tests._pipeline import is_quantized_warning
 from tests.report._verdicts import metric_meta
-
-
-def make_adapter(
-    defaults_fn: Callable[[str], MetricDefaults] = lambda _name: MetricDefaults(direction="lower"),
-) -> Adapter:
-    """Build a mock adapter whose per-metric defaults come from ``defaults_fn``."""
-
-    class MockAdapter:
-        name = "test-adapter"
-
-        def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
-            return ParsedOutput(metrics={}, steps={})
-
-        def defaults(self, metric_name: str) -> MetricDefaults:
-            return defaults_fn(metric_name)
-
-    return MockAdapter()
-
 
 # ---------------------------------------------------------------------------
 # resolve_metric_meta
 # ---------------------------------------------------------------------------
 
-_HEAP_METRIC = "bench-a/heap"
-_HEAP = MetricDefaults(direction="higher", kind="memory", short_name="heap", unit="bytes")
+_HEAP_METRIC = f"bench-a{MEMORY_SUFFIX}"
 _MEMORY_NOT_GATING = {"memory": KindEntry(gating=False)}
-_HEAP_STEP = replace(_HEAP, resolution=1.0)
 _MEMORY_STEP = {"memory": KindEntry(resolution=1024.0)}
 
 
 def _heap_meta(
-    resolution: float | None = None, *, gating: bool = True, exact: bool = False
+    resolution: float = 1.0,
+    *,
+    direction: Direction = "lower",
+    gating: bool = True,
+    exact: bool = False,
 ) -> ResolvedMetricMeta:
     return metric_meta(
-        "heap",
-        direction="higher",
+        "bench-a",
+        direction=direction,
         kind="memory",
         unit="bytes",
         gating=gating,
@@ -72,60 +51,59 @@ def _heap_meta(
 
 
 @pytest.mark.parametrize(
-    ("defaults", "entry", "config_kinds", "expected"),
+    ("name", "entry", "config_kinds", "expected"),
     [
         pytest.param(
-            MetricDefaults(direction="higher", unit="ns"),
+            f"bench-a{TIME_SUFFIX}",
             None,
             None,
-            metric_meta(_HEAP_METRIC, direction="higher", unit="ns"),
-            id="adapter-direction-and-unit",
+            metric_meta("bench-a", kind="time", unit="ns"),
+            id="time-suffix-sets-unit-and-kind-direction-lower",
         ),
         pytest.param(
-            _HEAP,
-            MetricEntry(direction="lower"),
+            _HEAP_METRIC,
             None,
-            metric_meta("heap", direction="lower", kind="memory", unit="bytes"),
+            {"time": KindEntry(gating=False)},
+            _heap_meta(),
+            id="memory-suffix-sets-resolution-other-kind-gating-ignored",
+        ),
+        pytest.param(
+            _HEAP_METRIC,
+            MetricEntry(direction="higher"),
+            None,
+            _heap_meta(direction="higher"),
             id="entry-direction",
         ),
         pytest.param(
-            _HEAP,
+            _HEAP_METRIC,
             MetricEntry(exact=True),
             _MEMORY_NOT_GATING,
             _heap_meta(gating=False, exact=True),
             id="kind-gating-fills-an-entry-without-gating",
         ),
         pytest.param(
-            _HEAP,
-            None,
-            {"time": KindEntry(gating=False)},
-            _heap_meta(),
-            id="other-kind-gating-ignored",
-        ),
-        pytest.param(
-            _HEAP,
+            _HEAP_METRIC,
             MetricEntry(gating=True),
             _MEMORY_NOT_GATING,
             _heap_meta(),
             id="entry-gating-beats-kind-gating",
         ),
         pytest.param(
-            MetricDefaults(direction="lower", short_name="heap"),
+            "bench-a/heap",
             None,
             {"other": KindEntry(gating=False)},
-            metric_meta("heap", kind="other", gating=False),
-            id="adapter-reports-no-kind",
+            metric_meta("bench-a/heap", kind="other", gating=False),
+            id="name-without-suffix-has-no-kind",
         ),
-        pytest.param(_HEAP_STEP, None, None, _heap_meta(1.0), id="adapter-resolution"),
         pytest.param(
-            _HEAP_STEP,
+            _HEAP_METRIC,
             MetricEntry(resolution=8.0),
             _MEMORY_STEP,
             _heap_meta(8.0),
             id="entry-resolution-beats-kind-resolution",
         ),
         pytest.param(
-            _HEAP_STEP,
+            _HEAP_METRIC,
             MetricEntry(exact=True),
             _MEMORY_STEP,
             _heap_meta(1024.0, exact=True),
@@ -133,15 +111,13 @@ def _heap_meta(
         ),
     ],
 )
-def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_adapter(
-    defaults: MetricDefaults,
+def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_suffix(
+    name: str,
     entry: MetricEntry | None,
     config_kinds: dict[str, KindEntry] | None,
     expected: ResolvedMetricMeta,
 ):
-    adapter = make_adapter(lambda _name: defaults)
-
-    result = resolve_metric_meta(_HEAP_METRIC, entry, adapter, config_kinds)
+    result = resolve_metric_meta(name, entry, config_kinds)
 
     assert result == expected
 
@@ -149,20 +125,6 @@ def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_a
 # ---------------------------------------------------------------------------
 # resolve_metric_meta_from_samples
 # ---------------------------------------------------------------------------
-
-
-def _by_metric_name(name: str) -> MetricDefaults:
-    if name == "response-time":
-        return MetricDefaults(direction="lower", unit="ns")
-    if name == "throughput":
-        return MetricDefaults(direction="higher")
-    return MetricDefaults(direction="lower")
-
-
-def _by_metric_suffix(name: str) -> MetricDefaults:
-    if name.endswith("/heap"):
-        return MetricDefaults(direction="lower", kind="memory", short_name="heap")
-    return MetricDefaults(direction="lower", kind="time", short_name="time")
 
 
 def _targets(
@@ -183,34 +145,36 @@ def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_rais
     sample_sets = [[{}, {}], [{}, {}]]
 
     with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(_targets(sample_sets), None, make_adapter(), None)
+        resolve_metric_meta_from_samples(_targets(sample_sets), None, None)
+
+
+_RESPONSE_TIME = f"response{TIME_SUFFIX}"
+_BENCH_TIME = f"bench-a{TIME_SUFFIX}"
 
 
 @pytest.mark.parametrize(
-    ("sample_sets", "defaults_fn", "config_metrics", "config_kinds", "expected"),
+    ("sample_sets", "config_metrics", "config_kinds", "expected"),
     [
         pytest.param(
-            [[{"throughput": 1.0}], [{"response-time": 1.0}]],
-            _by_metric_name,
+            [[{"throughput": 1.0}], [{_RESPONSE_TIME: 1.0}]],
             {
-                "response-time": MetricEntry(gating=False),
+                _RESPONSE_TIME: MetricEntry(gating=False),
                 "throughput": MetricEntry(exact=True),
             },
             None,
             {
-                "throughput": metric_meta("throughput", direction="higher", exact=True),
-                "response-time": metric_meta("response-time", unit="ns", gating=False),
+                "throughput": metric_meta("throughput", exact=True),
+                _RESPONSE_TIME: metric_meta("response", kind="time", unit="ns", gating=False),
             },
             id="per-metric-entries-first-seen-in-a-later-set",
         ),
         pytest.param(
-            [[{"bench-a/time": 1.0}, {"bench-a/time": 1.0, "bench-a/heap": 1.0}]],
-            _by_metric_suffix,
+            [[{_BENCH_TIME: 1.0}, {_BENCH_TIME: 2.0, _HEAP_METRIC: 1.0}]],
             None,
             _MEMORY_NOT_GATING,
             {
-                "bench-a/time": metric_meta("time", kind="time"),
-                "bench-a/heap": metric_meta("heap", gating=False, kind="memory"),
+                _BENCH_TIME: metric_meta("bench-a", kind="time", unit="ns"),
+                _HEAP_METRIC: _heap_meta(gating=False),
             },
             id="kind-gating-first-seen-in-a-later-round",
         ),
@@ -218,7 +182,6 @@ def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_rais
 )
 def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resolve_each_in_first_seen_order(
     sample_sets: list[list[dict[str, float]]],
-    defaults_fn: Callable[[str], MetricDefaults],
     config_metrics: dict[str, MetricEntry] | None,
     config_kinds: dict[str, KindEntry] | None,
     expected: dict[str, ResolvedMetricMeta],
@@ -226,7 +189,6 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
     result = resolve_metric_meta_from_samples(
         _targets(sample_sets),
         config_metrics,
-        make_adapter(defaults_fn),
         config_kinds,
     )
 
@@ -252,9 +214,9 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
             id="kind-resolution-beats-stated-step",
         ),
         pytest.param(
-            None, None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-adapter-default"
+            None, None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-suffix-default"
         ),
-        pytest.param(None, None, [{}], 1.0, id="no-stated-step-keeps-adapter-default"),
+        pytest.param(None, None, [{}], 1.0, id="no-stated-step-keeps-suffix-default"),
         pytest.param(
             None,
             None,
@@ -264,7 +226,7 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
         ),
     ],
 )
-def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_between_kind_and_adapter(
+def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_between_kind_and_suffix(
     entry: MetricEntry | None,
     config_kinds: dict[str, KindEntry] | None,
     step_sets: list[dict[str, float]],
@@ -276,7 +238,6 @@ def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_betwe
     result = resolve_metric_meta_from_samples(
         _targets(sample_sets, step_sets),
         config_metrics,
-        make_adapter(lambda _name: _HEAP_STEP),
         config_kinds,
     )
 
@@ -341,7 +302,6 @@ def test_resolve_metric_meta_from_samples_when_time_readings_look_quantized_does
     resolve_metric_meta_from_samples(
         _targets(sample_sets),
         None,
-        metric_lines_adapter,
         None,
         warn=warnings.append,
     )
@@ -366,7 +326,6 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
     resolve_metric_meta_from_samples(
         _targets(sample_sets),
         config_metrics,
-        metric_lines_adapter,
         None,
         warn=warnings.append,
     )
@@ -401,7 +360,6 @@ def test_resolve_metric_meta_from_samples_when_readings_not_quantized_does_not_w
     resolve_metric_meta_from_samples(
         _targets(sample_sets),
         None,
-        metric_lines_adapter,
         None,
         warn=warnings.append,
     )
@@ -437,7 +395,7 @@ def test_primary_direction_when_primary_named_does_return_the_direction_it_resol
     assert direction == expected
 
 
-def test_primary_direction_when_no_metric_entries_does_take_the_adapters_default():
+def test_primary_direction_when_no_metric_entries_does_resolve_lower():
     config = resolved_config(primary="throughput", metrics=None)
 
     direction = primary_direction(config)
