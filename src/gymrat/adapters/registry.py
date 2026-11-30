@@ -14,12 +14,13 @@ from gymrat.adapters.repset import repset_adapter
 from gymrat.adapters.tinybench import tinybench_adapter
 from gymrat.errors import GymratError
 
-_ADAPTERS: dict[str, Adapter] = {
-    metric_lines_adapter.name: metric_lines_adapter,
-    mitata_adapter.name: mitata_adapter,
-    repset_adapter.name: repset_adapter,
-    tinybench_adapter.name: tinybench_adapter,
-}
+_BUILT_IN_ADAPTERS: tuple[Adapter, ...] = (
+    metric_lines_adapter,
+    mitata_adapter,
+    repset_adapter,
+    tinybench_adapter,
+)
+_ADAPTERS: dict[str, Adapter] = {adapter.name: adapter for adapter in _BUILT_IN_ADAPTERS}
 
 
 def get_adapter(name: str) -> Adapter:
