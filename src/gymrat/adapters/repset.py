@@ -159,7 +159,7 @@ def _extract_result_metrics(
     if result.status == "failed":
         error = result.error
         message = error.get("message") if isinstance(error, dict) else error
-        warn_skip(warn, quoted, f" that failed{error_tail(message)}")
+        warn_skip(warn, "result", f" with an error: {json.dumps(prefix)}{error_tail(message)}")
         return
 
     median = None
