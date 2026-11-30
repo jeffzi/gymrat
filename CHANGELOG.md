@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   balances, and fails when it balances none.
 - Add a built-in `tinybench` adapter, selected with `--adapter tinybench`, that reads the results a
   tinybench 6 bench script prints.
+- Add a built-in `repset` adapter, selected with `--adapter repset`, that reads the JSON report
+  `repset --output -` prints and takes each time metric's step from the report.
 
 ### Changed
 

@@ -105,6 +105,19 @@ gymrat parses your bench command's stdout through an adapter:
   [`resolution`](#configuration) to that step: 41.67 nanoseconds (ns) on a 24 megahertz (MHz) timer
   such as Apple Silicon's. A task that batches calls and returns the per-call mean through
   `overriddenDuration` moves in the step divided by its call count.
+- **`repset`**: reads the JSON report of the repset benchmark runner. End the bench command with
+  `--output -`, as in `bench = "npx repset --output -"`, so repset writes the report to stdout and
+  its table to stderr. Each result becomes `<runtime>/<id>#time`, holding the median nanoseconds
+  per call, and, when the run measured memory, `<runtime>/<id>#memory`, holding the median bytes per
+  call: `node/concat/loop#time`. The runtime leads every name, even in a run on one runtime. gymrat
+  reads each time metric's step from the report's `time.resolution`, the timer's resolution per
+  call, so a repset time metric needs no declared [`resolution`](#configuration). gymrat skips each
+  case that failed, and warns about it.
+
+  In a bench file that holds contests, a contender's `#time` metric is the median of its
+  repetitions' medians, and its `#memory` metric comes from its first repetition. Each repetition
+  starts one process per contender, so a contest with 7 repetitions runs each contender 7 times in
+  every bench run. repset's `--contest-repetition-count` sets the count.
 
 Select one with `--adapter` or in the config file.
 
@@ -142,7 +155,7 @@ keys:
 ```toml
 bench = "npm run bench" # required: the command whose stdout carries metrics
 prepare = "npm ci && npm run build" # run once per revision before sampling
-adapter = "metric-lines" # or "mitata", "tinybench"
+adapter = "metric-lines" # or "mitata", "repset", "tinybench"
 samples = 12 # paired samples per target; see How verdicts work for valid counts
 timeout_seconds = 1800 # default; per bench invocation; flag --timeout, variable GYMRAT_TIMEOUT
 filter = "npm run bench -- --filter {names}" # scopes confirmation reruns and `gymrat probe`
@@ -178,18 +191,20 @@ detached server included. A process that starts its own session with `setsid` es
 - `runbook` names the runbook file, relative to the directory holding `gymrat.toml`. The file must
   exist.
 
-`resolution` is the size of one step of the reported value, in the metric's unit: 41.67 for a
-timer that ticks at 24 MHz and is read in nanoseconds, when each reading times one call. A reading
-that averages several calls moves in smaller steps: the tick divided by the number of calls, about
-10.4 ns for four. Declaring the tick there would hide real changes up to 1.25 ticks. gymrat gives
-`#memory` metrics a built-in step of one byte. A change of one step never signals, because the true
-change behind it can be anything from nothing to two steps. Where the bench allows it, time more
-iterations per reading instead of declaring a step: the step then shrinks relative to each reading,
-so smaller changes can signal. gymrat warns when a time metric's readings look quantized and no
-step is declared. With four or more distinct readings and a nonzero median, the warning names the
-step the readings fit. Otherwise it names the smallest gap between readings as an upper bound on
-the step, or names no step when every reading is the same value. Either way, declare the timer's
-tick divided by the calls each reading averages, rather than the value the warning names.
+`resolution` is the size of one step of the reported value, in the metric's unit: 41.67 for a timer
+that ticks at 24 MHz and is read in nanoseconds, when each reading times one call. A reading that
+averages several calls moves in smaller steps: the tick divided by the number of calls, about 10.4
+ns for four. Declaring the tick there would hide real changes up to 1.25 ticks. gymrat gives
+`#memory` metrics a built-in step of one byte. An adapter can also read a metric's step from the
+bench output, as `repset` does for each time metric; a declared `resolution` overrides it. A change
+of one step never signals, because the true change behind it can be anything from nothing to two
+steps. Where the bench allows it, time more iterations per reading instead of declaring a step: the
+step then shrinks relative to each reading, so smaller changes can signal. gymrat warns when a time
+metric's readings look quantized and it has no step, neither declared nor read from the bench
+output. With four or more distinct readings and a nonzero median, the warning names the step the
+readings fit. Otherwise it names the smallest gap between readings as an upper bound on the step, or
+names no step when every reading is the same value. Either way, declare the timer's tick divided by
+the calls each reading averages, rather than the value the warning names.
 
 Precedence: command-line flag > `GYMRAT_*` environment variable (`GYMRAT_BENCH`, `GYMRAT_SAMPLES`,
 …) > `gymrat.toml` > built-in default.
@@ -414,13 +429,14 @@ differences. Tied pairs carry no sign to flip. When fewer than 6 pairs differ, a
 fallback applies: the percentage change between the two sides' medians must exceed the metric's
 noise band.
 
-A metric's noise band is 1.5 times the larger of the two sides' half-ranges, never less than 0.5%.
-A half-range is half the span from lowest to highest sample, taken as a percentage of that side's
+A metric's noise band is 1.5 times the larger of the two sides' half-ranges, never less than 0.5%. A
+half-range is half the span from lowest to highest sample, taken as a percentage of that side's
 median. A metric measured in whole steps must also move by more than 1.25 steps: its declared
-`resolution`, or one byte for a `#memory` metric that declares none. Its band therefore never sits
-below 1.25 steps as a share of the baseline median, and a change within those 1.25 steps counts as
-noise whatever the pairs say. Setting `exact = true` on a metric skips the statistical test and the
-noise band: any difference between its medians is a change.
+`resolution`, else the step its adapter read from the bench output, else one byte for a `#memory`
+metric. Its band therefore never sits below 1.25 steps as a share of the baseline median, and a
+change within those 1.25 steps counts as noise whatever the pairs say. Setting `exact = true` on a
+metric skips the statistical test and the noise band: any difference between its medians is a
+change.
 
 Each metric lands in one class:
 

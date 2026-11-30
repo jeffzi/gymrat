@@ -21,7 +21,9 @@ def test_get_adapter_when_name_unknown_does_raise_gymrat_error_describing_valid_
     # An adapter error would gain a class-name prefix on the CLI; this one names no adapter fault.
     assert not isinstance(error, AdapterError)
     assert '"unknown"' in str(error)
-    assert all(name in (error.hint or "") for name in ("metric-lines", "mitata", "tinybench"))
+    assert all(
+        name in (error.hint or "") for name in ("metric-lines", "mitata", "repset", "tinybench")
+    )
 
 
 # ---------------------------------------------------------------------------
