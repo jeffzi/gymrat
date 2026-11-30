@@ -12,7 +12,6 @@ from collections.abc import Callable
 import pytest
 
 from gymrat.adapters.metric_lines import metric_lines_adapter
-from gymrat.adapters.payload_entry import JsonArrayAdapter
 from gymrat.errors import CommandError, GymratError
 from gymrat.exec import OUTPUT_CAP, ExecResult, ExecTimeoutError
 from gymrat.progress_events import (
@@ -29,7 +28,6 @@ from gymrat.sampling import (
     collect_samples,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
-from gymrat.utils import WarnSink
 from tests._config import resolved_config
 from tests._exec_fixtures import (
     CAPPED_STDERR_BYTES,
@@ -39,6 +37,7 @@ from tests._exec_fixtures import (
     expected_result,
     install_exec,
 )
+from tests.adapters._inputs import STEPPED_ADAPTER
 
 
 def two_in_place_targets() -> list[TargetContext]:
@@ -402,23 +401,6 @@ async def test_collect_samples_when_only_stderr_overran_the_cap_does_parse_the_s
     assert [ts.samples for ts in samples] == [[{"x": 1.0}]]
 
 
-def _copy_metrics_and_steps(
-    entry: object, metrics: dict[str, float], steps: dict[str, float], _warn: WarnSink
-) -> None:
-    if isinstance(entry, dict):
-        metrics.update(entry["metrics"])
-        steps.update(entry["steps"])
-
-
-_STEPPED_ADAPTER = JsonArrayAdapter(
-    name="stepped",
-    key="items",
-    last=False,
-    extract=_copy_metrics_and_steps,
-    empty_msg="No items yielded",
-)
-
-
 def _stepped_runs(steps_by_call: dict[int, dict[str, float]]) -> Callable[[int], ExecResult]:
     """Answer run ``call`` with metric ``x`` and the steps ``steps_by_call`` holds for it."""
 
@@ -456,7 +438,7 @@ async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_larg
     options = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
 
     result = await collect_samples(
-        _STEPPED_ADAPTER, two_in_place_targets(), options, asyncio.Event()
+        STEPPED_ADAPTER, two_in_place_targets(), options, asyncio.Event()
     )
 
     assert [ts.steps for ts in result] == expected

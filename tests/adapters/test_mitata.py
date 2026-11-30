@@ -158,7 +158,8 @@ def test_parse_when_metric_prefix_contains_hash_does_raise_adapter_error():
 
 # Which name shape leaves an empty segment is pinned in tests/test_metric_name.py;
 # here the empty segment arrives through a substituted argument, proving the adapter
-# checks the prefix after substitution.
+# checks the prefix after substitution. The run also reports a heap average, so the
+# test proves a rejected prefix drops the memory metric along with the time metric.
 def test_parse_when_metric_name_has_empty_path_segment_does_skip_run_with_one_warning():
     stdout = build_stdout(
         [

@@ -13,6 +13,10 @@ entry to prove the adapter keeps parsing past it. :func:`task` and
 :data:`VALID_TASK` are their tinybench counterparts, and :func:`build_repset_stdout`,
 :func:`repset_result` and :data:`VALID_RESULT` their repset counterparts.
 
+:data:`STEPPED_ADAPTER` is a :class:`~gymrat.adapters.payload_entry.JsonArrayAdapter`
+over an ``{"items": [...]}`` envelope whose entries each carry a ``metrics`` and a
+``steps`` mapping, copied as they stand, for tests of steps an adapter states.
+
 :func:`unknown_adapter_error` asks the registry itself for the error
 ``get_adapter`` raises on an unknown name. A test that only checks such an
 error reaches its caller compares against it, so the wording stays pinned in
@@ -25,8 +29,10 @@ carries no test functions of its own.
 import json
 from typing import Any
 
+from gymrat.adapters.payload_entry import JsonArrayAdapter
 from gymrat.adapters.registry import get_adapter
 from gymrat.errors import GymratError
+from gymrat.utils import WarnSink
 
 
 def unknown_adapter_error(name: str) -> GymratError:
@@ -168,3 +174,20 @@ def repset_result(
 
 VALID_RESULT = repset_result("valid")
 """A well-formed ok result that parses to ``{"node/valid#time": 1000}``."""
+
+
+def _copy_metrics_and_steps(
+    entry: object, metrics: dict[str, float], steps: dict[str, float], _warn: WarnSink
+) -> None:
+    if isinstance(entry, dict):
+        metrics.update(entry["metrics"])
+        steps.update(entry["steps"])
+
+
+STEPPED_ADAPTER = JsonArrayAdapter(
+    name="stepped",
+    key="items",
+    last=False,
+    extract=_copy_metrics_and_steps,
+    empty_msg="No items yielded",
+)
