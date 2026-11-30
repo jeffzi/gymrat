@@ -22,9 +22,8 @@ from gymrat.adapters.payload_entry import (
     is_finite_or_warn,
     named_subject,
     record_metric,
-    warn_skip,
 )
-from gymrat.utils import NS_PER_MS, Number, WarnSink
+from gymrat.utils import NS_PER_MS, Number, WarnSink, warn_skip
 
 _COLLISION_ADVICE = "give the tasks distinct names"
 

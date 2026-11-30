@@ -25,7 +25,7 @@ from typing import Final
 from pydantic import ValidationError
 
 from gymrat.adapters.contract import AdapterError, ParsedOutput, defaults_from_suffixes
-from gymrat.metric_name import MetricNameError
+from gymrat.metric_name import MetricNameError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
     LINE_TERMINATORS,
@@ -34,24 +34,11 @@ from gymrat.utils import (
     drop_prefix_errors,
     expected_got,
     phrase_for_error,
+    warn_skip,
     warn_to_stderr,
 )
 
 _JSON_DECODER = json.JSONDecoder()
-
-
-def warn_skip(warn: WarnSink, subject: str, tail: str) -> None:
-    """Send a "Skipping <subject><tail>" warning.
-
-    Args:
-        warn: The sink that receives the warning.
-        subject: What is being skipped, e.g. ``'run of "my-bench"'``. Any alias or
-            task name it names is JSON-escaped, so a line terminator in it cannot
-            split the warning.
-        tail: The reason, from :func:`~gymrat.adapters.payload_entry.first_problem`
-            or written by the caller.
-    """
-    warn(f"warning: skipping {subject}{tail}")
 
 
 def _scan_json_objects(text: str) -> tuple[list[dict[str, object]], str | None]:
@@ -264,18 +251,13 @@ def accepts_metric_prefix(prefix: str, warn: WarnSink, wording: NameWording) -> 
         warn_skip(
             warn,
             wording.skipped,
-            " with a line terminator in its metric name: "
-            f"{wording.origin}{wording.terminator_note}",
+            flaw_tail("a line terminator", f"{wording.origin}{wording.terminator_note}"),
         )
         return False
     try:
         parse_metric_name(prefix)
     except MetricNameError as exc:
-        warn_skip(
-            warn,
-            wording.skipped,
-            f" with {exc.flaw} in its metric name: {json.dumps(prefix)}",
-        )
+        warn_skip(warn, wording.skipped, flaw_tail(exc.flaw, json.dumps(prefix)))
         return False
     return True
 
@@ -379,7 +361,7 @@ def is_finite_or_warn(value: float, warn: WarnSink, subject: str, key: str) -> b
     Args:
         value: The reading to check.
         warn: The sink that receives the warning.
-        subject: What is being skipped, as for :func:`warn_skip`.
+        subject: What is being skipped, as for :func:`~gymrat.utils.warn_skip`.
         key: The dotted path of ``value``, named in the warning.
 
     Returns:

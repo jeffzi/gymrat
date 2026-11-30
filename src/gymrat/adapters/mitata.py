@@ -23,9 +23,8 @@ from gymrat.adapters.payload_entry import (
     is_finite_or_warn,
     named_subject,
     record_metric,
-    warn_skip,
 )
-from gymrat.utils import Number, WarnSink
+from gymrat.utils import Number, WarnSink, warn_skip
 
 _COLLISION_ADVICE = "give the benchmark aliases distinct $placeholders to separate the runs"
 

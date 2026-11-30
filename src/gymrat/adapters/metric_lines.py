@@ -9,13 +9,14 @@ import json
 import re
 
 from gymrat.adapters.contract import AdapterError, ParsedOutput, defaults_from_suffixes
-from gymrat.metric_name import MetricNameError, MultipleHashesError
+from gymrat.metric_name import MetricNameError, MultipleHashesError, flaw_tail
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.utils import (
     LINE_TERMINATORS,
     WarnSink,
     finite_or_none,
     medians_by_name,
+    warn_skip,
     warn_to_stderr,
 )
 
@@ -102,10 +103,7 @@ def _follows_grammar(metric_name: str, warn: WarnSink) -> bool:
         )
         raise AdapterError(msg) from exc
     except MetricNameError as exc:
-        warn(
-            f"warning: skipping METRIC line with {exc.flaw} in its metric name: "
-            f"{json.dumps(metric_name)}"
-        )
+        warn_skip(warn, "METRIC line", flaw_tail(exc.flaw, json.dumps(metric_name)))
         return False
     return True
 
