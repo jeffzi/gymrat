@@ -86,9 +86,10 @@ def test_parse_when_arg_value_given_does_serialize_js_style(value: Any, serializ
 # ---------------------------------------------------------------------------
 
 # One non-ASCII terminator per skip site catches both a missing escape and an
-# ``ensure_ascii=False`` regression; the per-character escape table is pinned once,
-# on error_tail in tests/adapters/test_payload_entry.py, and which characters
-# count as line terminators is pinned on LINE_TERMINATORS in tests/utils/test_utils.py.
+# ``ensure_ascii=False`` regression; that error_tail escapes a terminator and leaves
+# other characters as they are is pinned once in tests/adapters/test_payload_entry.py,
+# and which characters count as line terminators is pinned on LINE_TERMINATORS in
+# tests/utils/test_utils.py.
 _LINE_TERMINATOR_ALIAS = "enc\u2028ode"
 
 
