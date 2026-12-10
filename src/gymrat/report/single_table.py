@@ -5,7 +5,7 @@ between them; each scope closes on the geomean of the metrics above it. The row
 cells are pre-aligned here — magnitude, spread, glyph, delta and band each
 padded to their column's width — and built once as styled rich ``Text``, whose
 plain text sizes the columns; the grid around them is drawn by
-:mod:`gymrat.report.table`.
+:mod:`gymrat.report.table_grid`.
 """
 
 from __future__ import annotations
@@ -16,9 +16,16 @@ from typing import TYPE_CHECKING
 from rich.cells import cell_len
 from rich.text import Text
 
+from gymrat.report.comparison_rows import (
+    CandidateCell,
+    ComparisonRow,
+    ScopeAggregate,
+    comparison_aggregate_rows,
+    comparison_row_builder,
+)
 from gymrat.report.display import QUIET_VERDICTS
 from gymrat.report.style import VERDICT_STYLES
-from gymrat.report.table.cells import (
+from gymrat.report.table_cells import (
     GEOMEAN_LABEL,
     NO_GEOMEAN_FIGURE,
     NO_GEOMEAN_FIGURE_STYLE,
@@ -37,7 +44,7 @@ from gymrat.report.table.cells import (
     verdict_cell,
     verdict_widths,
 )
-from gymrat.report.table.grid import (
+from gymrat.report.table_grid import (
     VALUE_COLUMN_MIN,
     AggregateLine,
     AggregateRows,
@@ -49,21 +56,14 @@ from gymrat.report.table.grid import (
     render_body,
     value_widths,
 )
-from gymrat.report.text.comparison_rows import (
-    CandidateCell,
-    ComparisonRow,
-    ScopeAggregate,
-    comparison_aggregate_rows,
-    comparison_row_builder,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from gymrat.model import GeomeanResult
     from gymrat.report.display import DisplayClass
-    from gymrat.report.table.cells import VerdictWidths
-    from gymrat.report.table.grid import TableSkeleton
+    from gymrat.report.table_cells import VerdictWidths
+    from gymrat.report.table_grid import TableSkeleton
     from gymrat.report.types import CandidateComparison, ComparisonResult
 
 # The glyph slot a geomean figure fills — a blank, since the row states a mean,

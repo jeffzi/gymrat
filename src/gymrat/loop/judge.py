@@ -55,7 +55,7 @@ if TYPE_CHECKING:
 
     from gymrat.adapters.contract import Adapter
     from gymrat.config import KindEntry
-    from gymrat.loop.iterate.run import IterateOptions
+    from gymrat.loop.iterate import IterateOptions
     from gymrat.model import MetricVerdict, ResolvedMetricMeta
     from gymrat.report.loop import RerunAnswer
     from gymrat.report.types import ComparisonResult, MetricComparisons

@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any, Literal
 
-from gymrat.loop.iterate.run import HookInvocation
+from gymrat.loop.iterate import HookInvocation
 from gymrat.session.schema import HookStage
 from tests.loop.iterate._fixtures import iterate_session_header
 

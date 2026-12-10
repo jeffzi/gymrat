@@ -13,7 +13,7 @@ titles, borders, rules and rows, beside the value-cell builders
 (:func:`value_widths`, :func:`join_value_cell`) that pad a value cell's magnitude
 and spread into fields of their own. The verdict-cell builders that do the same
 for a verdict cell's glyph, delta and band live in
-:mod:`gymrat.report.table.cells`.
+:mod:`gymrat.report.table_cells`.
 
 The rendering half draws the grid. The box chrome — column padding, the ``│``
 separators, and the ``┼`` rules closing a header or a run of rows — is delegated
@@ -38,7 +38,7 @@ from rich.text import Text
 from gymrat.metric_sections import section_metrics
 from gymrat.report.format import SPREAD_SEPARATOR
 from gymrat.report.style import RENDER_WIDTH, markup, render_line_list
-from gymrat.report.table.cells import METRIC_COLUMN_HEADER, scope_label
+from gymrat.report.table_cells import METRIC_COLUMN_HEADER, scope_label
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

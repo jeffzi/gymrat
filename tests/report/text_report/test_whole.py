@@ -25,7 +25,7 @@ from gymrat.config import KindEntry
 from gymrat.model import Exclusion
 from gymrat.report.labels import truncate_labels
 from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
-from gymrat.report.text.render import render_measure_report, render_report
+from gymrat.report.text_report import render_measure_report, render_report
 from gymrat.report.types import CandidateMetric, MetricComparison, ReportOptions
 from tests.report._assertions import (
     line_containing,

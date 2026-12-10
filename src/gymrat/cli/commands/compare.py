@@ -40,7 +40,7 @@ from gymrat.config import config_trace_args, resolve_config
 from gymrat.errors import GATE_EXIT_CODE
 from gymrat.report.json_doc import render_json
 from gymrat.report.tally import count_verdicts
-from gymrat.report.text.render import gated_geomean_trips, render_report
+from gymrat.report.text_report import gated_geomean_trips, render_report
 from gymrat.report.types import (
     ComparisonResult,
     FailOnCondition,

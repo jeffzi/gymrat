@@ -20,8 +20,8 @@ from gymrat.report.format import (
     format_pair_count,
     format_percent_delta,
 )
-from gymrat.report.table.cells import VerdictParts, indented_section_label
-from gymrat.report.table.grid import AggregateRows
+from gymrat.report.table_cells import VerdictParts, indented_section_label
+from gymrat.report.table_grid import AggregateRows
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from gymrat.model import MetricVerdict
     from gymrat.report.display import DisplayClass
     from gymrat.report.format import MetricCellParts
-    from gymrat.report.table.grid import AggregateLine
+    from gymrat.report.table_grid import AggregateLine
     from gymrat.report.types import CandidateComparison, MetricComparison
     from gymrat.verdict import KindAggregate
 

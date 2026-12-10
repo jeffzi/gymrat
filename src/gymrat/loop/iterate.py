@@ -1,12 +1,12 @@
 """Measure one edit of an open session, record it, and phrase it for the agent.
 
 The iteration is benched and judged through
-:func:`gymrat.loop.iterate.judge.bench_and_judge`. Holding the repository lock
+:func:`gymrat.loop.judge.bench_and_judge`. Holding the repository lock
 across the call is the caller's job — two concurrent sessions' bench runs would
 perturb each other's measurements.
 
 How a confirmation rerun rewrites the verdicts is
-:func:`gymrat.loop.iterate.judge.apply_confirmation`'s contract.
+:func:`gymrat.loop.judge.apply_confirmation`'s contract.
 
 The loop header lands last, replacing the comparison table's own header, so the
 table opens on the loop's terms rather than on ``gymrat compare``'s.
@@ -47,7 +47,7 @@ from gymrat.exec import (
     ExecTimeoutError,
     exec,  # noqa: A004 -- names the subprocess executor `exec`
 )
-from gymrat.loop.iterate.judge import (
+from gymrat.loop.judge import (
     Confirmation,
     IterationContext,
     Judged,
@@ -84,7 +84,7 @@ from gymrat.report.loop import (
     format_verdict_block,
 )
 from gymrat.report.style import render_lines
-from gymrat.report.text.render import render_report
+from gymrat.report.text_report import render_report
 from gymrat.report.types import ReportOptions
 from gymrat.sample_balance import require_balanced_samples
 from gymrat.session import budget as _budget

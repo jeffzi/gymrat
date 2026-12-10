@@ -6,7 +6,7 @@ its value and verdict fields on its own cells, so a candidate's figures align
 within its column without dragging the others wider. The aggregate rows state one
 geomean per candidate column, each labelled once in the name column. The grid
 around the cells — the ``│`` separators, the ``─`` rules and their junctions — is
-drawn by :mod:`gymrat.report.table`, so the columns line up across every
+drawn by :mod:`gymrat.report.table_grid`, so the columns line up across every
 section.
 """
 
@@ -18,8 +18,15 @@ from typing import TYPE_CHECKING
 from rich.cells import cell_len
 from rich.text import Text
 
+from gymrat.report.comparison_rows import (
+    CandidateCell,
+    ComparisonRow,
+    ScopeAggregate,
+    comparison_aggregate_rows,
+    comparison_row_builder,
+)
 from gymrat.report.style import SCOPE_SEPARATOR, VERDICT_STYLES
-from gymrat.report.table.cells import (
+from gymrat.report.table_cells import (
     CELL_GUTTER,
     GEOMEAN_LABEL,
     NO_GEOMEAN_FIGURE,
@@ -36,7 +43,7 @@ from gymrat.report.table.cells import (
     verdict_cell,
     verdict_widths,
 )
-from gymrat.report.table.grid import (
+from gymrat.report.table_grid import (
     VALUE_COLUMN_MIN,
     AggregateLine,
     AggregateRows,
@@ -48,21 +55,14 @@ from gymrat.report.table.grid import (
     render_body,
     value_widths,
 )
-from gymrat.report.text.comparison_rows import (
-    CandidateCell,
-    ComparisonRow,
-    ScopeAggregate,
-    comparison_aggregate_rows,
-    comparison_row_builder,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from gymrat.model import GeomeanResult
     from gymrat.report.display import DisplayClass
-    from gymrat.report.table.cells import VerdictWidths
-    from gymrat.report.table.grid import TableSkeleton, ValueWidths
+    from gymrat.report.table_cells import VerdictWidths
+    from gymrat.report.table_grid import TableSkeleton, ValueWidths
     from gymrat.report.types import (
         CandidateComparison,
         ComparisonResult,

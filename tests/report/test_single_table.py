@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from gymrat.model import Exclusion
-from gymrat.report.text.render import render_report
+from gymrat.report.text_report import render_report
 
 if TYPE_CHECKING:
     from gymrat.model import GeomeanResult

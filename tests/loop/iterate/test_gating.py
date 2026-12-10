@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from gymrat.config import MetricEntry, ResolvedConfig, StopConfig
-from gymrat.loop.iterate.judge import scoped_bench
-from gymrat.loop.iterate.run import IterateOptions, derive_outcome, iterate_session
+from gymrat.loop.iterate import IterateOptions, derive_outcome, iterate_session
+from gymrat.loop.judge import scoped_bench
 from gymrat.progress_events import (
     ConfirmFinished,
     ConfirmStarted,

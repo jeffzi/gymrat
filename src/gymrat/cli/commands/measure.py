@@ -34,7 +34,7 @@ from gymrat.command_run import with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
 from gymrat.loop.baseline import measure_baseline
 from gymrat.report.json_doc import render_measure_json
-from gymrat.report.text.render import render_measure_report
+from gymrat.report.text_report import render_measure_report
 from gymrat.report.types import DEFAULT_REPORT_OPTIONS, MeasurementResult
 from gymrat.sampling import RunOptions, TargetSpec
 from gymrat.session.paths import repo_root

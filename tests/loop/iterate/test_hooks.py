@@ -13,7 +13,7 @@ import pytest
 
 from gymrat import exec as gymrat_exec
 from gymrat.exec import FAILURE_EXIT_CODE, ExecOptions, ExecResult, ExecTimeoutError
-from gymrat.loop.iterate.run import run_hook
+from gymrat.loop.iterate import run_hook
 from gymrat.session.records import IterationRecord, record_to_wire
 from gymrat.session.schema import HookStage
 from tests._clock import install_monotonic_clock
@@ -131,7 +131,7 @@ async def test_run_hook_when_command_finishes_does_record_its_duration(
         clock.tick(250.0)
         return result
 
-    monkeypatch.setattr("gymrat.loop.iterate.run.exec", exec_taking_250_ms)
+    monkeypatch.setattr("gymrat.loop.iterate.exec", exec_taking_250_ms)
 
     run = await run_hook(hooks.invocation_of(hooks.hook_command("")))
 
@@ -182,7 +182,7 @@ async def test_run_hook_when_hook_outruns_timeout_does_kill_it_as_timed_out(
     hooks: HookScripts, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     command = hooks.hook_command("import time\ntime.sleep(5)\n")
-    monkeypatch.setattr("gymrat.loop.iterate.run.HOOK_TIMEOUT_MS", 200)
+    monkeypatch.setattr("gymrat.loop.iterate.HOOK_TIMEOUT_MS", 200)
 
     run = await run_hook(hooks.invocation_of(command))
 

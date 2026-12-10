@@ -13,7 +13,7 @@ from rich.cells import cell_len
 
 from gymrat.model import Exclusion
 from gymrat.report.style import VERDICT_STYLES
-from gymrat.report.text.render import render_report
+from gymrat.report.text_report import render_report
 from gymrat.report.types import ReportOptions
 from tests._ansi import (
     strip_ansi,

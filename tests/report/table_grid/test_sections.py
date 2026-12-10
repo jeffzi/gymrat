@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from gymrat.config import KindEntry
-from gymrat.report.table.grid import (
+from gymrat.report.table_grid import (
     GroupBlock,
     MetricBlock,
     TitleLine,

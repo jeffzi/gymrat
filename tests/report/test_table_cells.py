@@ -13,7 +13,7 @@ import pytest
 
 from gymrat.report.format import PLUS_MINUS
 from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
-from gymrat.report.table.cells import (
+from gymrat.report.table_cells import (
     DETECTS_PREFIX,
     VerdictParts,
     VerdictWidths,

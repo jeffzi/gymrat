@@ -23,7 +23,7 @@ from gymrat.cli.style import (
     STYLE_REGRESSED,
     STYLE_RUNNING,
 )
-from gymrat.cli.supervise.text import UNKNOWN_TOOL_NAME, exit_phase_text, loop_segments
+from gymrat.cli.supervise.text import UNKNOWN_TOOL_NAME, loop_segments
 from gymrat.cli.supervise.types import (
     Capped,
     Composing,
@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from gymrat.cli.supervise.types import FinishedTool, Liveness, NestedActivity
     from gymrat.session.progress_file import ProgressSnapshot
     from gymrat.session.store import ReadSessionResult
+    from gymrat.supervisor.exit_sequence import ExitPhase
 
 # Bounds for the tool-name column: floor prevents jitter across short names
 # (Read, Edit, Bash); ceiling prevents a long name from pushing the layout.
@@ -224,6 +225,22 @@ def _build_waiting_text(waiting: Waiting, now: int, tz: tzinfo | None) -> Text:
     mark = f" {GLYPH_ERROR}" if last.result == "error" else ""
     label = f"(last tool: {_shown_tool_name(last)}{mark} at {clock})"
     return Text(f"{idle} {label}", style=STYLE_ALERT)
+
+
+def exit_phase_text(phase: ExitPhase | Exiting) -> str:
+    """The exit-sequence phase line both dashboard modes show, without elapsed time.
+
+    Args:
+        phase: The phase the run-end exit sequence is in.
+
+    Returns:
+        ``settling…`` while settling, otherwise the lock wait naming the holder's
+        PID, or ``PID unknown`` when the holder cannot be read.
+    """
+    if phase.kind == "settling":
+        return "settling…"
+    holder = "unknown" if phase.pid is None else str(phase.pid)
+    return f"waiting for gymrat (PID {holder})"
 
 
 def _pending_label(liveness: Responding | Composing | Exiting) -> str:

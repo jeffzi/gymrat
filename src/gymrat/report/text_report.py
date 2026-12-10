@@ -6,9 +6,10 @@ verbose method footer, and the worktree-cleanup footer. A measure report is the
 run header, the measurement table, and the worktree-cleanup footer — it carries
 no verdict machinery, since a single run has nothing to compare against.
 
-The comparison tables come from :mod:`.single` and :mod:`.multi`. The measurement
-table, the selection of the metrics a compare report highlights, and the footer
-lines naming how each verdict was decided are built here.
+The comparison tables come from :mod:`gymrat.report.single_table` and
+:mod:`gymrat.report.comparison_table`. The measurement table, the selection of
+the metrics a compare report highlights, and the footer lines naming how each
+verdict was decided are built here.
 
 The table renderers return lines already resolved to text (ANSI or plain) for the
 run's color choice; the summary, highlights, and footer blocks are built as rich
@@ -30,6 +31,7 @@ from rich.text import Text
 from gymrat.metric_name import escape_literal, format_inline
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.model import PERMUTATION_MIN_N, PERMUTATION_P_THRESHOLD
+from gymrat.report.comparison_table import render_comparison_table
 from gymrat.report.display import GLYPHS, DisplayClass, display_class
 from gymrat.report.format import (
     PLUS_MINUS,
@@ -40,6 +42,14 @@ from gymrat.report.format import (
     is_noise_percentage_undefined,
 )
 from gymrat.report.labels import truncate_labels
+from gymrat.report.measure_table import (
+    MeasuredRow,
+    measured_cells,
+    measured_header_cells,
+    measured_row,
+)
+from gymrat.report.run_header import run_header, target_run_header
+from gymrat.report.single_table import render_table
 from gymrat.report.style import (
     SCOPE_SEPARATOR,
     VARIANT_NAME_STYLE,
@@ -49,23 +59,14 @@ from gymrat.report.style import (
     render_line_list,
     render_lines,
 )
-from gymrat.report.table.cells import group_metric_cell, scope_label
-from gymrat.report.table.grid import (
+from gymrat.report.table_cells import group_metric_cell, scope_label
+from gymrat.report.table_grid import (
     build_cell_dispatcher,
     plan_sections,
     plan_table_skeleton,
     render_body,
 )
 from gymrat.report.tally import CandidateVerdict, each_candidate_verdict, verdict_summary_parts
-from gymrat.report.text.measure_table import (
-    MeasuredRow,
-    measured_cells,
-    measured_header_cells,
-    measured_row,
-)
-from gymrat.report.text.multi import render_comparison_table
-from gymrat.report.text.run_header import run_header, target_run_header
-from gymrat.report.text.single import render_table
 from gymrat.report.types import (
     DEFAULT_REPORT_OPTIONS,
     GeomeanFailOn,
@@ -78,7 +79,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from gymrat.model import GeomeanResult, MetricVerdict, ResolvedMetricMeta
-    from gymrat.report.table.grid import SectionedMetric
+    from gymrat.report.table_grid import SectionedMetric
     from gymrat.report.types import (
         CandidateComparison,
         ComparisonResult,

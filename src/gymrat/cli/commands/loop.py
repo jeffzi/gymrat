@@ -53,7 +53,7 @@ from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import CliFlags, config_trace_args, resolve_benchless_config, resolve_config
 from gymrat.errors import GATE_EXIT_CODE
 from gymrat.loop.discard import DiscardResult, discard_session
-from gymrat.loop.iterate.run import IterateOptions, IterateResult, iterate_session
+from gymrat.loop.iterate import IterateOptions, IterateResult, iterate_session
 from gymrat.loop.keep import KeepOptions, KeepResult, keep_session
 from gymrat.loop.status import status_data, status_session
 from gymrat.loop.stop_condition import LoopStopError
