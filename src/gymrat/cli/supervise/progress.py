@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Literal, override
 from gymrat import utils
 from gymrat.cli.console import stderr_console
 from gymrat.cli.live_display import LiveDisplayMixin, format_timestamp
-from gymrat.cli.supervise.frame import build_frame
+from gymrat.cli.supervise.frame import build_frame, exit_phase_text
 from gymrat.cli.supervise.reducer import (
     ReporterState,
     advance,
@@ -27,7 +27,6 @@ from gymrat.cli.supervise.reducer import (
     plain_line,
     wants_session_refresh,
 )
-from gymrat.cli.supervise.text import exit_phase_text
 from gymrat.model import GEOMEAN_DIRECTION
 from gymrat.session.progress_file import read_progress as _default_read_progress
 from gymrat.session.store import read_live_session

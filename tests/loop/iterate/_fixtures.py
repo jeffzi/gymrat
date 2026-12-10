@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
 #: Where ``iterate_session`` looks up ``collect_samples``, the one sampling seam the stubs replace.
-COLLECT_SAMPLES_TARGET = "gymrat.loop.iterate.judge.collect_samples"
+COLLECT_SAMPLES_TARGET = "gymrat.loop.judge.collect_samples"
 
 #: Ten rounds of a bench that stayed near 100.
 BASELINE_MS: list[float] = [100, 101, 99, 100, 102, 98, 100, 101, 99, 100]
@@ -211,7 +211,7 @@ def assert_permutation(
 
 
 def install_collect_samples(monkeypatch: pytest.MonkeyPatch) -> CollectSamplesRecorder:
-    """Replace ``gymrat.loop.iterate.judge.collect_samples`` with a fresh recorder."""
+    """Replace ``gymrat.loop.judge.collect_samples`` with a fresh recorder."""
     recorder = CollectSamplesRecorder()
     monkeypatch.setattr(COLLECT_SAMPLES_TARGET, recorder)
     return recorder

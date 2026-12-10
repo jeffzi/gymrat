@@ -18,6 +18,13 @@ from typing import TYPE_CHECKING
 from rich.cells import cell_len
 from rich.text import Text
 
+from gymrat.report.comparison_rows import (
+    CandidateCell,
+    ComparisonRow,
+    ScopeAggregate,
+    comparison_aggregate_rows,
+    comparison_row_builder,
+)
 from gymrat.report.style import SCOPE_SEPARATOR, VERDICT_STYLES
 from gymrat.report.table.cells import (
     CELL_GUTTER,
@@ -47,13 +54,6 @@ from gymrat.report.table.grid import (
     plan_table_skeleton,
     render_body,
     value_widths,
-)
-from gymrat.report.text.comparison_rows import (
-    CandidateCell,
-    ComparisonRow,
-    ScopeAggregate,
-    comparison_aggregate_rows,
-    comparison_row_builder,
 )
 
 if TYPE_CHECKING:

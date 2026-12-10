@@ -1,4 +1,4 @@
-"""Tests for the Rich-free loop-summary and exit-phase text of the supervise dashboard."""
+"""Tests for the Rich-free loop-summary text of the supervise dashboard."""
 
 from __future__ import annotations
 
@@ -6,8 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from gymrat.cli.supervise.text import exit_phase_text, loop_segments
-from gymrat.supervisor.exit_sequence import ExitPhase
+from gymrat.cli.supervise.text import loop_segments
 from tests.cli.supervise._fixtures import read_result
 from tests.session.records._fixtures import make_iteration, session_state
 
@@ -43,30 +42,3 @@ def test_loop_segments_when_last_iteration_has_an_outcome_does_style_its_delta_a
         outcome,
         expected_role,
     )
-
-
-# ---------------------------------------------------------------------------
-# exit_phase_text
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("phase", "expected"),
-    [
-        pytest.param(ExitPhase(kind="settling", pid=None), "settling…", id="settling"),
-        pytest.param(
-            ExitPhase(kind="waiting-lock", pid=4242),
-            "waiting for gymrat (PID 4242)",
-            id="waiting-lock",
-        ),
-        pytest.param(
-            ExitPhase(kind="waiting-lock", pid=None),
-            "waiting for gymrat (PID unknown)",
-            id="waiting-lock-unknown-pid",
-        ),
-    ],
-)
-def test_exit_phase_text_when_phase_varies_does_name_the_phase_and_lock_holder(
-    phase: ExitPhase, expected: str
-):
-    assert exit_phase_text(phase) == expected

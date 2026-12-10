@@ -16,7 +16,7 @@ from typing import Literal
 from gymrat.errors import GymratError
 from gymrat.exec import kill_live_process_groups
 from gymrat.git import try_git
-from gymrat.report.text.render import format_cleanup_failures
+from gymrat.report.text_report import format_cleanup_failures
 from gymrat.sampling import WorktreeInfo
 from gymrat.signals import (
     deferring_termination_signals,

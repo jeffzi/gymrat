@@ -22,7 +22,7 @@ import pytest
 from gymrat import signals, worktree_sweep
 from gymrat.errors import CommandError, GymratError
 from gymrat.loop.stop_condition import LoopStopError
-from gymrat.report.text.render import format_cleanup_failures
+from gymrat.report.text_report import format_cleanup_failures
 from gymrat.sampling import (
     TargetSpec,
     WorktreeInfo,

@@ -28,7 +28,7 @@ import pytest
 from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.config import HooksConfig, StopConfig
 from gymrat.errors import GymratError
-from gymrat.loop.iterate.run import IterateOptions, iterate_session
+from gymrat.loop.iterate import IterateOptions, iterate_session
 from gymrat.loop.stop_condition import LoopStopError
 from gymrat.progress_events import (
     ConfirmSkipped,

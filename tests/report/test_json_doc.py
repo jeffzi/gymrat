@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from gymrat.loop.discard import DiscardResult
-from gymrat.loop.iterate.run import IterateResult
+from gymrat.loop.iterate import IterateResult
 from gymrat.report.json_doc import (
     BudgetSummary,
     render_discard_json,

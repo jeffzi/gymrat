@@ -28,8 +28,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from gymrat.cli.supervise.frame import IDLE_WARN_MS, format_eta
-from gymrat.cli.supervise.text import exit_phase_text
+from gymrat.cli.supervise.frame import IDLE_WARN_MS, exit_phase_text, format_eta
 from gymrat.session.progress_file import ProgressSnapshot
 from gymrat.session.store import BestIteration
 from gymrat.supervisor.exit_sequence import ExitPhase

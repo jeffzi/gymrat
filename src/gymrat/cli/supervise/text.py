@@ -16,10 +16,8 @@ from gymrat.report.format import format_percent_delta
 from gymrat.utils import StyledSegment, pluralize
 
 if TYPE_CHECKING:
-    from gymrat.cli.supervise.types import Exiting
     from gymrat.session.schema import Outcome
     from gymrat.session.store import ReadSessionResult
-    from gymrat.supervisor.exit_sequence import ExitPhase
 
 NO_SESSION_TEXT = "no session yet"
 """Shown in place of the loop summary before any session data has been read."""
@@ -29,22 +27,6 @@ UNKNOWN_TOOL_NAME = "unknown"
 
 type LoopStyle = Literal["alert", "count", "done", "meta", "pending", "plain", "regressed"]
 """The style role of a loop-summary segment; ``"plain"`` means unstyled."""
-
-
-def exit_phase_text(phase: ExitPhase | Exiting) -> str:
-    """The exit-sequence phase line both dashboard modes show, without elapsed time.
-
-    Args:
-        phase: The phase the run-end exit sequence is in.
-
-    Returns:
-        ``settling…`` while settling, otherwise the lock wait naming the holder's
-        PID, or ``PID unknown`` when the holder cannot be read.
-    """
-    if phase.kind == "settling":
-        return "settling…"
-    holder = "unknown" if phase.pid is None else str(phase.pid)
-    return f"waiting for gymrat (PID {holder})"
 
 
 def _iter_label(count: int, max_iterations: int | None) -> str:

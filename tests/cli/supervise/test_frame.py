@@ -16,8 +16,9 @@ from rich.box import ROUNDED
 from rich.style import Style
 
 from gymrat.cli.style import STYLE_DONE, STYLE_META, STYLE_REGRESSED
-from gymrat.cli.supervise.frame import format_eta
+from gymrat.cli.supervise.frame import exit_phase_text, format_eta
 from gymrat.session.store import BestIteration
+from gymrat.supervisor.exit_sequence import ExitPhase
 from tests._rich import sealed_console
 from tests.cli.supervise._fixtures import (
     FRAME_WIDTH,
@@ -167,3 +168,30 @@ def test_format_eta_when_given_milliseconds_does_round_to_the_two_largest_tiers(
     ms: float, expected: str
 ) -> None:
     assert format_eta(ms) == expected
+
+
+# ---------------------------------------------------------------------------
+# exit_phase_text
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected"),
+    [
+        pytest.param(ExitPhase(kind="settling", pid=None), "settling…", id="settling"),
+        pytest.param(
+            ExitPhase(kind="waiting-lock", pid=4242),
+            "waiting for gymrat (PID 4242)",
+            id="waiting-lock",
+        ),
+        pytest.param(
+            ExitPhase(kind="waiting-lock", pid=None),
+            "waiting for gymrat (PID unknown)",
+            id="waiting-lock-unknown-pid",
+        ),
+    ],
+)
+def test_exit_phase_text_when_phase_varies_does_name_the_phase_and_lock_holder(
+    phase: ExitPhase, expected: str
+):
+    assert exit_phase_text(phase) == expected

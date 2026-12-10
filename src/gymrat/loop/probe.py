@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from gymrat.errors import GymratError
 from gymrat.loop.baseline import measure_baseline
-from gymrat.loop.iterate.judge import EXPERIMENT_LABEL, scoped_bench
+from gymrat.loop.judge import EXPERIMENT_LABEL, scoped_bench
 from gymrat.sampling import RunOptions, TargetSpec
 from gymrat.session.store import latest_baseline, require_open_session
 from gymrat.stats import percent_delta

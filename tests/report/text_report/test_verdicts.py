@@ -21,7 +21,7 @@ import pytest
 
 from gymrat.model import PERMUTATION_MIN_N
 from gymrat.report.style import VERDICT_STYLES
-from gymrat.report.text.render import (
+from gymrat.report.text_report import (
     footer_lines,
     gated_geomean_trips,
     render_report,

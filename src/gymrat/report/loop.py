@@ -1,7 +1,7 @@
 """How the loop states an iteration: its run header and the verdict it closes on.
 
 The table between an iteration's header and its verdict is the comparison report
-:mod:`gymrat.report.text` already renders: the loop only replaces the header
+:mod:`gymrat.report.text_report` already renders: the loop only replaces the header
 above it and appends the verdict below it, so a reader who knows ``gymrat
 compare`` reads an iteration without relearning anything. The lines follow the
 same conventions — the verdict block's colors, the dimmed ``·`` — so an
@@ -36,7 +36,7 @@ from gymrat.report.style import (
     join_header_parts,
     markup,
 )
-from gymrat.report.text.render import paired_samples
+from gymrat.report.text_report import paired_samples
 from gymrat.utils import SHORT_SHA_LENGTH, first_line, medians_by_name, pluralize
 
 if TYPE_CHECKING:
