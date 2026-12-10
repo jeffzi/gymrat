@@ -15,7 +15,7 @@ import pytest
 from rich.text import Text
 
 from gymrat.report.format import SPREAD_SEPARATOR, MetricCellParts
-from gymrat.report.table.grid import (
+from gymrat.report.table_grid import (
     AggregateLine,
     HeaderLine,
     RuleLine,
@@ -27,7 +27,7 @@ from gymrat.report.table.grid import (
 if TYPE_CHECKING:
     from syrupy.assertion import SnapshotAssertion
 
-    from gymrat.report.table.grid import BodyLine
+    from gymrat.report.table_grid import BodyLine
 
 # ---------------------------------------------------------------------------
 # body rules

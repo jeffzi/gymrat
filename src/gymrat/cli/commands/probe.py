@@ -63,8 +63,8 @@ from gymrat.report.style import (
     VERDICT_STYLES,
     render_lines,
 )
-from gymrat.report.table.cells import VERDICT_COLUMN_MIN, group_metric_cell
-from gymrat.report.table.grid import (
+from gymrat.report.table_cells import VERDICT_COLUMN_MIN, group_metric_cell
+from gymrat.report.table_grid import (
     VALUE_COLUMN_MIN,
     build_cell_dispatcher,
     compute_column_width,

@@ -17,7 +17,7 @@ from gymrat.report.comparison_rows import (
     kind_geomean_of,
     shown_verdict,
 )
-from gymrat.report.table.grid import AggregateLine
+from gymrat.report.table_grid import AggregateLine
 from tests.report._comparisons import (
     create_candidate,
     gating_kind,
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from gymrat.model import PermutationVerdict
-    from gymrat.report.table.grid import AggregateRows
+    from gymrat.report.table_grid import AggregateRows
 
 # ---------------------------------------------------------------------------
 # kind_geomean_of / group_geomean_of — reading a candidate's aggregate back out

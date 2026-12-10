@@ -59,8 +59,8 @@ from gymrat.report.style import (
     render_line_list,
     render_lines,
 )
-from gymrat.report.table.cells import group_metric_cell, scope_label
-from gymrat.report.table.grid import (
+from gymrat.report.table_cells import group_metric_cell, scope_label
+from gymrat.report.table_grid import (
     build_cell_dispatcher,
     plan_sections,
     plan_table_skeleton,
@@ -79,7 +79,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from gymrat.model import GeomeanResult, MetricVerdict, ResolvedMetricMeta
-    from gymrat.report.table.grid import SectionedMetric
+    from gymrat.report.table_grid import SectionedMetric
     from gymrat.report.types import (
         CandidateComparison,
         ComparisonResult,

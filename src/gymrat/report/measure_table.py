@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 from rich.text import Text
 
 from gymrat.report.format import format_metric_cell_parts
-from gymrat.report.table.cells import (
+from gymrat.report.table_cells import (
     header_metric_cell,
     indented_section_label,
     variant_name_cell,
@@ -22,7 +22,7 @@ from gymrat.report.table.cells import (
 if TYPE_CHECKING:
     from gymrat.model import ResolvedMetricMeta
     from gymrat.report.format import MetricCellParts
-    from gymrat.report.table.grid import NamedRow, TableSkeleton
+    from gymrat.report.table_grid import NamedRow, TableSkeleton
 
 
 class MeasuredMetric(Protocol):
