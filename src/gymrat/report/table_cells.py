@@ -239,25 +239,33 @@ class VerdictWidths:
     pairs: int = 0
 
 
-def verdict_widths(cells: Sequence[VerdictParts]) -> VerdictWidths:
+def verdict_widths(
+    cells: Sequence[VerdictParts], *, aggregates: Sequence[VerdictParts] = ()
+) -> VerdictWidths:
     """Measure a column of verdict cells so every cell pads to the same fields.
 
-    A word standing in for a delta is not measured; a caller that wants the
-    delta field to fit a word widens it itself. Only a cell stating a detectable
-    change pads its pair count.
+    A metric cell's word, such as ``unstable``, widens the delta field so the
+    fields after it line up with the other cells'. An aggregate's word, the
+    geomean's ``no stable metrics`` stand-in, does not: nothing follows it in
+    its cell, so widening for it would only push every metric cell's delta
+    right. Only a cell stating a detectable change pads its pair count.
 
     Args:
-        cells: The verdict cells to measure.
+        cells: The metric verdict cells to measure.
+        aggregates: The aggregate verdict cells sharing the column.
 
     Returns:
-        The widest delta, band and detectable change across all cells, and the
-        widest pair count among the cells stating a detectable change.
+        The widest delta or metric word, band and detectable change across all
+        cells, and the widest pair count among the cells stating a detectable
+        change.
     """
+    every_cell = [*cells, *aggregates]
+    delta_texts = [*(cell.delta for cell in every_cell), *(cell.word for cell in cells)]
     return VerdictWidths(
-        delta=max((len(cell.delta) for cell in cells), default=0),
-        band=max((len(cell.band) for cell in cells), default=0),
-        detects=max((len(cell.detects) for cell in cells), default=0),
-        pairs=max((len(cell.pairs) for cell in cells if cell.detects != ""), default=0),
+        delta=max(map(len, delta_texts), default=0),
+        band=max((len(cell.band) for cell in every_cell), default=0),
+        detects=max((len(cell.detects) for cell in every_cell), default=0),
+        pairs=max((len(cell.pairs) for cell in every_cell if cell.detects != ""), default=0),
     )
 
 
