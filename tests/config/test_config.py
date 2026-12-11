@@ -1,6 +1,8 @@
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -17,7 +19,6 @@ from gymrat.config import (
     find_implicit_base,
     inspect_config,
     resolve_config,
-    runbook_problem,
 )
 from gymrat.errors import GymratError
 from tests._config import benchless_config
@@ -156,26 +157,6 @@ def test_resolve_config_when_stop_sets_only_max_iterations_under_geomean_does_re
     result = resolve_config(CliFlags())
 
     assert result.stop == StopConfig(max_iterations=5)
-
-
-# ---------------------------------------------------------------------------
-# problem helpers
-# ---------------------------------------------------------------------------
-
-
-def test_runbook_problem_when_path_cannot_be_read_does_name_the_path_and_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    def failing_stat(_path: Path, **_kwargs: object) -> object:
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(Path, "stat", failing_stat)
-
-    problem = runbook_problem("runbook.md", tmp_path)
-
-    assert problem is not None
-    assert "runbook.md" in problem
-    assert problem.endswith(": Permission denied")
 
 
 # ---------------------------------------------------------------------------
@@ -417,6 +398,29 @@ def test_inspect_config_when_runbook_not_an_existing_file_does_report_naming_fie
     assert len(result.problems) == 1
     assert "runbook" in result.problems[0]
     assert result.problems[0].endswith(f'"{runbook}"')
+
+
+def test_inspect_config_when_runbook_path_cannot_be_read_does_report_naming_the_path_and_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    write_config(tmp_path, {"bench": "config-bench", "runbook": "runbook.md"})
+    monkeypatch.chdir(tmp_path)
+    real_stat = Path.stat
+
+    def stat_denied_for_the_runbook(path: Path, **kwargs: bool) -> os.stat_result:
+        if path.name == "runbook.md":
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, **kwargs)
+
+    monkeypatch.setattr(
+        Path, "stat", create_autospec(Path.stat, side_effect=stat_denied_for_the_runbook)
+    )
+
+    result = inspect_config(CliFlags())
+
+    assert len(result.problems) == 1
+    assert '"runbook.md"' in result.problems[0]
+    assert result.problems[0].endswith(": Permission denied")
 
 
 def test_inspect_config_when_runbook_embeds_nul_does_report_problem_not_raise(

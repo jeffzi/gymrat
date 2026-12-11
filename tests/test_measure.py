@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from gymrat.loop.baseline import MeasureOptions, measure
+from gymrat.loop.baseline import measure
 from gymrat.metric_stats import compute_metric_stats
 from gymrat.sampling import TargetSpec
 from tests._git import EMIT_ONE_BENCH, write_committed_bench
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 
 def _measure_main(run: RunOptions) -> Awaitable[MeasurementResult]:
-    return measure(MeasureOptions(run=run, target=TargetSpec(label=None, target="main")))
+    return measure(run=run, target=TargetSpec(label=None, target="main"))
 
 
 async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metric_over_its_own_readings(
@@ -55,20 +55,16 @@ async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metr
 # ---------------------------------------------------------------------------
 
 
-def _e2e_options(target: str) -> MeasureOptions:
-    return MeasureOptions(
-        run=run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0),
-        target=TargetSpec(label=None, target=target),
-    )
-
-
 @needs_posix_shell
 async def test_measure_when_ref_target_does_bench_in_a_disposable_worktree(
     repo: str,
 ):
     write_committed_bench(repo, EMIT_ONE_BENCH)
 
-    result = await measure(_e2e_options("HEAD"))
+    result = await measure(
+        run=run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0),
+        target=TargetSpec(label=None, target="HEAD"),
+    )
 
     assert result.metrics["x"].median == 1.0
     assert result.cleanup.removed == 1

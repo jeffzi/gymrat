@@ -244,10 +244,9 @@ def render_asyncapi(
         The AsyncAPI 3.0.0 document as a nested dict, ready for YAML
         serialization.
     """
-    wire_maps = [log.wire_to_class for log in _LOGS]
     messages: dict[str, object] = {}
-    for log, schema, wire_to_class in zip(_LOGS, schemas, wire_maps, strict=True):
-        messages.update(_build_messages(wire_to_class, schema["$defs"], log.schema_file))
+    for log, schema in zip(_LOGS, schemas, strict=True):
+        messages.update(_build_messages(log.wire_to_class, schema["$defs"], log.schema_file))
 
     return {
         "asyncapi": "3.0.0",
@@ -267,10 +266,10 @@ def render_asyncapi(
             log.channel: {
                 "address": log.address,
                 "messages": {
-                    wire: {"$ref": f"#/components/messages/{wire}"} for wire in wire_to_class
+                    wire: {"$ref": f"#/components/messages/{wire}"} for wire in log.wire_to_class
                 },
             }
-            for log, wire_to_class in zip(_LOGS, wire_maps, strict=True)
+            for log in _LOGS
         },
         "operations": {name: _build_operation(reader) for name, reader in READERS.items()},
         "components": {
@@ -394,8 +393,7 @@ def _build_field_table(
 
     for field_name, field_schema in props.items():
         type_str = _render_type(field_schema)
-        is_const = "const" in field_schema
-        status = "required" if field_name in required_set or is_const else "optional"
+        status = "required" if field_name in required_set else "optional"
         description = str(field_schema.get("description", ""))
         rows.append(f"| `{field_name}` | {type_str} | {status} | {description} |")
 

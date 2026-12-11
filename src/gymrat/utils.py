@@ -515,37 +515,14 @@ def stderr_text_of(error: object) -> str:
 # ---------------------------------------------------------------------------
 
 
-def otlp_endpoint(value: str | None) -> str | None:
-    """Apply the one trimming rule every reader of the OTLP endpoint shares.
-
-    Args:
-        value: A raw endpoint, from a flag or ``OTEL_EXPORTER_OTLP_ENDPOINT``.
-
-    Returns:
-        The endpoint with surrounding whitespace trimmed, or ``None`` when
-        nothing is left, which means "no endpoint".
-    """
-    return (value or "").strip() or None
-
-
-def otlp_endpoint_from_env(name: str = ENDPOINT_ENV) -> str | None:
-    """Read an OTLP endpoint variable from the environment, trimmed by :func:`otlp_endpoint`.
-
-    Args:
-        name: The environment variable that holds the endpoint.
-
-    Returns:
-        The trimmed endpoint, or ``None`` when the variable is unset or blank.
-    """
-    return otlp_endpoint(os.environ.get(name))
-
-
 def otlp_traces_url(endpoint: str | None = None) -> str | None:
     """Resolve the URL spans are posted to, as the OTLP exporter's environment precedence does.
 
     An explicit endpoint wins, then ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` as
     written, then ``OTEL_EXPORTER_OTLP_ENDPOINT``; a base endpoint is joined
-    with the traces path.
+    with the traces path. Every endpoint is trimmed of surrounding whitespace,
+    and one left blank counts as unset; a blank explicit endpoint still wins,
+    so it reads no variable.
 
     Args:
         endpoint: The OTLP base endpoint passed in, or ``None`` to read the
@@ -555,11 +532,12 @@ def otlp_traces_url(endpoint: str | None = None) -> str | None:
         The traces URL, or ``None`` when no endpoint is configured.
     """
     if endpoint is None:
-        traces_endpoint = otlp_endpoint_from_env(TRACES_ENDPOINT_ENV)
-        if traces_endpoint is not None:
+        traces_endpoint = os.environ.get(TRACES_ENDPOINT_ENV, "").strip()
+        if traces_endpoint:
             return traces_endpoint
-    base = otlp_endpoint(endpoint) if endpoint is not None else otlp_endpoint_from_env()
-    if base is None:
+        endpoint = os.environ.get(ENDPOINT_ENV)
+    base = (endpoint or "").strip()
+    if not base:
         return None
     separator = "" if base.endswith("/") else "/"
     return f"{base}{separator}{_OTLP_TRACES_PATH}"
@@ -1100,8 +1078,6 @@ _CONSTRAINT_PHRASES: dict[str, str] = {
 
 
 def _rejects_blank(error_type: str, ctx: dict[str, object]) -> bool:
-    if error_type == "string_too_short":
-        return ctx.get("min_length") == 1
     return error_type == "string_pattern_mismatch" and ctx.get("pattern") == NON_BLANK_PATTERN
 
 

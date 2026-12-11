@@ -14,8 +14,8 @@ import pytest
 from gymrat.cli.run_setup import resolve_render_mode
 from gymrat.compare import compare
 from gymrat.config import ResolvedConfig, resolve_config
-from gymrat.loop.baseline import MeasureOptions
 from gymrat.report.types import ComparisonResult, MeasurementResult
+from gymrat.sampling import TargetSpec
 from tests._config import resolved_config
 from tests.loop._probe import install_measure
 from tests.report._comparisons import create_comparison_result
@@ -75,8 +75,8 @@ def stub_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def capture_measure(
     monkeypatch: pytest.MonkeyPatch, result: MeasurementResult | None = None
-) -> list[MeasureOptions]:
-    """Stub the ``measure`` seam and capture the options of each call.
+) -> list[TargetSpec]:
+    """Stub the ``measure`` seam and capture the target of each call.
 
     The fake lets a test pin the label and raw rounds a recording is built from.
 
@@ -85,20 +85,20 @@ def capture_measure(
         result: What the fake hands back; a default clean run when ``None``.
 
     Returns:
-        The options of every call, in order; empty if the seam was never reached.
+        The target of every call, in order; empty if the seam was never reached.
     """
     handed_back = create_measurement_result() if result is None else result
-    return install_measure(monkeypatch, handed_back).calls
+    return install_measure(monkeypatch, handed_back).targets
 
 
-def stub_measure(monkeypatch: pytest.MonkeyPatch) -> list[MeasureOptions]:
+def stub_measure(monkeypatch: pytest.MonkeyPatch) -> list[TargetSpec]:
     """Stub both config resolution and the ``measure`` seam with a default clean run.
 
     Args:
         monkeypatch: The fixture that installs the fakes.
 
     Returns:
-        The options each call to the fake ``measure`` received, in call order.
+        The target each call to the fake ``measure`` received, in call order.
     """
     stub_resolve(monkeypatch)
     return capture_measure(monkeypatch)

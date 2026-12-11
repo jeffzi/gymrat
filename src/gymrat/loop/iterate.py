@@ -564,7 +564,6 @@ async def run_hook(invocation: HookInvocation) -> HookRun:
     )
     duration_ms = utils.monotonic_ms() - started_at
 
-    timed_out = isinstance(result, ExecTimeoutError)
     record = HookRecord(
         type="hook",
         at=utils.now_ns(),
@@ -576,7 +575,7 @@ async def run_hook(invocation: HookInvocation) -> HookRun:
         duration_ms=duration_ms,
         stdout_bytes=result.stdout_bytes,
         stderr_bytes=result.stderr_bytes,
-        timed_out=timed_out,
+        timed_out=isinstance(result, ExecTimeoutError),
     )
     return HookRun(record=record, report=_format_report(invocation.stage, result))
 

@@ -19,9 +19,9 @@ settled config is returned only when that list is empty.
 pipeline and raise the first collected problem.
 
 The checks the pipeline applies beyond the file schema live here too: the blank
-flag check, :func:`loop_key_problems` for cross-field rules, and
-:func:`runbook_problem` for the runbook path. :func:`validate_config_dict`
-runs the schema and the cross-field rules over an in-memory config.
+flag check, :func:`loop_key_problems` for cross-field rules, and the runbook
+path check. :func:`validate_config_dict` runs the schema and the cross-field
+rules over an in-memory config.
 
 The file side of the pipeline lives here as well. :func:`load_config_file_collecting`
 reads and validates ``gymrat.toml``, collecting every problem.
@@ -609,33 +609,6 @@ def loop_key_problems(config: BenchlessConfig) -> list[str]:
     return problems
 
 
-def runbook_problem(runbook: str, base_dir: Path) -> str | None:
-    """Return a problem string when ``runbook`` does not name an existing file.
-
-    The runbook is anchored the same way as the implicit ``gymrat.toml`` lookup,
-    because a runbook path is authored relative to the repository the config
-    lives in.
-
-    Args:
-        runbook: Path to the runbook, relative to ``base_dir``.
-        base_dir: Directory the runbook path is resolved against.
-
-    Returns:
-        A problem string when ``runbook`` does not resolve to an existing
-        regular file, or ``None`` when it does.
-    """
-    resolved = Path(os.path.normpath(base_dir / runbook))
-    try:
-        info = resolved.stat()
-    except FileNotFoundError:
-        info = None
-    except (OSError, ValueError) as exc:
-        return f"Cannot read runbook path {json.dumps(runbook)}: {_reason(exc)}"
-    if info is None or not stat.S_ISREG(info.st_mode):
-        return invalid_value_message("runbook", "a path to an existing file", runbook)
-    return None
-
-
 def validate_config_dict(config: dict[str, object]) -> None:
     """Validate an in-memory config dict the same way a loaded ``gymrat.toml`` is.
 
@@ -786,11 +759,20 @@ def _resolve_runbook(
     if config.runbook is None or config_path is None:
         return config
     config_dir = Path(config_path).parent
-    problem = runbook_problem(config.runbook, config_dir)
-    if problem is not None:
-        problems.append(problem)
+    resolved = os.path.normpath(config_dir / config.runbook)
+    try:
+        info = Path(resolved).stat()
+    except FileNotFoundError:
+        info = None
+    except (OSError, ValueError) as exc:
+        problems.append(f"Cannot read runbook path {json.dumps(config.runbook)}: {_reason(exc)}")
         return config
-    return replace(config, runbook=os.path.normpath(config_dir / config.runbook))
+    if info is None or not stat.S_ISREG(info.st_mode):
+        problems.append(
+            invalid_value_message("runbook", "a path to an existing file", config.runbook)
+        )
+        return config
+    return replace(config, runbook=resolved)
 
 
 def inspect_config(flags: CliFlags, base_dir: str | Path | None = None) -> ConfigInspection:

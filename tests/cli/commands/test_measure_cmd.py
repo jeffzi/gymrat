@@ -50,7 +50,7 @@ def test_measure_when_no_target_given_does_measure_the_current_directory(
     result = runner.invoke(app, ["measure", "--bench", "sh bench.sh"])
 
     assert result.exit_code == 0
-    assert captured[0].target == TargetSpec(label=None, target=".")
+    assert captured[0] == TargetSpec(label=None, target=".")
 
 
 # ---------------------------------------------------------------------------

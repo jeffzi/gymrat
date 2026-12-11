@@ -26,7 +26,7 @@ from gymrat.cli.supervise.preflight import (
 from gymrat.config import ResolvedConfig, StopConfig
 from gymrat.doctor import Check, DoctorReport, build_doctor_report
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
-from gymrat.loop.baseline import MeasureOptions, measure
+from gymrat.loop.baseline import measure
 from gymrat.loop.keep import gate_off_warning
 from gymrat.loop.stop_condition import stop_reason
 from gymrat.session.paths import (
@@ -87,7 +87,7 @@ def install_measure(monkeypatch: pytest.MonkeyPatch) -> MeasurementResult:
         label=".gymrat/worktrees/baseline", rounds=[{"total_ms": 10.0}, {"total_ms": 11.0}]
     )
 
-    async def measured(_options: MeasureOptions) -> MeasurementResult:
+    async def measured(**_kwargs: object) -> MeasurementResult:
         clock.tick(_MEASURE_MS)
         return result
 

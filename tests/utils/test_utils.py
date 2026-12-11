@@ -54,7 +54,6 @@ from gymrat.utils import (
     loads_strict_json,
     medians_by_name,
     os_error_reason,
-    otlp_endpoint,
     otlp_traces_url,
     parse_bounded_positive_int,
     pluralize,
@@ -865,25 +864,6 @@ def test_stream_color_from_env_when_environment_and_tty_vary_does_let_the_enviro
 
 
 # ---------------------------------------------------------------------------
-# otlp_endpoint
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        pytest.param("  http://localhost:4318\n", "http://localhost:4318", id="padded"),
-        pytest.param("  \t", None, id="blank"),
-        pytest.param(None, None, id="unset"),
-    ],
-)
-def test_otlp_endpoint_when_given_a_raw_value_does_trim_it_or_report_none(
-    value: str | None, expected: str | None
-):
-    assert otlp_endpoint(value) == expected
-
-
-# ---------------------------------------------------------------------------
 # otlp_traces_url
 # ---------------------------------------------------------------------------
 
@@ -916,6 +896,30 @@ def test_otlp_endpoint_when_given_a_raw_value_does_trim_it_or_report_none(
             id="trailing-slash-base",
         ),
         pytest.param(None, {}, None, id="unset"),
+        pytest.param(
+            "  http://given:4318\n",
+            {},
+            "http://given:4318/v1/traces",
+            id="padded-explicit-endpoint",
+        ),
+        pytest.param(
+            "  \t",
+            {ENDPOINT_ENV: "http://base:4318"},
+            None,
+            id="blank-explicit-endpoint-reads-no-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "  http://traces/custom\n"},
+            "http://traces/custom",
+            id="padded-traces-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "  \t", ENDPOINT_ENV: "http://base:4318"},
+            "http://base:4318/v1/traces",
+            id="blank-traces-variable-falls-back-to-base",
+        ),
     ],
 )
 def test_otlp_traces_url_when_endpoints_vary_does_follow_the_exporter_precedence(

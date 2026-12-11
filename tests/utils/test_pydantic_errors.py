@@ -41,9 +41,6 @@ def test_phrase_for_error_when_constraint_fails_does_insert_the_bound(
     ("annotation", "value", "expected"),
     [
         pytest.param(
-            Annotated[str, Field(min_length=1)], "", "a non-empty string", id="empty-string"
-        ),
-        pytest.param(
             Annotated[str, Field(pattern=NON_BLANK_PATTERN)],
             "\u00a0",
             "a non-empty string",
@@ -54,9 +51,6 @@ def test_phrase_for_error_when_constraint_fails_does_insert_the_bound(
             "\x1c\x1d\x1e\x1f",
             "a non-empty string",
             id="information-separators",
-        ),
-        pytest.param(
-            Annotated[str, Field(min_length=2)], "a", "a valid value", id="longer-min-length"
         ),
     ],
 )

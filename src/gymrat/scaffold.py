@@ -209,9 +209,8 @@ def _blocking_path(base_dir: Path, relative: str) -> str | None:
     # A file or dangling symlink where a directory of the path belongs leaves
     # nowhere to write; ``is_file`` reports such a path as missing, not blocked.
     # The entry to name is that directory, since it is the one the user removes.
-    for parent in reversed(Path(relative).parents):
-        if parent == Path():
-            continue
+    # The last of a relative path's parents is ``.``, the base directory itself.
+    for parent in reversed(Path(relative).parents[:-1]):
         ancestor = base_dir / parent
         if ancestor.exists(follow_symlinks=False) and not ancestor.is_dir():
             return parent.as_posix()

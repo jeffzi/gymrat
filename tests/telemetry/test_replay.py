@@ -69,7 +69,7 @@ if TYPE_CHECKING:
 
 def _replay(session_log: str, sup_log: str) -> tuple[Any, ...]:
     with memory_tracing(SESSION_ID) as exporter:
-        replay_session(session_log, [sup_log])
+        replay_session(session_record(at=T0), session_log, [sup_log])
     return exporter.get_finished_spans()
 
 
@@ -222,7 +222,7 @@ def test_replay_session_when_command_in_one_run_links_to_another_does_parent_und
     write_supervisor_log(second_log, [replay_launch_event(at=T4), replay_turn_end(at=T5)])
 
     with memory_tracing(SESSION_ID) as exporter:
-        replay_session(session_log, [first_log, second_log])
+        replay_session(session_record(at=T0), session_log, [first_log, second_log])
 
     cmd_span = span_by_name(exporter.get_finished_spans(), "gymrat.command.measure")
     assert cmd_span.parent.span_id == span_id_of(SESSION_ID, run_span_key(T1))
@@ -278,6 +278,18 @@ def test_replay_session_when_records_surround_commands_does_add_each_to_one_span
 # ---------------------------------------------------------------------------
 
 
+def test_replay_session_when_log_empty_after_the_header_read_does_export_the_session_span(
+    log_paths: tuple[str, str],
+):
+    session_log, _ = log_paths
+
+    with memory_tracing(SESSION_ID) as exporter:
+        count = replay_session(session_record(at=T0), session_log, [])
+
+    (span,) = exporter.get_finished_spans()
+    assert (count, span.start_time, span.end_time) == (1, T0, T0)
+
+
 def test_replay_session_when_called_does_return_span_count(log_paths: tuple[str, str]):
     session_log, sup_log = log_paths
     header = session_record(at=T0)
@@ -286,7 +298,7 @@ def test_replay_session_when_called_does_return_span_count(log_paths: tuple[str,
     write_standard_run(sup_log)
 
     with memory_tracing(SESSION_ID) as exporter:
-        count = replay_session(session_log, [sup_log])
+        count = replay_session(header, session_log, [sup_log])
 
     spans = exporter.get_finished_spans()
     assert count == len(spans)
@@ -504,7 +516,7 @@ async def test_replay_session_when_later_command_appends_record_live_does_match_
     live_spans = live_exporter.get_finished_spans()
 
     with memory_tracing(header.session_id) as replay_exporter:
-        replay_session(session_jsonl_path(repo), [])
+        replay_session(header, session_jsonl_path(repo), [])
 
     replay_spans = replay_exporter.get_finished_spans()
     live_compare = span_by_name(live_spans, "gymrat.command.compare")
@@ -543,7 +555,7 @@ async def test_replay_session_when_gymrat_traceparent_set_live_does_match_replay
     (live_cmd,) = spans_by_prefix(live_spans, "gymrat.command.")
 
     with memory_tracing(header.session_id) as replay_exporter:
-        replay_session(jsonl_path, [sup_log])
+        replay_session(header, jsonl_path, [sup_log])
 
     replay_spans = replay_exporter.get_finished_spans()
     (replay_cmd,) = spans_by_prefix(replay_spans, "gymrat.command.")
@@ -569,7 +581,7 @@ async def test_replay_session_when_session_log_holds_blank_lines_live_does_match
         await with_repo_lock("compare", ok_body)
 
     with memory_tracing(header.session_id) as replay_exporter:
-        replay_session(jsonl_path, [])
+        replay_session(header, jsonl_path, [])
 
     live_ids = _command_span_ids(live_exporter.get_finished_spans())
     assert list(live_ids) == ["gymrat.command.measure", "gymrat.command.compare"]
