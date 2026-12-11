@@ -19,11 +19,13 @@ from gymrat.errors import GymratError
 from gymrat.loop.discard import discard_session
 from gymrat.session.paths import baseline_worktree_dir, experiment_worktree_dir
 from gymrat.session.records import KeepRecord
-from tests._git import commit_all, head_of, status_of
+from gymrat.session.workspace import advance_baseline
+from tests._git import commit_all, head_of, run_git, status_of
 from tests.loop._settle import (
     assert_settling_record,
     commit_and_keep,
     commit_experiment_directly,
+    commit_iteration,
     edit_experiment,
     gating_blocked_history,
     keep_an_edit,
@@ -191,6 +193,83 @@ def test_discard_session_when_nothing_measured_and_clean_does_refuse(repo: str):
         discard_session(repo)
 
     assert excinfo.value.reason == "nothing-to-discard"
+
+
+# ---------------------------------------------------------------------------
+# discard_session realigns a baseline an interrupted keep moved
+# ---------------------------------------------------------------------------
+
+
+def _interrupt_a_keep(repo_dir: str) -> str:
+    """Keep iteration 1, then let a keep of iteration 2 move the baseline and die before its record.
+
+    Args:
+        repo_dir: The repository the session opens in.
+
+    Returns:
+        The commit iteration 1 was kept onto: the last kept position.
+    """
+    start_with(repo_dir)
+    kept = commit_and_keep(repo_dir, 1, "cache the regex")
+    advance_baseline(baseline_worktree_dir(repo_dir), kept)
+    interrupted = commit_iteration(repo_dir, 2, "inline the lookup")
+    advance_baseline(baseline_worktree_dir(repo_dir), interrupted)
+    return kept
+
+
+def _lock_index(worktree: str) -> Path:
+    """Hold ``worktree``'s index lock so any git command that writes its index fails."""
+    lock = Path(run_git(["rev-parse", "--absolute-git-dir"], worktree)) / "index.lock"
+    lock.touch()
+    return lock
+
+
+def test_discard_session_when_interrupted_keep_moved_the_baseline_does_return_it_to_the_kept_commit(
+    repo: str,
+):
+    kept = _interrupt_a_keep(repo)
+
+    discard_session(repo)
+
+    assert head_of(baseline_worktree_dir(repo)) == kept
+    assert head_of(experiment_worktree_dir(repo)) == kept
+
+
+def test_discard_session_when_baseline_already_at_kept_commit_does_leave_it_untouched(repo: str):
+    start_with(repo)
+    kept = commit_and_keep(repo, 1, "cache the regex")
+    advance_baseline(baseline_worktree_dir(repo), kept)
+    commit_iteration(repo, 2, "inline the lookup")
+    _lock_index(baseline_worktree_dir(repo))
+
+    result = discard_session(repo)
+
+    assert result.record is not None
+    assert head_of(baseline_worktree_dir(repo)) == kept
+
+
+def test_discard_session_when_baseline_cannot_move_does_raise_naming_the_baseline_worktree(
+    repo: str,
+):
+    _interrupt_a_keep(repo)
+    _lock_index(baseline_worktree_dir(repo))
+
+    with pytest.raises(GymratError) as excinfo:
+        discard_session(repo)
+
+    assert baseline_worktree_dir(repo) in str(excinfo.value)
+
+
+def test_discard_session_when_earlier_realignment_failed_does_retry_it(repo: str):
+    kept = _interrupt_a_keep(repo)
+    lock = _lock_index(baseline_worktree_dir(repo))
+    with pytest.raises(GymratError):
+        discard_session(repo)
+    lock.unlink()
+
+    discard_session(repo)
+
+    assert head_of(baseline_worktree_dir(repo)) == kept
 
 
 def test_discard_session_when_session_id_mismatches_does_carry_stale_session_reason(repo: str):
