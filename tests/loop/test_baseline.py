@@ -9,7 +9,6 @@ lines, so the record is checked against what the measurement reported.
 from __future__ import annotations
 
 import asyncio
-import shlex
 import sys
 from typing import TYPE_CHECKING
 from unittest.mock import create_autospec
@@ -35,7 +34,7 @@ def test_measure_baseline_when_measured_does_build_the_record_from_the_measureme
 ):
     (tmp_path / "bench.py").write_text(_BENCH_SOURCE, encoding="utf-8")
     options = run_options(
-        samples=2, bench=f"{shlex.quote(sys.executable)} bench.py", prepare=None, timeout_seconds=60
+        samples=2, bench=f'"{sys.executable}" bench.py', prepare=None, timeout_seconds=60
     )
     monkeypatch.setattr(
         "gymrat.utils.monotonic_ms", create_autospec(monotonic_ms, side_effect=[1_000.0, 1_500.0])
