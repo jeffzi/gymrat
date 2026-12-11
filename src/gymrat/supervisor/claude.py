@@ -415,6 +415,11 @@ class _ClaudeSession:
     the running cost, and later stops leave that cost untouched. ``interrupt``
     is soft — it calls ``client.interrupt()`` without tearing down the
     connection — while ``abort`` disconnects the client to unblock the stream.
+
+    An ``interrupt`` that lands while a turn is running keeps drawing the
+    stream until that turn's result arrives, so the outcome carries the cost
+    the interrupted turn reports. Messages drawn while waiting emit nothing. An
+    ``abort`` ends the wait, leaving the cost at the last result's figure.
     """
 
     def __init__(
@@ -437,6 +442,8 @@ class _ClaudeSession:
         self._cost_usd = 0.0
         self._mapper = MessageMapper(observer, prompt.cwd)
         self._turn_end_count: int = 0
+        self._turn_open = False
+        self._awaiting_interrupted_result = False
         self._stopped: SessionOutcome | None = None
         self._result_outcome: SessionOutcome | None = None
         self._task: asyncio.Task[SessionOutcome] = asyncio.create_task(self._run())
@@ -454,11 +461,13 @@ class _ClaudeSession:
 
     async def interrupt(self) -> None:
         if self._claim_interrupted() and self._client is not None:
+            self._awaiting_interrupted_result = self._turn_open
             await self._client.interrupt()
 
     async def send(self, text: str) -> None:
         if self._stopped is not None or self._result_outcome is not None or self._client is None:
             return
+        self._turn_open = True
         try:
             await self._client.query(text)
         except Exception as err:  # noqa: BLE001 - query failure settles the session as error
@@ -527,7 +536,7 @@ class _ClaudeSession:
         finally:
             await self._teardown()
 
-    async def _stream(self, factory: ClientFactory) -> SessionOutcome:
+    def _client_options(self) -> dict[str, object]:
         options = _build_options(self._prompt)
         tools = self._tools
         if tools is not None:
@@ -536,14 +545,22 @@ class _ClaudeSession:
         hooks = self._hooks
         if hooks is not None:
             options["hooks"] = hooks()
-        client = factory(options)
+        return options
+
+    async def _stream(self, factory: ClientFactory) -> SessionOutcome:
+        client = factory(self._client_options())
         self._client = client
         self._abort_task = asyncio.create_task(self._watch_abort())
         await client.connect()
         if self._stopped is not None:
             return self._stopped
+        self._turn_open = True
         await client.query(self._prompt.kickoff)
         async for message in client.receive_messages():
+            if self._awaiting_interrupted_result:
+                if self._take_interrupted_turn_cost(message):
+                    break
+                continue
             if self._stopped is not None:
                 break
             turns_before = self._turn_end_count
@@ -558,7 +575,7 @@ class _ClaudeSession:
             # Yield so an observer-scheduled interrupt or a fired abort is
             # applied before the next message is drawn from the stream.
             await asyncio.sleep(0)
-            if self._stopped is not None:
+            if self._stopped is not None and not self._awaiting_interrupted_result:
                 break
         return self._settled_or(
             self._result_outcome
@@ -642,7 +659,29 @@ class _ClaudeSession:
             )
         )
         self._turn_end_count += 1
+        self._turn_open = False
         self._mapper.last_top_level_text = ""
+
+    def _take_interrupted_turn_cost(self, message: object) -> bool:
+        """Commit the interrupted turn's reported cost once its result arrives.
+
+        Args:
+            message: The message drawn from the stream while waiting.
+
+        Returns:
+            Whether ``message`` is the interrupted turn's result.
+        """
+        from claude_agent_sdk import (  # noqa: PLC0415 -- deferred to avoid import-time SDK load
+            ResultMessage,
+        )
+
+        if not isinstance(message, ResultMessage):
+            return False
+        cost = usable_cost(message.total_cost_usd)
+        if cost is not None:
+            self._commit_cost(cost)
+            self._stopped = SessionOutcome(reason="interrupted", cost_usd=cost)
+        return True
 
     def _commit_cost(self, cost: float) -> None:
         """Set the running cost and notify observers.

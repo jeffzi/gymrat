@@ -410,6 +410,56 @@ async def test_interrupt_when_scheduled_on_usage_update_does_soft_stop_at_the_cr
     assert client.interrupt_called is True
 
 
+async def test_interrupt_when_turn_in_progress_does_settle_at_the_interrupted_turns_result_cost():
+    # The turn may still stream a message after the interrupt, before its result.
+    client = FakeClient(
+        [
+            assistant(TextBlock(text="working")),
+            assistant(TextBlock(text="wrapping up")),
+            result_message(total_cost_usd=0.4),
+        ]
+    )
+
+    outcome = await run_acting_on_first(client, TextDeltaEvent, methodcaller("interrupt"))
+
+    assert (outcome.reason, outcome.cost_usd) == ("interrupted", 0.4)
+
+
+async def test_interrupt_when_aborted_before_the_interrupted_turn_reports_does_keep_the_last_result_cost():
+    follow_up_sent = asyncio.Event()
+    turn_closed = asyncio.Event()
+    working = asyncio.Event()
+    abort = asyncio.Event()
+
+    class FollowUpClient(FakeClient):
+        @override
+        async def receive_messages(self) -> AsyncIterator[object]:
+            yield result_message(total_cost_usd=0.1)
+            await follow_up_sent.wait()
+            async for message in super().receive_messages():
+                yield message
+
+    def observer(event: SessionEvent) -> None:
+        if isinstance(event, TurnEndEvent):
+            turn_closed.set()
+        elif isinstance(event, TextDeltaEvent):
+            working.set()
+
+    session = start_claude_session(
+        FollowUpClient([assistant(TextBlock(text="working"))]), observer, abort=abort
+    )
+    await wait_for_event_or_task(turn_closed, session.outcome)
+    await session.send("keep going")
+    follow_up_sent.set()
+    await wait_for_event_or_task(working, session.outcome)
+
+    await session.interrupt()
+    abort.set()
+    outcome = await settled_outcome(session)
+
+    assert (outcome.reason, outcome.cost_usd) == ("interrupted", 0.1)
+
+
 async def test_interrupt_when_called_between_messages_does_stop_before_next_message():
     gate = asyncio.Event()
     first_seen = asyncio.Event()
