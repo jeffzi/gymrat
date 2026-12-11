@@ -169,7 +169,19 @@ async def test_keep_session_when_checks_fail_does_block_reporting_both_streams_l
     assert (Path(worktree) / "README.md").read_text(encoding="utf-8") == "# edited by the agent\n"
 
 
-async def test_keep_session_when_checks_time_out_does_block_like_a_failure(
+async def test_keep_session_when_checks_output_holds_markup_metacharacters_does_report_it_literally(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    _edited_after_iteration(repo)
+    noisy = "FAIL [i] parse_config"
+    install_exec(monkeypatch, KEEP_EXEC, expected_result(noisy, exit_code=1))
+
+    result = await keep_session(repo, checks_config(), color=True)
+
+    assert noisy in strip_ansi(result.report)
+
+
+async def test_keep_session_when_checks_time_out_does_block_naming_the_command_and_its_timeout(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
     start_with(repo, (iteration_record(seq=1),))
@@ -189,6 +201,7 @@ async def test_keep_session_when_checks_time_out_does_block_like_a_failure(
     result = await keep_session(repo, checks_config())
 
     assert result.record.checks == failed_checks(CHECKS_STDOUT, CHECKS_STDERR)
+    assert (CHECKS in result.report, str(TIMEOUT_MS) in result.report) == (True, True)
 
 
 async def test_keep_session_when_output_over_relay_budget_does_truncate_the_report(
@@ -388,18 +401,6 @@ def _edited_after_iteration(repo: str) -> None:
     """The ordinary keep shape: one measured iteration and an edit to commit."""
     start_with(repo, (iteration_record(seq=1),))
     edit_experiment(repo)
-
-
-async def test_keep_session_when_checks_output_holds_markup_metacharacters_does_report_it_literally(
-    repo: str, monkeypatch: pytest.MonkeyPatch
-):
-    _edited_after_iteration(repo)
-    noisy = "FAIL [i] parse_config"
-    install_exec(monkeypatch, KEEP_EXEC, expected_result(noisy, exit_code=1))
-
-    result = await keep_session(repo, checks_config(), color=True)
-
-    assert noisy in strip_ansi(result.report)
 
 
 async def test_keep_session_when_no_checks_configured_does_send_a_styled_hint_to_stderr(

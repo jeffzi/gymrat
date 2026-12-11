@@ -221,6 +221,7 @@ def test_loop_when_second_iterate_collides_with_the_lock_does_refuse_it(
         _wait_until_lock_held(first, lock_path)
 
         second = run_cli(["iterate"], repo, check=False, timeout=LONG_RUN_TIMEOUT)
+
         Path(gate_file).write_text("", encoding="utf-8")
         first_stdout, first_stderr = first.communicate(timeout=LONG_RUN_TIMEOUT)
 

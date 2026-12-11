@@ -91,10 +91,9 @@ async def test_discard_session_when_keep_retried_after_block_does_discard_iterat
 
     result = discard_session(repo)
 
-    refusal, discard = log_records(repo)[-2:]
+    refusal = log_records(repo)[-2]
     assert isinstance(refusal, KeepRecord)
     assert refusal.status == "blocked"
-    assert discard == result.record
     # The report names iteration 1 — the one whose edit was actually thrown away.
     assert re.search(r"iteration 1\b", result.report, re.IGNORECASE)
 

@@ -29,7 +29,7 @@ from gymrat.session.paths import budget_path
 from gymrat.session.records import SessionLogRecord
 from tests._clock import freeze_now_ms
 from tests._process_helpers import track_cleanups
-from tests.session._budget import LIVE_BUDGET, block_supervise_lock
+from tests.session._budget import LIVE_BUDGET, block_supervise_lock, install_budget
 from tests.session.records._fixtures import baseline_record, iteration_record
 
 
@@ -262,3 +262,13 @@ def test_iterate_headroom_when_an_input_is_missing_does_return_none(
     result = iterate_headroom(root, lambda: records)
 
     assert result is None
+
+
+def test_iterate_headroom_when_deadline_passed_does_return_zero_time_left_with_the_estimate(
+    root: str, monkeypatch: pytest.MonkeyPatch
+):
+    install_budget(root, monkeypatch, deadline_ms=90_000.0, frozen_now_ms=100_000)
+
+    result = iterate_headroom(root, lambda: _TIMED_RECORDS)
+
+    assert result == (0.0, estimate_iterate_duration(_TIMED_RECORDS))

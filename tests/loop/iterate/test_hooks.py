@@ -14,8 +14,6 @@ import pytest
 from gymrat import exec as gymrat_exec
 from gymrat.exec import FAILURE_EXIT_CODE, ExecOptions, ExecResult, ExecTimeoutError
 from gymrat.loop.iterate import run_hook
-from gymrat.session.records import IterationRecord, record_to_wire
-from gymrat.session.schema import HookStage
 from tests._clock import install_monotonic_clock
 from tests.loop.iterate._hooks import HookScripts, labeled_lines
 from tests.session.records._fixtures import SESSION_ID
@@ -32,42 +30,24 @@ def hooks(tmp_path: Path) -> HookScripts:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("stage", "seq", "last_iteration", "iteration_count"),
-    [
-        pytest.param("before", 3, None, 2, id="before"),
-    ],
-)
-async def test_run_hook_when_command_runs_does_hand_stage_payload_on_stdin(
-    hooks: HookScripts,
-    stage: HookStage,
-    seq: int,
-    last_iteration: IterationRecord | None,
-    iteration_count: int,
-) -> None:
+async def test_run_hook_when_command_runs_does_hand_stage_payload_on_stdin(hooks: HookScripts):
     command = hooks.hook_command("import sys; sys.stdout.write(sys.stdin.read())")
 
     run = await run_hook(
-        hooks.invocation_of(
-            command,
-            stage=stage,
-            seq=seq,
-            last_iteration=last_iteration,
-            iteration_count=iteration_count,
-        )
+        hooks.invocation_of(command, stage="before", seq=3, last_iteration=None, iteration_count=2)
     )
 
-    payload = json.loads("\n".join(labeled_lines(run.report, stage)))
+    payload = json.loads("\n".join(labeled_lines(run.report, "before")))
     assert payload == {
-        "stage": stage,
+        "stage": "before",
         "experiment_dir": hooks.experiment_dir,
-        "seq": seq,
-        "last_iteration": record_to_wire(last_iteration) if last_iteration is not None else None,
+        "seq": 3,
+        "last_iteration": None,
         "session": {
             "session_id": SESSION_ID,
             "baseline": {"ref": "main", "sha": "a" * 40},
             "branch": f"gymrat/{SESSION_ID}",
-            "iteration_count": iteration_count,
+            "iteration_count": 2,
         },
     }
 
