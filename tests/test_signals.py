@@ -606,6 +606,98 @@ def test_deferring_termination_signals_when_thread_masking_unavailable_does_stil
     assert (exits_while_open, exits) == ([], [128 + signal.SIGINT])
 
 
+# Runs in a child pytest that exits when a test outlasts the hang timeout. A
+# second thread holds the deferral lock while the main thread opens a deferral,
+# raises a real SIGTERM, then releases the lock: the handler then runs on the
+# main thread around that lock acquisition, and its cleanup opens a deferral of
+# its own. Waiting for the main thread to reach the deferral before raising
+# makes the signal land while the main thread waits for the lock.
+_INNER_CONTENDED_ENTRY_TEST = """
+import contextlib
+import signal
+import sys
+import threading
+import time
+
+from gymrat import signals
+from gymrat.signals import install_termination_cleanup
+
+
+class _Exited(BaseException):
+    pass
+
+
+def _wait_until_main_thread_enters_deferral(main_thread_id):
+    while True:
+        frame = sys._current_frames().get(main_thread_id)
+        if frame is not None and frame.f_code.co_name == "deferring_termination_signals":
+            return
+        time.sleep(0.001)
+
+
+def test_cleanup_deferral_runs_when_signal_arrives_during_contended_entry(monkeypatch):
+    exits = []
+
+    def record_exit(code):
+        exits.append(code)
+        raise _Exited
+
+    monkeypatch.setattr(signals, "exit_process", record_exit)
+    ran = []
+
+    def cleanup():
+        with signals.deferring_termination_signals():
+            ran.append("cleanup")
+
+    install_termination_cleanup(cleanup)
+    lock = signals._state.open_deferrals_lock
+    held = threading.Event()
+    main_thread_id = threading.get_ident()
+
+    def contend():
+        with lock:
+            held.set()
+            _wait_until_main_thread_enters_deferral(main_thread_id)
+            time.sleep(0.1)
+            signal.raise_signal(signal.SIGTERM)
+
+    contender = threading.Thread(target=contend, daemon=True)
+    contender.start()
+    held.wait(timeout=5)
+
+    with contextlib.suppress(_Exited), signals.deferring_termination_signals():
+        ran.append("body")
+    contender.join(timeout=5)
+
+    assert exits == [128 + signal.SIGTERM]
+    assert "cleanup" in ran
+"""
+
+_INNER_HANG_TIMEOUT_S = 10
+
+
+def test_deferring_termination_signals_when_signal_arrives_while_entry_waits_for_the_lock_does_run_deferring_cleanups_without_hanging(
+    tmp_path: Path,
+):
+    hang_timeout_args = [
+        "-o",
+        f"faulthandler_timeout={_INNER_HANG_TIMEOUT_S}",
+        "-o",
+        "faulthandler_exit_on_timeout=true",
+    ]
+
+    result = run_inner_pytest(
+        tmp_path,
+        _INNER_CONTENDED_ENTRY_TEST,
+        inherited_env(),
+        [*SINGLE_PROCESS_ARGS, *hang_timeout_args],
+    )
+
+    assert (result.returncode, "1 passed" in result.stdout) == (0, True), (
+        result.stdout + result.stderr
+    )
+
+
 # ---------------------------------------------------------------------------
 # Signal state isolation between tests
 # ---------------------------------------------------------------------------

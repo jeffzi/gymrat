@@ -100,8 +100,12 @@ class _SignalState:
             coroutines on one event loop each hold one across an ``await``, so
             the first to exit is not necessarily the last one open.
         open_deferrals_lock: Guards ``open_deferrals`` against deferrals on other
-            threads. The handler only reads the count, so a signal landing while
-            this thread holds the lock cannot deadlock.
+            threads. Reentrant because CPython may run the handler on a thread
+            that holds it: from 3.14 a signal flagged while the lock is contended
+            runs the handler right after the acquisition, before the count
+            changes, so the handler sees no open deferral and runs the cleanups
+            at once. A cleanup that opens a deferral of its own then takes the
+            lock again on the same thread instead of waiting on itself.
         deferred_signal: The signal stored while a deferral was open, replayed
             once the last one closes.
         exit_output: Terminal output cleanups hand over through
@@ -115,7 +119,7 @@ class _SignalState:
     handled_signal: int | None = None
     escalating: bool = False
     open_deferrals: int = 0
-    open_deferrals_lock: threading.Lock = field(default_factory=threading.Lock)
+    open_deferrals_lock: threading.RLock = field(default_factory=threading.RLock)
     deferred_signal: int | None = None
     exit_output: list[str] = field(default_factory=list)
 
