@@ -261,7 +261,14 @@ def sync_to_experiment(root: str) -> SyncResult:
         "Cannot read experiment worktree",
         "The experiment worktree may have been deleted. Run gymrat start to begin a new session.",
     )
-    experiment_paths = {e.path for e in experiment_entries}
+    # An uncommitted experiment rename dirties its source too: syncing a main
+    # edit there would write the source back beside the rename's destination.
+    experiment_paths = {
+        touched
+        for e in experiment_entries
+        for touched in (e.path, e.renamed_from)
+        if touched is not None
+    }
     # A rename removes its source path from the experiment, so an uncommitted
     # experiment edit there is overwritten just as one at the destination is.
     removed_paths = {e.renamed_from for e in main_entries if e.renamed_from is not None}

@@ -155,11 +155,19 @@ def _rename_with_dirty_source(session_repo: str) -> str:
     return "README.md"
 
 
+def _experiment_renames_edited_source(session_repo: str) -> str:
+    """Stage a rename of README.md in the experiment while the main tree edits the source."""
+    run_git(["mv", "README.md", "GUIDE.md"], experiment_worktree_dir(session_repo))
+    (Path(session_repo) / "README.md").write_text("# Main change\n", encoding="utf-8")
+    return "README.md"
+
+
 @pytest.mark.parametrize(
     "arrange",
     [
         pytest.param(_both_modify_readme, id="modified-on-both-sides"),
         pytest.param(_rename_with_dirty_source, id="rename-source"),
+        pytest.param(_experiment_renames_edited_source, id="experiment-rename-source"),
     ],
 )
 def test_sync_to_experiment_when_experiment_has_conflicting_changes_does_refuse_leaving_worktree_intact(
@@ -226,6 +234,19 @@ def test_sync_to_experiment_when_file_renamed_does_mirror_the_main_tree_paths(
     experiment = Path(experiment_worktree_dir(session_repo))
     assert _text_or_none(experiment / "README.md") is None
     assert _text_or_none(experiment / "GUIDE.md") == expected_guide
+
+
+def test_sync_to_experiment_when_experiment_rename_not_edited_in_main_does_sync_without_restoring_source(
+    session_repo: str,
+):
+    experiment = Path(experiment_worktree_dir(session_repo))
+    run_git(["mv", "README.md", "GUIDE.md"], str(experiment))
+    (Path(session_repo) / "extra.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = sync_to_experiment(session_repo)
+
+    assert result.files == ("extra.py",)
+    assert _text_or_none(experiment / "README.md") is None
 
 
 # ---------------------------------------------------------------------------
