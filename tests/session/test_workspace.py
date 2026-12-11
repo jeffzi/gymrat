@@ -215,6 +215,25 @@ def test_create_workspace_when_earlier_worktree_still_on_disk_does_refuse_naming
 # ---------------------------------------------------------------------------
 
 
+def _run_start_in_own_process_group(repo: str) -> tuple[int, str]:
+    """Run ``start`` in a new session and wait for it to exit.
+
+    The new session keeps a group-wide signal sent by a git hook from reaching the
+    test runner.
+
+    Args:
+        repo: The scratch repository the session starts in.
+
+    Returns:
+        The exit code of ``start`` and what it wrote to stderr.
+    """
+    with spawned_gymrat(
+        ["start", "--baseline", BASELINE_REF, "--bench", "true"], repo, start_new_session=True
+    ) as proc:
+        _, stderr = proc.communicate(timeout=SETTLE_TIMEOUT_S)
+    return proc.returncode, stderr
+
+
 def _start_signalled_mid_checkout(repo: str, signal_number: int) -> tuple[int, str]:
     """Run ``start`` in its own process group and signal the whole group once a worktree is on disk.
 
@@ -230,11 +249,7 @@ def _start_signalled_mid_checkout(repo: str, signal_number: int) -> tuple[int, s
         The exit code of ``start`` and what it wrote to stderr.
     """
     install_git_hook(repo, "post-checkout", f"kill -{signal_number} 0\n")
-    with spawned_gymrat(
-        ["start", "--baseline", BASELINE_REF, "--bench", "true"], repo, start_new_session=True
-    ) as proc:
-        _, stderr = proc.communicate(timeout=SETTLE_TIMEOUT_S)
-    return proc.returncode, stderr
+    return _run_start_in_own_process_group(repo)
 
 
 @needs_posix_signals
@@ -263,6 +278,49 @@ def test_create_workspace_when_signalled_unwind_cannot_delete_the_branch_does_st
 
     assert code == 128 + signal.SIGTERM, stderr
     assert session_branches(repo)[0] in stderr
+
+
+def _start_signalled_once_branch_created(repo: str, signal_number: int) -> tuple[int, str]:
+    """Run ``start`` in its own process group and signal the whole group once the session branch exists.
+
+    The reference-transaction hook fires inside ``git branch`` after the new
+    ``gymrat/…`` ref is committed, and only for its creation (an all-zero old
+    value), so the unwind's own delete of that branch runs undisturbed.
+
+    Args:
+        repo: The scratch repository the session starts in.
+        signal_number: The signal the hook sends.
+
+    Returns:
+        The exit code of ``start`` and what it wrote to stderr.
+    """
+    install_git_hook(
+        repo,
+        "reference-transaction",
+        '[ "$1" = committed ] || exit 0\n'
+        "while read -r old _new ref; do\n"
+        '    if [ "${ref#refs/heads/gymrat/}" != "$ref" ] && [ -z "$(printf %s "$old" | tr -d 0)" ]; then\n'
+        f"        kill -{signal_number} 0\n"
+        "    fi\n"
+        "done\n"
+        "exit 0\n",
+    )
+    return _run_start_in_own_process_group(repo)
+
+
+@needs_posix_signals
+@pytest.mark.parametrize(
+    "signal_number",
+    [signal.SIGINT, signal.SIGTERM],
+    ids=lambda number: signal.Signals(number).name,
+)
+def test_create_workspace_when_signal_arrives_mid_branch_creation_does_exit_128_plus_the_signal_leaving_no_branch(
+    repo: str, signal_number: int
+):
+    code, stderr = _start_signalled_once_branch_created(repo, signal_number)
+
+    assert code == 128 + signal_number, stderr
+    assert session_branches(repo) == []
 
 
 # ---------------------------------------------------------------------------
