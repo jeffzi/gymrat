@@ -2,6 +2,11 @@
   "$defs": {
     "CapEvent": {
       "description": "Emitted when a supervision cap (wall-clock or spend) fires.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "action": {
           "description": "Whether the supervisor is ending the idle session or interrupting an in-flight turn.",
@@ -45,6 +50,11 @@
     },
     "CompactionEvent": {
       "description": "Emitted when the agent SDK reports a context compaction boundary.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -83,6 +93,11 @@
     },
     "FollowUpEvent": {
       "description": "Emitted when the supervisor acts on a completed turn.\n\n``reason`` and ``text`` are ``None``-optional and omitted from the wire\nform when unset.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "action": {
           "description": "Supervisor action taken after the turn.",
@@ -223,6 +238,11 @@
     },
     "ModelPhaseEvent": {
       "description": "Emitted when the model transitions between processing phases within a turn.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -268,6 +288,11 @@
     },
     "TextDeltaEvent": {
       "description": "Emitted for each chunk of assistant text as it streams in.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -302,6 +327,11 @@
     },
     "ThinkingUpdateEvent": {
       "description": "Emitted as the model's extended-thinking token estimate changes mid-turn.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -342,6 +372,11 @@
     },
     "ToolEndEvent": {
       "description": "Emitted when a tool call completes and its result is available.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -414,6 +449,11 @@
     },
     "ToolStartEvent": {
       "description": "Emitted when the model invokes a tool.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -465,6 +505,11 @@
     },
     "TurnEndEvent": {
       "description": "Emitted when the agent finishes a conversational turn.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -516,6 +561,11 @@
     },
     "UsageUpdateEvent": {
       "description": "Emitted when the driver observes updated cumulative cost.",
+      "not": {
+        "required": [
+          "schema"
+        ]
+      },
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",

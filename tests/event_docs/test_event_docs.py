@@ -52,7 +52,15 @@ from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
 from tests.session.records._fixtures import stop_record
-from tests.session.records._wire import SESSION_RECORD, nested_with, patching
+from tests.session.records._wire import (
+    COMMAND_RECORD,
+    COMMAND_RECORD_SUCCESS,
+    SESSION_RECORD,
+    nested_with,
+    omitting,
+    patching,
+)
+from tests.supervisor._fixtures import make_launch
 
 
 def _md_section(md: str, start_marker: str | None, stop_pattern: str | None) -> str:
@@ -136,12 +144,22 @@ def test_main_module_when_run_does_print_each_written_path(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rel_path", sorted(render_all()))
+def _committed_schema_files() -> set[str]:
+    schemas_dir = _REPO_ROOT / "schemas"
+    return {
+        path.relative_to(_REPO_ROOT).as_posix() for path in schemas_dir.rglob("*") if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("rel_path", sorted(set(render_all()) | _committed_schema_files()))
 def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byte(rel_path: str):
     committed = _REPO_ROOT / rel_path
 
-    expected_content = render_all()[rel_path]
+    expected_content = render_all().get(rel_path)
 
+    assert expected_content is not None, (
+        f"{rel_path} is not produced by render_all(). Delete it, then run `task schemas`."
+    )
     assert committed.is_file(), (
         f"{rel_path} does not exist on disk. Run `task schemas` to generate it."
     )
@@ -152,7 +170,7 @@ def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byt
 
 
 # ---------------------------------------------------------------------------
-# type required on every event — the schema rejects what event_from_wire rejects
+# supervisor events — the schema accepts and rejects what event_from_wire does
 # ---------------------------------------------------------------------------
 
 
@@ -161,6 +179,11 @@ def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byt
     [
         pytest.param({"at": 1}, id="missing-type"),
         pytest.param({"type": "compaction", "at": 1}, id="compaction"),
+        pytest.param({"type": "compaction", "at": 1, "schema": 1}, id="schema-key-off-launch"),
+        pytest.param(
+            json.loads(make_launch(at=1, head_sha="abc123", max_minutes=60).model_dump_json()),
+            id="launch-with-schema",
+        ),
     ],
 )
 def test_render_json_schemas_when_supervisor_payload_validated_does_agree_with_event_from_wire(
@@ -175,7 +198,7 @@ def test_render_json_schemas_when_supervisor_payload_validated_does_agree_with_e
 
 
 # ---------------------------------------------------------------------------
-# blank strings — the session-log schema rejects what parse_record rejects
+# session records — the session-log schema accepts and rejects what parse_record does
 # ---------------------------------------------------------------------------
 
 
@@ -198,9 +221,16 @@ def _parses(record: object) -> bool:
             patching(record_to_wire(stop_record()), {"message": "\x1d"}),
             id="stop-message-information-separator",
         ),
+        pytest.param(
+            patching(COMMAND_RECORD_SUCCESS, {"reason": "budget-exceeded"}),
+            id="command-success-with-reason",
+        ),
+        pytest.param(omitting(COMMAND_RECORD, "reason"), id="command-failure-without-reason"),
+        pytest.param(COMMAND_RECORD, id="command-failure-with-reason"),
+        pytest.param(COMMAND_RECORD_SUCCESS, id="command-success"),
     ],
 )
-def test_render_json_schemas_when_record_field_blank_does_agree_with_parse_record(
+def test_render_json_schemas_when_session_record_validated_does_agree_with_parse_record(
     record: dict[str, object],
 ):
     session_log = render_json_schemas()[_SESSION_LOG.schema_index]

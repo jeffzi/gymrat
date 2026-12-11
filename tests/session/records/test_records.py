@@ -212,6 +212,15 @@ def test_parse_record_when_whole_float_coerces_below_minimum_does_reject_naming_
     assert message.endswith(" 0")
 
 
+def test_parse_record_when_at_is_whole_float_does_parse_it_as_an_integer():
+    value = patching(DISCARD_RECORD, {"at": 1.0})
+
+    record = parse_record(value)
+
+    assert record.at == 1
+    assert isinstance(record.at, int)
+
+
 # ---------------------------------------------------------------------------
 # CommandRecord — exit_code / reason consistency
 # ---------------------------------------------------------------------------

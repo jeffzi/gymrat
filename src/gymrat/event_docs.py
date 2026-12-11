@@ -38,8 +38,24 @@ from gymrat.session.paths import (
     repo_root,
     supervisor_log_name,
 )
-from gymrat.session.records import SESSION_LOG_ADAPTER, SESSION_LOG_MODELS, wire_type
-from gymrat.supervisor.events import SESSION_EVENT_ADAPTER, SessionEvent
+from gymrat.session.records import (
+    SESSION_LOG_ADAPTER,
+    SESSION_LOG_MODELS,
+    BaselineRecord,
+    CommandRecord,
+    DiscardRecord,
+    FinalizeRecord,
+    IterationRecord,
+    KeepRecord,
+    SessionRecord,
+    StopRecord,
+    wire_type,
+)
+from gymrat.supervisor.events import (
+    SESSION_EVENT_ADAPTER,
+    LaunchEvent,
+    SessionEvent,
+)
 from gymrat.utils import first_line
 
 SESSION_LOG_ADDRESS = f"{SESSION_DIR_NAME}/{SESSION_LOG_NAME}"
@@ -115,45 +131,51 @@ _LOGS: tuple[_LogSpec, _LogSpec] = (
 
 @dataclass(frozen=True, slots=True)
 class ReaderSpec:
-    """A channel read: source channel, consumed wire-type strings, and doc sentence.
+    """A channel read: source channel, consumed models, and doc sentence.
 
     Attributes:
         channel: The log channel the reader consumes.
-        types: The wire types the reader consumes, in documentation order.
+        models: The models the reader consumes, in documentation order.
         description: What the reader does, for the Markdown reference.
         note: What the type selection means, for the AsyncAPI operation; absent
             when the selection needs no explanation.
     """
 
     channel: str
-    types: tuple[str, ...]
+    models: tuple[type[BaseModel], ...]
     description: str
     note: str | None = None
+
+    @property
+    def types(self) -> tuple[str, ...]:
+        """The wire types of the consumed models, in documentation order."""
+        return tuple(wire_type(model) for model in self.models)
+
+
+_SESSION_LOG, _SUPERVISOR_LOG = _LOGS
 
 
 READERS: dict[str, ReaderSpec] = {
     "fold-session": ReaderSpec(
-        channel="session-log",
-        types=("session", "iteration", "keep", "discard", "finalize", "stop"),
+        channel=_SESSION_LOG.channel,
+        models=(
+            SessionRecord,
+            IterationRecord,
+            KeepRecord,
+            DiscardRecord,
+            FinalizeRecord,
+            StopRecord,
+        ),
         description="Folds session records into cumulative session state.",
     ),
     "status-history": ReaderSpec(
-        channel="session-log",
-        types=("baseline", "iteration", "keep", "discard", "stop"),
+        channel=_SESSION_LOG.channel,
+        models=(BaselineRecord, IterationRecord, KeepRecord, DiscardRecord, StopRecord),
         description="Builds an ordered history of iteration outcomes.",
     ),
     "supervisor-guard": ReaderSpec(
-        channel="session-log",
-        types=(
-            "session",
-            "baseline",
-            "iteration",
-            "keep",
-            "discard",
-            "hook",
-            "finalize",
-            "stop",
-        ),
+        channel=_SESSION_LOG.channel,
+        models=tuple(model for model in _SESSION_LOG.models if model is not CommandRecord),
         description="Reads session log state for supervisor startup.",
         note=(
             "Every record type except command. "
@@ -162,19 +184,10 @@ READERS: dict[str, ReaderSpec] = {
         ),
     ),
     "dashboard": ReaderSpec(
-        channel="supervisor-log",
-        types=(
-            "launch",
-            "thinking_update",
-            "tool_start",
-            "tool_end",
-            "text_delta",
-            "usage_update",
-            "cap",
-            "model_phase",
-            "turn_end",
-            "follow_up",
-            "compaction",
+        channel=_SUPERVISOR_LOG.channel,
+        models=(
+            LaunchEvent,
+            *(model for model in _SUPERVISOR_LOG.models if model is not LaunchEvent),
         ),
         description="Streams supervisor events for live dashboard display.",
     ),
@@ -573,6 +586,18 @@ def _drop_rejected_null_defaults(defs: dict[str, dict[str, Any]]) -> None:
                 del prop["default"]
 
 
+#: The wire key of the supervisor log's format version, which only the launch event carries.
+_LAUNCH_ONLY_KEY = LaunchEvent.model_fields["schema_version"].alias
+
+
+def _reject_launch_only_key(defs: dict[str, dict[str, Any]]) -> None:
+    # Supervisor events accept unknown keys, so the schema stays open, but
+    # ``event_from_wire`` refuses the format-version key on every event but the launch.
+    for model in _SUPERVISOR_LOG.models:
+        if model is not LaunchEvent:
+            defs[model.__name__]["not"] = {"required": [_LAUNCH_ONLY_KEY]}
+
+
 def _json_schema(log: _LogSpec) -> dict[str, Any]:
     """Render one log's JSON Schema with its draft, title, and ``$id`` metadata."""
     schema = log.adapter.json_schema()
@@ -593,8 +618,9 @@ def render_json_schemas() -> tuple[dict[str, Any], dict[str, Any]]:
         schema first, the supervisor-log schema second, both JSON-serializable
         draft 2020-12 JSON Schema documents.
     """
-    session_log, supervisor_log = _LOGS
-    return _json_schema(session_log), _json_schema(supervisor_log)
+    supervisor_schema = _json_schema(_SUPERVISOR_LOG)
+    _reject_launch_only_key(supervisor_schema["$defs"])
+    return _json_schema(_SESSION_LOG), supervisor_schema
 
 
 def render_all() -> dict[str, str]:
@@ -631,7 +657,7 @@ def write_all(root: str | Path) -> list[Path]:
     for rel_path, content in artifacts.items():
         path = root / rel_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_text(content, encoding="utf-8", newline="\n")
         paths.append(path)
     return paths
 
