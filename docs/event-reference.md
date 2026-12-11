@@ -405,7 +405,7 @@ Emitted when the agent finishes a conversational turn.
 | `at` | integer | required | Nanoseconds since the Unix epoch when the event was created. |
 | `text` | string | required | Full text the agent produced in this turn. |
 | `cost_usd` | number | required | Cumulative session cost in US dollars when the turn ended. |
-| `origin` | `"agent"` \| `"injected"` | required | Whether the turn was agent-generated or injected by the supervisor. |
+| `origin` | `"agent"` \| `"injected"` | required | Whether the turn is the agent's response, or one the session injected (a background-task notification, for example). |
 | `budget_exhausted` | boolean | required | Whether the turn exhausted the remaining budget. |
 | `user_message_ids` | array of string | optional | Ids of the supervisor messages the turn took in, in order. A reply sent while an injected turn runs can be answered inside it, so an injected turn listing the outstanding reply's id answers that reply. |
 

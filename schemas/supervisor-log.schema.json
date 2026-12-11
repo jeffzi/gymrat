@@ -527,7 +527,7 @@
           "type": "number"
         },
         "origin": {
-          "description": "Whether the turn was agent-generated or injected by the supervisor.",
+          "description": "Whether the turn is the agent's response, or one the session injected (a background-task notification, for example).",
           "enum": [
             "agent",
             "injected"
