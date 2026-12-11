@@ -152,7 +152,7 @@ def render_comparison_table(result: ComparisonResult, *, color: bool | None) -> 
 
     layout = plan_sections(
         result.metrics,
-        comparison_row_builder(len(candidates), result.samples, with_band=False),
+        comparison_row_builder(result.samples, with_band=False),
     )
     fields = _measure_columns(layout.ordered, len(candidates))
     skeleton = plan_table_skeleton(

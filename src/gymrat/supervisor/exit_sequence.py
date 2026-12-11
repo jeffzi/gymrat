@@ -66,14 +66,8 @@ if TYPE_CHECKING:
 EXIT_LOCK_POLL_MS = 1000
 """How often the sequence re-probes a repository lock it is waiting out."""
 
-_SKIP_TEXT = "exit sequence skipped: gymrat is still running (PID {pid})"
-
-_CAP_NOTE = " — expected after a cap trip: the agent's last command outlives the cap"
-
-_FAILED_TEXT = "exit sequence failed: {message}"
-
 _CAP_ENDS = frozenset(get_args(CapType))
-"""The run endings whose skip line closes on :data:`_CAP_NOTE`.
+"""The run endings whose skip line closes on a note that a cap trip expects the skip.
 
 A cap cuts the agent off mid-command, so the command it was running is expected to outlive it and
 hold the lock on the way out.
@@ -140,8 +134,38 @@ class ExitPhase:
 def _skip_step(lock_path: str, ended_by: EndedBy) -> ExitStep:
     """The single step a sequence that never got the lock reports."""
     holder = read_holder(lock_path)
-    text = _SKIP_TEXT.format(pid="unknown" if holder is None else holder.pid)
-    return ExitStep(kind="skipped", text=text + (_CAP_NOTE if ended_by in _CAP_ENDS else ""))
+    pid = "unknown" if holder is None else holder.pid
+    note = (
+        " — expected after a cap trip: the agent's last command outlives the cap"
+        if ended_by in _CAP_ENDS
+        else ""
+    )
+    return ExitStep(
+        kind="skipped", text=f"exit sequence skipped: gymrat is still running (PID {pid}){note}"
+    )
+
+
+class _PhaseReporter:
+    """Forwards each phase to ``progress``, remembering whether one got through.
+
+    A caller renders a ``FollowUpEvent`` as an exit line only once a phase has put
+    it in the exit sequence, so every follow-up must land after a phase.
+    """
+
+    def __init__(self, progress: Callable[[ExitPhase], None], lock_path: str) -> None:
+        self._progress = progress
+        self._lock_path = lock_path
+        self._entered = False
+
+    def __call__(self, phase: ExitPhase) -> None:
+        self._progress(phase)
+        self._entered = True
+
+    def ensure_entered(self) -> None:
+        """Report the lock phase when a skip or failure comes ahead of any other phase."""
+        if not self._entered:
+            holder = read_holder(self._lock_path)
+            self(ExitPhase(kind="waiting-lock", pid=None if holder is None else holder.pid))
 
 
 async def _held_past_wait(
@@ -212,7 +236,9 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
         context: The supervised session to settle.
         ended_by: What ended the run; only the skip wording reads it.
         finalize: Whether the session may be closed once nothing needs a person.
-        progress: Called as the sequence enters each phase.
+        progress: Called as the sequence enters each phase, and always before its
+            first ``FollowUpEvent``: a skip or failure ahead of the lock wait
+            reports the ``waiting-lock`` phase first.
         log: Observer every decision is emitted to as a ``FollowUpEvent``, plus one
             closing event when the sequence fails.
         warn: Where a keep's hint about a missing checks command goes, so it
@@ -231,13 +257,15 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
         context.config.timeout_seconds * MS_PER_SECOND if lock_wait_ms is None else lock_wait_ms
     )
     steps: list[ExitStep] = []
+    enter = _PhaseReporter(progress, context.lock_path)
 
     def record(step: ExitStep) -> None:
         steps.append(step)
+        enter.ensure_entered()
         log(FollowUpEvent(at=utils.now_ns(), action="ended", reason=step.text))
 
     async def body(trace: CommandTrace) -> None:
-        progress(ExitPhase(kind="settling", pid=None))
+        enter(ExitPhase(kind="settling", pid=None))
         state = fold_session(read_session_records(context.root))
         if state.finalized is not None:
             record(ExitStep(kind="nothing", text="session already finalized"))
@@ -255,7 +283,7 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
 
     try:
         if await _held_past_wait(
-            probe, context.lock_path, progress, poll_ms=lock_poll_ms, bound_ms=bound_ms
+            probe, context.lock_path, enter, poll_ms=lock_poll_ms, bound_ms=bound_ms
         ):
             record(_skip_step(context.lock_path, ended_by))
         else:
@@ -265,15 +293,17 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
             except LockContentionError:
                 record(_skip_step(context.lock_path, ended_by))
     except Exception as error:  # noqa: BLE001 -- the report is the caller's error channel
-        message = str(error)
+        message = utils.error_message(error)
         # Straight to ``log``, not through the step recorder: a step would render
         # as a second summary row next to the ``exit  error`` one the report
         # already produces. The emit is the last act of the error boundary, so an
         # observer that raises here must not turn it back into a raise.
         with contextlib.suppress(Exception):
+            enter.ensure_entered()
+        with contextlib.suppress(Exception):
             log(
                 FollowUpEvent(
-                    at=utils.now_ns(), action="ended", reason=_FAILED_TEXT.format(message=message)
+                    at=utils.now_ns(), action="ended", reason=f"exit sequence failed: {message}"
                 )
             )
         return ExitReport(steps=tuple(steps), error=message)

@@ -128,7 +128,11 @@ def install_wait_clock(monkeypatch: pytest.MonkeyPatch, module: types.ModuleType
         The installed clock, for the test to read.
     """
     clock = WaitClock()
-    monkeypatch.setattr(module, "monotonic", clock.monotonic)
-    monkeypatch.setattr(module, "sleep", clock.sleep)
-    monkeypatch.setattr(module, "async_sleep", clock.async_sleep)
+    monkeypatch.setattr(
+        module, "monotonic", create_autospec(time.monotonic, side_effect=clock.monotonic)
+    )
+    monkeypatch.setattr(module, "sleep", create_autospec(time.sleep, side_effect=clock.sleep))
+    monkeypatch.setattr(
+        module, "async_sleep", create_autospec(asyncio.sleep, side_effect=clock.async_sleep)
+    )
     return clock

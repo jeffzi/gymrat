@@ -1,25 +1,13 @@
-"""Behavioral tests for the generic helpers in :mod:`gymrat.utils`.
-
-``write_text_atomic`` writes UTF-8 text to a temporary sibling, flushes it and
-syncs it to disk, then renames it over the target, so a reader sees either the
-previous content or the full new content — never a partial file. On failure
-the target is untouched, the temporary file is removed, and the ``OSError``
-propagates.
-
-``create_text_atomic`` publishes the same way but never replaces: when a file
-already exists at the target it raises ``FileExistsError`` and leaves that file
-as it was. On any failure no temporary file is left behind.
-"""
+"""Behavioral tests for the generic helpers in :mod:`gymrat.utils`."""
 
 import datetime as dt
 import errno
 import io
 import math
 import os
-import stat
 import subprocess
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from typing import override
 
@@ -28,7 +16,9 @@ from pydantic import TypeAdapter
 
 from gymrat.config import MAX_SAFE_INTEGER
 from gymrat.utils import (
+    ENDPOINT_ENV,
     LINE_TERMINATORS,
+    TRACES_ENDPOINT_ENV,
     NonFiniteNumberError,
     Number,
     SamplingEta,
@@ -37,7 +27,7 @@ from gymrat.utils import (
     balancing_cycle,
     collapse_whitespace,
     color_from_env,
-    create_text_atomic,
+    error_message,
     expected_got,
     fan_out,
     finite_or_none,
@@ -50,22 +40,18 @@ from gymrat.utils import (
     is_tty,
     limit_output,
     loads_strict_json,
+    median,
     medians_by_name,
     os_error_reason,
-    otlp_endpoint,
+    otlp_traces_url,
     parse_bounded_positive_int,
     pluralize,
     point_stream_at_devnull,
     stderr_text_of,
     stream_color_from_env,
     warn_to_stderr,
-    write_text_atomic,
 )
-from tests._platform import needs_posix_file_modes
 from tests._streams import FakeStream
-
-OLD_TEXT = "previous content\n"
-NEW_TEXT = "café ✓ new content\n"
 
 LIMIT_BYTES = 8192
 
@@ -328,6 +314,41 @@ def test_os_error_reason_when_error_varies_does_prefer_strerror_over_the_message
 
 
 # ---------------------------------------------------------------------------
+# error_message
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "paths"),
+    [
+        pytest.param(
+            PermissionError(errno.EACCES, "Permission denied", r"C:\Users\me\lock.json"),
+            [r"C:\Users\me\lock.json"],
+            id="one-path",
+        ),
+        pytest.param(
+            PermissionError(errno.EACCES, "Permission denied", r"C:\a\x.tmp", None, r"C:\a\x"),
+            [r"C:\a\x.tmp", r"C:\a\x"],
+            id="two-paths",
+        ),
+    ],
+)
+def test_error_message_when_os_error_names_paths_does_write_them_as_given(
+    error: OSError, paths: list[str]
+):
+    message = error_message(error)
+
+    assert "Permission denied" in message
+    assert [path for path in paths if path not in message] == []
+
+
+def test_error_message_when_error_names_no_path_does_return_its_message():
+    error = RuntimeError("boom")
+
+    assert error_message(error) == "boom"
+
+
+# ---------------------------------------------------------------------------
 # fan_out
 # ---------------------------------------------------------------------------
 
@@ -375,320 +396,6 @@ def test_fan_out_when_subscriber_raises_does_still_call_later_subscribers():
     dispatch(event)
 
     assert received == [event]
-
-
-# ---------------------------------------------------------------------------
-# write_text_atomic: successful write
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def target(tmp_path: Path) -> Path:
-    """A target file holding ``OLD_TEXT``."""
-    path = tmp_path / "state.json"
-    path.write_text(OLD_TEXT, encoding="utf-8")
-    return path
-
-
-def _entries(directory: Path) -> list[str]:
-    return sorted(entry.name for entry in directory.iterdir())
-
-
-@pytest.mark.parametrize(
-    "previous",
-    [
-        pytest.param(None, id="target-absent"),
-        pytest.param(OLD_TEXT, id="target-exists"),
-    ],
-)
-def test_write_text_atomic_when_called_does_write_utf8_text_without_leftover_temp(
-    tmp_path: Path, previous: str | None
-):
-    path = tmp_path / "state.json"
-    if previous is not None:
-        path.write_text(previous, encoding="utf-8")
-
-    write_text_atomic(path, NEW_TEXT)
-
-    assert path.read_bytes() == NEW_TEXT.encode("utf-8")
-    assert _entries(tmp_path) == ["state.json"]
-
-
-# ---------------------------------------------------------------------------
-# write_text_atomic: file mode
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def umask() -> Iterator[int]:
-    """The process umask set to ``0o022``; the previous one is restored on teardown."""
-    mask = 0o022
-    previous = os.umask(mask)
-    yield mask
-    os.umask(previous)
-
-
-@needs_posix_file_modes
-def test_write_text_atomic_when_target_absent_does_create_it_with_the_umask_mode(
-    tmp_path: Path, umask: int
-):
-    path = tmp_path / "state.json"
-
-    write_text_atomic(path, NEW_TEXT)
-
-    assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~umask
-
-
-@pytest.fixture
-def stripping_umask() -> Iterator[None]:
-    """A umask that strips the other bits a rewritten file would otherwise lose."""
-    previous = os.umask(0o007)
-    yield
-    os.umask(previous)
-
-
-@needs_posix_file_modes
-@pytest.mark.usefixtures("stripping_umask")
-def test_write_text_atomic_when_target_exists_does_keep_its_mode(target: Path):
-    target.chmod(0o755)
-
-    write_text_atomic(target, NEW_TEXT)
-
-    assert stat.S_IMODE(target.stat().st_mode) == 0o755
-
-
-@needs_posix_file_modes
-def test_write_text_atomic_when_target_is_owner_only_does_never_hold_new_content_in_a_wider_file(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-):
-    target.chmod(0o600)
-    real_fsync = os.fsync
-    wider_bits_when_synced: set[int] = set()
-
-    def recording_fsync(fd: int) -> None:
-        real_fsync(fd)
-        synced = os.fstat(fd)
-        if stat.S_ISREG(synced.st_mode):
-            wider_bits_when_synced.add(stat.S_IMODE(synced.st_mode) & ~0o600)
-
-    monkeypatch.setattr("os.fsync", recording_fsync)
-
-    write_text_atomic(target, NEW_TEXT)
-
-    assert wider_bits_when_synced == {0}
-
-
-# ---------------------------------------------------------------------------
-# write_text_atomic: failed write
-# ---------------------------------------------------------------------------
-
-
-def _fail_fsync(monkeypatch: pytest.MonkeyPatch) -> str:
-    def exploding_fsync(fd: int) -> None:
-        msg = "disk full"
-        raise OSError(msg)
-
-    monkeypatch.setattr("os.fsync", exploding_fsync)
-    return "disk full"
-
-
-def _fail_replace(monkeypatch: pytest.MonkeyPatch) -> str:
-    def exploding_replace(src: object, dst: object) -> None:
-        msg = "Read-only file system"
-        raise OSError(msg)
-
-    monkeypatch.setattr("os.replace", exploding_replace)
-    return "Read-only file system"
-
-
-@pytest.mark.parametrize(
-    "break_write",
-    [
-        pytest.param(_fail_fsync, id="fsync-fails"),
-        pytest.param(_fail_replace, id="rename-fails"),
-    ],
-)
-def test_write_text_atomic_when_write_fails_does_leave_the_directory_as_it_was(
-    target: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    break_write: Callable[[pytest.MonkeyPatch], str],
-):
-    reason = break_write(monkeypatch)
-
-    with pytest.raises(OSError, match=reason):
-        write_text_atomic(target, NEW_TEXT)
-
-    assert target.read_text(encoding="utf-8") == OLD_TEXT
-    assert _entries(target.parent) == ["state.json"]
-
-
-# ---------------------------------------------------------------------------
-# create_text_atomic
-# ---------------------------------------------------------------------------
-
-
-def test_create_text_atomic_when_target_absent_does_write_utf8_text_without_leftover_temp(
-    tmp_path: Path,
-):
-    path = tmp_path / "state.json"
-
-    create_text_atomic(path, NEW_TEXT)
-
-    assert path.read_bytes() == NEW_TEXT.encode("utf-8")
-    assert _entries(tmp_path) == ["state.json"]
-
-
-def test_create_text_atomic_when_target_exists_does_raise_leaving_the_directory_as_it_was(
-    target: Path,
-):
-    with pytest.raises(FileExistsError):
-        create_text_atomic(target, NEW_TEXT)
-
-    assert target.read_text(encoding="utf-8") == OLD_TEXT
-    assert _entries(target.parent) == ["state.json"]
-
-
-def test_create_text_atomic_when_write_fails_does_leave_directory_untouched(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    reason = _fail_fsync(monkeypatch)
-
-    with pytest.raises(OSError, match=reason):
-        create_text_atomic(tmp_path / "state.json", NEW_TEXT)
-
-    assert _entries(tmp_path) == []
-
-
-# ---------------------------------------------------------------------------
-# create_text_atomic: filesystem without hard links
-# ---------------------------------------------------------------------------
-
-
-def _refuse_hard_links(monkeypatch: pytest.MonkeyPatch, code: int) -> list[object]:
-    attempts: list[object] = []
-
-    def refusing_link(src: object, dst: object, *args: object, **kwargs: object) -> None:
-        attempts.append(dst)
-        raise OSError(code, os.strerror(code))
-
-    monkeypatch.setattr("os.link", refusing_link)
-    return attempts
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        pytest.param(errno.EPERM, id="not-permitted"),
-        pytest.param(errno.ENOTSUP, id="not-supported"),
-        pytest.param(errno.ENOSYS, id="not-implemented"),
-    ],
-)
-def test_create_text_atomic_when_hard_links_refused_does_still_create_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
-):
-    _refuse_hard_links(monkeypatch, code)
-    path = tmp_path / "state.json"
-
-    create_text_atomic(path, NEW_TEXT)
-
-    assert path.read_bytes() == NEW_TEXT.encode("utf-8")
-    assert _entries(tmp_path) == ["state.json"]
-
-
-def test_create_text_atomic_when_link_fails_otherwise_does_raise_creating_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    _refuse_hard_links(monkeypatch, errno.EACCES)
-
-    with pytest.raises(OSError, match=os.strerror(errno.EACCES)) as caught:
-        create_text_atomic(tmp_path / "state.json", NEW_TEXT)
-
-    assert caught.value.errno == errno.EACCES
-    assert _entries(tmp_path) == []
-
-
-def test_create_text_atomic_when_hard_links_refused_and_target_exists_does_raise_keeping_it(
-    target: Path, monkeypatch: pytest.MonkeyPatch
-):
-    _refuse_hard_links(monkeypatch, errno.EPERM)
-
-    with pytest.raises(FileExistsError):
-        create_text_atomic(target, NEW_TEXT)
-
-    assert target.read_text(encoding="utf-8") == OLD_TEXT
-    assert _entries(target.parent) == ["state.json"]
-
-
-def test_create_text_atomic_when_hard_links_refused_and_fallback_write_fails_does_leave_directory_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    link_attempts = _refuse_hard_links(monkeypatch, errno.EPERM)
-    real_fsync = os.fsync
-
-    def fsync_failing_after_link(fd: int) -> None:
-        if link_attempts:
-            msg = "disk full"
-            raise OSError(msg)
-        real_fsync(fd)
-
-    monkeypatch.setattr("os.fsync", fsync_failing_after_link)
-
-    with pytest.raises(OSError, match="disk full"):
-        create_text_atomic(tmp_path / "state.json", NEW_TEXT)
-
-    assert _entries(tmp_path) == []
-
-
-# ---------------------------------------------------------------------------
-# write_text_atomic and create_text_atomic: umask without owner-write
-# ---------------------------------------------------------------------------
-
-needs_non_root = pytest.mark.skipif(
-    hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores missing write permission"
-)
-
-_ATOMIC_WRITERS = [
-    pytest.param(write_text_atomic, id="write"),
-    pytest.param(create_text_atomic, id="create"),
-]
-
-
-@pytest.fixture
-def dir_under_read_only_umask(tmp_path: Path) -> Iterator[Path]:
-    """``tmp_path``, with a ``0o277`` umask set after it exists so new files lack owner-write."""
-    previous = os.umask(0o277)
-    yield tmp_path
-    os.umask(previous)
-
-
-@needs_posix_file_modes
-@needs_non_root
-@pytest.mark.parametrize("writer", _ATOMIC_WRITERS)
-def test_atomic_text_writers_when_umask_strips_owner_write_does_write_the_text_without_leftover_temp(
-    dir_under_read_only_umask: Path, writer: Callable[[Path, str], None]
-):
-    path = dir_under_read_only_umask / "state.json"
-
-    writer(path, NEW_TEXT)
-
-    assert path.read_bytes() == NEW_TEXT.encode("utf-8")
-    assert _entries(dir_under_read_only_umask) == ["state.json"]
-
-
-@needs_posix_file_modes
-@needs_non_root
-@pytest.mark.parametrize("writer", _ATOMIC_WRITERS)
-def test_atomic_text_writers_when_umask_strips_owner_write_and_write_fails_does_leave_directory_empty(
-    dir_under_read_only_umask: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    writer: Callable[[Path, str], None],
-):
-    reason = _fail_fsync(monkeypatch)
-
-    with pytest.raises(OSError, match=reason):
-        writer(dir_under_read_only_umask / "state.json", NEW_TEXT)
-
-    assert _entries(dir_under_read_only_umask) == []
 
 
 # ---------------------------------------------------------------------------
@@ -892,22 +599,78 @@ def test_stream_color_from_env_when_environment_and_tty_vary_does_let_the_enviro
 
 
 # ---------------------------------------------------------------------------
-# otlp_endpoint
+# otlp_traces_url
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("endpoint", "environment", "expected"),
     [
-        pytest.param("  http://localhost:4318\n", "http://localhost:4318", id="padded"),
-        pytest.param("  \t", None, id="blank"),
-        pytest.param(None, None, id="unset"),
+        pytest.param(
+            "http://given:4318",
+            {TRACES_ENDPOINT_ENV: "http://traces/v1", ENDPOINT_ENV: "http://base:4318"},
+            "http://given:4318/v1/traces",
+            id="explicit-endpoint-over-traces-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "http://traces/custom", ENDPOINT_ENV: "http://base:4318"},
+            "http://traces/custom",
+            id="traces-variable-over-base",
+        ),
+        pytest.param(
+            None,
+            {ENDPOINT_ENV: "http://base:4318"},
+            "http://base:4318/v1/traces",
+            id="base-joined-with-the-path",
+        ),
+        pytest.param(
+            None,
+            {ENDPOINT_ENV: "http://base:4318/"},
+            "http://base:4318/v1/traces",
+            id="trailing-slash-base",
+        ),
+        pytest.param(None, {}, None, id="unset"),
+        pytest.param(
+            "  http://given:4318\n",
+            {},
+            "http://given:4318/v1/traces",
+            id="padded-explicit-endpoint",
+        ),
+        pytest.param(
+            "  \t",
+            {ENDPOINT_ENV: "http://base:4318"},
+            None,
+            id="blank-explicit-endpoint-reads-no-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "  http://traces/custom\n"},
+            "http://traces/custom",
+            id="padded-traces-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "  \t", ENDPOINT_ENV: "http://base:4318"},
+            "http://base:4318/v1/traces",
+            id="blank-traces-variable-falls-back-to-base",
+        ),
     ],
 )
-def test_otlp_endpoint_when_given_a_raw_value_does_trim_it_or_report_none(
-    value: str | None, expected: str | None
+def test_otlp_traces_url_when_endpoints_vary_does_follow_the_exporter_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str | None,
+    environment: dict[str, str],
+    expected: str | None,
 ):
-    assert otlp_endpoint(value) == expected
+    monkeypatch.delenv(TRACES_ENDPOINT_ENV, raising=False)
+    monkeypatch.delenv(ENDPOINT_ENV, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    url = otlp_traces_url(endpoint)
+
+    assert url == expected
 
 
 # ---------------------------------------------------------------------------
@@ -935,6 +698,26 @@ def test_loads_strict_json_when_numbers_finite_does_decode_them_unchanged():
     decoded = loads_strict_json('{"a":1.5}')
 
     assert decoded == {"a": 1.5}
+
+
+# ---------------------------------------------------------------------------
+# median
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param([1.7e308, 1.7e308], 1.7e308, id="pair-near-float-max"),
+        pytest.param([-1.7e308, 1.7e308], 0.0, id="pair-spanning-float-range"),
+    ],
+)
+def test_median_when_middle_pair_sum_overflows_does_return_a_finite_midpoint(
+    values: list[float], expected: float
+):
+    result = median(values)
+
+    assert result == expected
 
 
 # ---------------------------------------------------------------------------

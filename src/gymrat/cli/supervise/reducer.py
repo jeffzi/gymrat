@@ -267,11 +267,6 @@ def _nested_tool_end(state: ReporterState, event: ToolEndEvent) -> ReporterState
     return replace(state, nested=nested, nested_tool_ids=tool_ids, nested_tools=tools)
 
 
-def format_caps(max_minutes: float, max_usd: float | None) -> str:
-    """Format "caps {minutes}m" alone, or with ", {cost}" appended when a spend cap is set."""
-    return f"caps {max_minutes:g}m" + ("" if max_usd is None else f", {format_cost(max_usd)}")
-
-
 def loop_plain_text(session_result: ReadSessionResult | None, max_iterations: int | None) -> str:
     """The unstyled text of the loop summary :func:`loop_segments` describes."""
     return "".join(segment.text for segment in loop_segments(session_result, max_iterations))
@@ -499,7 +494,8 @@ def plain_line(before: ReporterState, after: ReporterState, event: SessionEvent)
     """
     match event:
         case LaunchEvent():
-            return format_caps(after.max_minutes, after.max_usd)
+            spend = "" if after.max_usd is None else f", {format_cost(after.max_usd)}"
+            return f"caps {after.max_minutes:g}m{spend}"
         case UsageUpdateEvent():
             return f"cost {format_cost(event.cost_usd)}"
         case CapEvent():

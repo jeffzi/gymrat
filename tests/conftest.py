@@ -30,14 +30,18 @@ from unittest.mock import create_autospec
 
 import pytest
 
+from gymrat import exec as exec_mod
 from gymrat import signals
 from gymrat.cli.console import set_color_override, set_debug_mode
 from gymrat.signals import TERMINATION_SIGNALS
 from gymrat.telemetry.provider import reset_tracing
-from tests._exec_fixtures import fresh_live_process_groups, recorded_spawns
 from tests._git import head_of, init_scratch_repo, list_worktree_dirs
 from tests._lock import held_supervise_lock, remove_lock_files
+from tests._process_helpers import capture_spawns
 from tests.loop._settle import start_with
+
+#: How long teardown waits for one recorded child to be reaped.
+_REAP_WAIT_S = 5
 
 #: Names a test may inherit from the launching shell, value unchanged. An
 #: allowlisted name the shell does not export stays absent. ``PATH`` and
@@ -272,7 +276,11 @@ def isolate_tracing_provider() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def isolate_live_groups() -> Iterator[None]:
     """Give every test its own empty live process-group registry."""
-    with fresh_live_process_groups():
+    # A private patcher rather than the ``monkeypatch`` fixture, so this autouse
+    # fixture does not pull every test's ``monkeypatch`` setup ahead of the
+    # environment baseline.
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(exec_mod, "_live_process_groups", set())
         yield
 
 
@@ -300,8 +308,21 @@ async def spawned_processes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[list[asyncio.subprocess.Process]]:
     """Record every child ``exec`` or ``exec_argv`` spawns, reaping survivors in-loop."""
-    async with recorded_spawns(monkeypatch) as processes:
+    processes: list[asyncio.subprocess.Process] = []
+    for spawner in ("create_subprocess_shell", "create_subprocess_exec"):
+        capture_spawns(monkeypatch, spawner, processes)
+    try:
         yield processes
+    finally:
+        # Reaping while the loop still runs lets asyncio finalize each child's
+        # transport in-loop, so no orphaned transport lingers for a later test's
+        # forced garbage collection to finalize against a closed loop.
+        for proc in processes:
+            if proc.returncode is None and proc.pid:
+                with contextlib.suppress(OSError):
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            with contextlib.suppress(TimeoutError, ProcessLookupError):
+                await asyncio.wait_for(proc.wait(), _REAP_WAIT_S)
 
 
 @pytest.fixture

@@ -40,6 +40,7 @@ type _RunSpan = tuple[_ParsedRun, Span]
 
 
 def replay_session(
+    header: SessionRecord,
     session_log: str,
     supervisor_logs: list[str],
 ) -> int:
@@ -52,6 +53,8 @@ def replay_session(
     silently.
 
     Args:
+        header: The session record that opens ``session_log``, as the caller
+            already read it.
         session_log: Path to the session JSONL log file.
         supervisor_logs: Paths to candidate supervisor JSONL log files.
 
@@ -59,14 +62,7 @@ def replay_session(
         The total number of spans exported.
     """
     records = _read_session_log(session_log)
-    if not records:
-        return 0
-
-    first_record = records[0]
-    if not isinstance(first_record, SessionRecord):
-        return 0
-
-    session_id = first_record.session_id
+    session_id = header.session_id
     runs = [
         run
         for log_path in supervisor_logs
@@ -75,14 +71,13 @@ def replay_session(
 
     latest_at = max(
         [
+            header.at,
             *(rec.at for rec in records),
             *(run.last_at for run in runs),
         ]
     )
 
-    session_span = start_session_span(
-        session_id, branch=first_record.branch, start_time=first_record.at
-    )
+    session_span = start_session_span(session_id, branch=header.branch, start_time=header.at)
 
     run_spans = [(run, _create_run_span(run, session_span)) for run in runs]
     cmd_count = _create_command_spans(records, session_id, session_span, run_spans)
@@ -335,24 +330,30 @@ def _collect_run_event(run: _ParsedRun, event: SessionEvent) -> None:
 
 
 def _find_parent_run(rec: CommandRecord, run_spans: list[_RunSpan]) -> Span | None:
-    """Find the span of the run a command ran under.
+    """Find the span of the run a command ran under, as live tracing parented it.
+
+    Live, a command hangs under the run its traceparent names, whatever its
+    origin: the agent's own shell runs gymrat with the run's traceparent too. A
+    command the user typed carries none, so it hangs under the session span even
+    while a run is active.
 
     Args:
         rec: The command record.
         run_spans: The supervisor runs, each with its span.
 
     Returns:
-        The span of the run whose time range contains the command; failing
-        that, the run span the command's recorded traceparent links to; else
-        ``None``.
+        The run span the recorded traceparent links to; failing that, for a tool
+        command, the span of the run whose time range contains it. ``None`` when
+        neither finds a run.
     """
+    link = command_link(rec)
+    if link is not None:
+        for _run, span in run_spans:
+            if span.get_span_context().span_id == link.span_id:
+                return span
+    if rec.origin != "tool":
+        return None
     for run, span in run_spans:
         if run.launch.at <= rec.at <= run.last_at:
-            return span
-    link = command_link(rec)
-    if link is None:
-        return None
-    for _run, span in run_spans:
-        if span.get_span_context().span_id == link.span_id:
             return span
     return None

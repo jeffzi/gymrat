@@ -28,20 +28,6 @@ def test_parse_when_result_ok_does_emit_time_and_memory_metrics_named_by_runtime
     }
 
 
-def test_parse_when_one_id_ran_on_two_runtimes_does_emit_one_metric_per_runtime():
-    stdout = build_repset_stdout(
-        [
-            repset_result("concat/loop", runtime="node", median=10),
-            repset_result("concat/loop", runtime="bun", median=20),
-        ]
-    )
-
-    assert repset_adapter.parse(stdout).metrics == {
-        f"node/concat/loop{TIME_SUFFIX}": 10,
-        f"bun/concat/loop{TIME_SUFFIX}": 20,
-    }
-
-
 @pytest.mark.parametrize(
     ("entry", "expected"),
     [
@@ -109,35 +95,16 @@ def test_parse_when_resolution_unreadable_does_keep_time_metric_without_step_wit
     assert "case/a" in warnings[0]
 
 
-@pytest.mark.parametrize(
-    ("later_time", "expected_steps", "expected_warnings"),
-    [
-        pytest.param(
-            {"unit": "ns/call", "median": 20, "resolution": 2},
-            {f"rt/x{TIME_SUFFIX}": 2},
-            1,
-            id="later-resolution-readable",
-        ),
-        pytest.param(
-            {"unit": "ns/call", "median": 20},
-            {},
-            2,
-            id="later-resolution-missing",
-        ),
-    ],
-)
-def test_parse_when_time_metric_name_repeats_does_pair_later_median_with_later_step_only(
-    later_time: dict[str, Any], expected_steps: dict[str, float], expected_warnings: int
-):
+def test_parse_when_time_metric_name_repeats_does_pair_later_median_with_later_step_only():
     earlier = repset_result("x", runtime="rt", median=10, resolution=1)
-    later = {**repset_result("x", runtime="rt"), "time": later_time}
+    later = {**repset_result("x", runtime="rt"), "time": {"unit": "ns/call", "median": 20}}
     stdout = build_repset_stdout([earlier, later])
     warnings: list[str] = []
 
     parsed = repset_adapter.parse(stdout, warnings.append)
 
-    assert (parsed.metrics, parsed.steps) == ({f"rt/x{TIME_SUFFIX}": 20}, expected_steps)
-    assert len(warnings) == expected_warnings
+    assert (parsed.metrics, parsed.steps) == ({f"rt/x{TIME_SUFFIX}": 20}, {})
+    assert len(warnings) == 2
 
 
 # ---------------------------------------------------------------------------

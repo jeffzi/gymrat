@@ -226,9 +226,20 @@ class TurnEndEvent(_EventModel):
         description="Cumulative session cost in US dollars when the turn ended."
     )
     origin: Literal["agent", "injected"] = Field(
-        description="Whether the turn was agent-generated or injected by the supervisor."
+        description=(
+            "Whether the turn is the agent's response, or one the session injected (a"
+            " background-task notification, for example)."
+        )
     )
     budget_exhausted: bool = Field(description="Whether the turn exhausted the remaining budget.")
+    user_message_ids: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Ids of the supervisor messages the turn took in, in order. A reply sent while"
+            " an injected turn runs can be answered inside it, so an injected turn listing"
+            " the outstanding reply's id answers that reply."
+        ),
+    )
 
 
 class FollowUpEvent(_EventModel):

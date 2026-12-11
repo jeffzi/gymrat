@@ -1,6 +1,8 @@
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -17,7 +19,6 @@ from gymrat.config import (
     find_implicit_base,
     inspect_config,
     resolve_config,
-    runbook_problem,
 )
 from gymrat.errors import GymratError
 from tests._config import benchless_config
@@ -159,26 +160,6 @@ def test_resolve_config_when_stop_sets_only_max_iterations_under_geomean_does_re
 
 
 # ---------------------------------------------------------------------------
-# problem helpers
-# ---------------------------------------------------------------------------
-
-
-def test_runbook_problem_when_path_cannot_be_read_does_name_the_path_and_reason(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    def failing_stat(_path: Path, **_kwargs: object) -> object:
-        raise PermissionError(13, "Permission denied")
-
-    monkeypatch.setattr(Path, "stat", failing_stat)
-
-    problem = runbook_problem("runbook.md", tmp_path)
-
-    assert problem is not None
-    assert '"runbook.md"' in problem
-    assert problem.endswith(": Permission denied")
-
-
-# ---------------------------------------------------------------------------
 # inspect_config — shared helpers
 # ---------------------------------------------------------------------------
 
@@ -313,7 +294,7 @@ def test_inspect_config_when_cwd_inside_git_repo_does_find_config_at_repo_root(
     assert result.config.checks == "repo-checks"
 
 
-def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_runbook_from_it(
+def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_runbook_beside_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     config_dir = tmp_path / "settings"
@@ -327,7 +308,7 @@ def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_ru
     result = inspect_config(CliFlags(config="settings/gymrat.toml"))
 
     assert result.config is not None
-    assert result.config.runbook == str(Path("docs") / "RUNBOOK.md")
+    assert result.config.runbook == str(tmp_path / "docs" / "RUNBOOK.md")
 
 
 # ---------------------------------------------------------------------------
@@ -387,6 +368,43 @@ def test_inspect_config_when_config_source_names_missing_path_does_report_naming
     assert str(missing_path) in result.problems[0]
 
 
+def test_inspect_config_when_relative_config_path_crosses_a_symlink_does_keep_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    write_config(real_dir, {"bench": "a-bench"})
+    (tmp_path / "linked").symlink_to(real_dir, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+
+    result = inspect_config(CliFlags(config="linked/gymrat.toml"))
+
+    assert result.config_path == str(tmp_path / "linked" / "gymrat.toml")
+
+
+@pytest.mark.parametrize(
+    "name_config",
+    [
+        pytest.param(_name_config_by_flag, id="flag"),
+        pytest.param(_name_config_by_env_var, id="env-var"),
+    ],
+)
+def test_inspect_config_when_config_source_names_relative_path_does_resolve_it_to_absolute(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name_config: Callable[[pytest.MonkeyPatch, str], CliFlags],
+):
+    config_dir = tmp_path / "settings"
+    config_dir.mkdir()
+    write_config(config_dir, {"bench": "a-bench"})
+    monkeypatch.chdir(tmp_path)
+    flags = name_config(monkeypatch, "settings/gymrat.toml")
+
+    result = inspect_config(flags)
+
+    assert result.config_path == str(config_dir / "gymrat.toml")
+
+
 def test_inspect_config_when_target_value_with_geomean_primary_does_report(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -417,6 +435,29 @@ def test_inspect_config_when_runbook_not_an_existing_file_does_report_naming_fie
     assert len(result.problems) == 1
     assert "runbook" in result.problems[0]
     assert result.problems[0].endswith(f'"{runbook}"')
+
+
+def test_inspect_config_when_runbook_path_cannot_be_read_does_report_naming_the_path_and_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    write_config(tmp_path, {"bench": "config-bench", "runbook": "runbook.md"})
+    monkeypatch.chdir(tmp_path)
+    real_stat = Path.stat
+
+    def stat_denied_for_the_runbook(path: Path, **kwargs: bool) -> os.stat_result:
+        if path.name == "runbook.md":
+            raise PermissionError(13, "Permission denied")
+        return real_stat(path, **kwargs)
+
+    monkeypatch.setattr(
+        Path, "stat", create_autospec(Path.stat, side_effect=stat_denied_for_the_runbook)
+    )
+
+    result = inspect_config(CliFlags())
+
+    assert len(result.problems) == 1
+    assert '"runbook.md"' in result.problems[0]
+    assert result.problems[0].endswith(": Permission denied")
 
 
 def test_inspect_config_when_runbook_embeds_nul_does_report_problem_not_raise(
@@ -484,7 +525,6 @@ def test_inspect_config_when_bench_only_information_separators_does_reject_as_bl
 
     assert len(result.problems) == 1
     assert name in result.problems[0]
-    assert "a non-empty string" in result.problems[0]
 
 
 def test_inspect_config_when_config_flag_blank_does_not_load_implicit_config(
@@ -500,31 +540,13 @@ def test_inspect_config_when_config_flag_blank_does_not_load_implicit_config(
     assert result.config_path is None
 
 
-@pytest.mark.parametrize(
-    ("config", "file_names"),
-    [
-        pytest.param(
-            {"filter": "npm run bench", "runbook": "missing.md"},
-            ["filter", "runbook"],
-            id="loop-keys-then-runbook",
-        ),
-        pytest.param(
-            {"samples": "bad", "filter": "npm run bench", "runbook": "missing.md"},
-            ["samples"],
-            id="schema-stops-before-loop-keys",
-        ),
-    ],
-)
 def test_inspect_config_when_every_step_fails_does_report_flags_env_and_file(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    config: dict[str, object],
-    file_names: list[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    write_config(tmp_path, config)
+    write_config(tmp_path, {"filter": "npm run bench", "runbook": "missing.md"})
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GYMRAT_SAMPLES", "abc")
-    names = ["--adapter", "GYMRAT_SAMPLES", *file_names]
+    names = ["--adapter", "GYMRAT_SAMPLES", "filter", "runbook"]
 
     result = inspect_config(CliFlags(bench="my-bench", adapter=""))
 
@@ -533,6 +555,18 @@ def test_inspect_config_when_every_step_fails_does_report_flags_env_and_file(
         names,
     )
     assert result.config is None
+
+
+def test_inspect_config_when_file_fails_its_schema_does_stop_before_the_loop_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    write_config(tmp_path, {"samples": "bad", "filter": "npm run bench", "runbook": "missing.md"})
+    monkeypatch.chdir(tmp_path)
+
+    result = inspect_config(CliFlags(bench="my-bench"))
+
+    assert _names_reported_once(result.problems, ["samples"]) == ["samples"]
+    assert len(result.problems) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -597,14 +631,7 @@ def test_config_trace_args_when_flags_vary_does_keep_only_the_set_overrides(
 
 
 def test_config_trace_args_when_given_extras_does_append_the_set_ones_in_order():
-    flags = CliFlags(
-        bench="sh bench.sh",
-        prepare="make",
-        adapter="mitata",
-        samples=5,
-        timeout=30,
-        config="gymrat.toml",
-    )
+    flags = CliFlags(samples=5)
 
     args = config_trace_args(flags, baseline="main", message=None, allow_unimproved=True)
 

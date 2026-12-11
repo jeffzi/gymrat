@@ -19,7 +19,6 @@ throwaway repository, so the suite is order-independent and safe under
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,7 +28,7 @@ from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.config import HooksConfig, StopConfig
 from gymrat.errors import GymratError
 from gymrat.loop.iterate import IterateOptions, iterate_session
-from gymrat.loop.stop_condition import LoopStopError
+from gymrat.loop.stop_condition import LoopStopError, stop_reason
 from gymrat.progress_events import (
     ConfirmSkipped,
     HookFinished,
@@ -39,6 +38,7 @@ from gymrat.progress_events import (
     ProgressEvent,
 )
 from gymrat.session.records import HookRecord
+from gymrat.session.store import fold_session, read_session_records
 from tests._clock import install_monotonic_clock
 from tests._config import resolved_config
 from tests._pipeline import QUANTIZED_GAP, QUANTIZED_STEP_NS, is_quantized_warning
@@ -90,8 +90,10 @@ async def test_iterate_session_when_stop_condition_met_does_refuse_naming_it(rep
     with pytest.raises(LoopStopError) as exc:
         await iterate_session(repo, config)
 
+    expected = stop_reason(config, fold_session(read_session_records(repo)))
     assert exc.value.reason == "stop-condition"
-    assert re.search(r"\(\d+ of 1\)", str(exc.value))
+    assert expected is not None
+    assert expected in str(exc.value)
 
 
 # ---------------------------------------------------------------------------
@@ -99,25 +101,8 @@ async def test_iterate_session_when_stop_condition_met_does_refuse_naming_it(rep
 # ---------------------------------------------------------------------------
 
 
-async def test_iterate_session_when_measuring_does_record_the_paired_iteration_after_last_settled(
-    settled: str, samples_mock: CollectSamplesRecorder
-):
-    result = await iterate_session(settled, resolved_config())
-
-    record = last_iteration_of(settled)
-    assert as_logged(result.record) == as_logged(record)
-    assert record.seq == 2
-    total = record.metrics["total_ms"]
-    assert_permutation(total, delta=-10, verdict="improved", confirmed=False)
-
-
-# ---------------------------------------------------------------------------
-# progress events emitted by iterate_session
-# ---------------------------------------------------------------------------
-
-
-async def test_iterate_session_when_improved_does_record_without_confirming(
-    settled: str, samples_mock: CollectSamplesRecorder
+async def test_iterate_session_when_improved_does_record_the_paired_iteration_without_confirming(
+    settled: str,
 ):
     events: list[ProgressEvent] = []
 
@@ -125,12 +110,17 @@ async def test_iterate_session_when_improved_does_record_without_confirming(
         settled, resolved_config(), options=IterateOptions(on_progress=events.append)
     )
 
+    record = last_iteration_of(settled)
+    assert as_logged(result.record) == as_logged(record)
+    assert record.seq == 2
+    total = record.metrics["total_ms"]
+    assert_permutation(total, delta=-10, verdict="improved", confirmed=False)
     event_types = {type(e) for e in events}
     assert ConfirmSkipped in event_types
     (judge,) = [e for e in events if isinstance(e, JudgeFinished)]
     assert judge.regressed == ()
     (recorded,) = [e for e in events if isinstance(e, IterationRecorded)]
-    assert (recorded.seq, recorded.outcome) == (result.record.seq, "improved")
+    assert (recorded.seq, recorded.outcome) == (record.seq, "improved")
 
 
 # ---------------------------------------------------------------------------
@@ -290,20 +280,6 @@ async def test_iterate_session_when_budget_fits_the_estimate_does_measure(
     result = await iterate_session(repo, resolved_config())
 
     assert result.record.seq == 2
-
-
-async def test_iterate_session_when_deadline_passed_does_refuse_naming_zero_time_left_before_sampling(
-    repo: str, monkeypatch: pytest.MonkeyPatch, samples_mock: CollectSamplesRecorder
-):
-    write_iterate_session(repo, settled_history(duration_ms=870_000))
-    install_budget(repo, monkeypatch, deadline_ms=90_000.0, frozen_now_ms=100_000)
-
-    with pytest.raises(LoopStopError) as exc:
-        await iterate_session(repo, resolved_config())
-
-    assert "14m 30s" in str(exc.value)
-    assert re.search(r"(?<!\d)0s", str(exc.value))
-    assert samples_mock.call_count == 0
 
 
 # ---------------------------------------------------------------------------

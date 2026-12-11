@@ -203,12 +203,11 @@ class ComparisonRow:
 
 
 def comparison_row_builder(
-    candidate_count: int, samples: int, *, with_band: bool
+    samples: int, *, with_band: bool
 ) -> Callable[[str, str | None, MetricComparison], ComparisonRow]:
     """A row builder that splits one metric into the baseline figure and its candidate cells.
 
     Args:
-        candidate_count: How many candidate columns the table draws.
         samples: How many samples each side collected, which a verdict's
             evidence is judged against.
         with_band: Whether each verdict carries its noise band.
@@ -224,7 +223,7 @@ def comparison_row_builder(
                 value=format_metric_cell_parts(side.median, side.spread, metric.meta.unit),
                 verdict=shown_verdict(side.verdict, samples, with_band=with_band),
             )
-            for side in metric.candidates[:candidate_count]
+            for side in metric.candidates
         ]
         return ComparisonRow(
             name=name,

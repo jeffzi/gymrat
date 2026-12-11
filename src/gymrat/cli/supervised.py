@@ -11,11 +11,6 @@ from gymrat.command_run import command_origin
 from gymrat.errors import GymratError
 from gymrat.session.budget import read_held_budget
 
-__all__ = [
-    "guard_supervised_origin",
-    "is_supervised_run_live",
-]
-
 
 def is_supervised_run_live(root: str) -> bool:
     """Check the budget file and supervise lock under ``root`` for a live supervised run.

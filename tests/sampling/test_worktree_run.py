@@ -21,6 +21,7 @@ import pytest
 
 from gymrat import signals, worktree_sweep
 from gymrat.errors import CommandError, GymratError
+from gymrat.git import try_git
 from gymrat.loop.stop_condition import LoopStopError
 from gymrat.report.text_report import format_cleanup_failures
 from gymrat.sampling import (
@@ -31,6 +32,7 @@ from gymrat.sampling import (
     resolve_label,
     to_context,
 )
+from gymrat.signals import install_termination_cleanup
 from gymrat.targets import InPlaceTarget, RefTarget
 from gymrat.worktree_sweep import (
     CleanupResult,
@@ -175,7 +177,7 @@ def _fake_git(
         on_call(call)
         return _git_answer(args, refused=refused, prune_error=prune_error)
 
-    monkeypatch.setattr(worktree_sweep, "try_git", _try_git)
+    monkeypatch.setattr(worktree_sweep, "try_git", create_autospec(try_git, side_effect=_try_git))
     return git_calls
 
 
@@ -398,29 +400,15 @@ async def test_run_with_worktrees_when_phase_raises_and_cleanup_dirty_does_wrap_
     assert caught.value.__cause__ is original
 
 
-async def _return_measurement() -> str:
-    return "measurement"
-
-
-async def _raise_bench_failure() -> str:
-    message = "bench command failed"
-    raise CommandError(message, hint="check the target")
-
-
-@pytest.mark.parametrize(
-    ("finish", "expectation"),
-    [
-        pytest.param(_raise_bench_failure, pytest.raises(CommandError), id="after-a-failed-phase"),
-    ],
-)
-async def test_run_with_worktrees_when_terminated_during_the_sweep_does_sweep_each_worktree_once(
-    monkeypatch: pytest.MonkeyPatch,
-    finish: Callable[[], Awaitable[str]],
-    expectation: contextlib.AbstractContextManager[object],
-    tmp_path: Path,
+async def test_run_with_worktrees_when_terminated_during_the_sweep_after_a_failed_phase_does_sweep_each_worktree_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     captured: list[Callable[[], None]] = []
-    monkeypatch.setattr(worktree_sweep, "install_termination_cleanup", fake_install(captured))
+    monkeypatch.setattr(
+        worktree_sweep,
+        "install_termination_cleanup",
+        create_autospec(install_termination_cleanup, side_effect=fake_install(captured)),
+    )
 
     def terminate() -> None:
         captured[0]()
@@ -430,9 +418,10 @@ async def test_run_with_worktrees_when_terminated_during_the_sweep_does_sweep_ea
 
     async def phase(repo_dir: str, worktrees: list[WorktreeInfo], abort: asyncio.Event) -> str:
         worktrees.append(claimed)
-        return await finish()
+        message = "bench command failed"
+        raise CommandError(message, hint="check the target")
 
-    with expectation:
+    with pytest.raises(CommandError):
         await run_with_worktrees(phase, lambda m, c: (m, c))
 
     assert git_calls == [_removal(tmp_path / "wt")]
@@ -668,7 +657,9 @@ def _symlinked_temp_base(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str
     link = tmp_path / "link-real-base"
     link.symlink_to(real_base)
     # Patched directly, not through TMPDIR: gettempdir caches its first answer.
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(link))
+    monkeypatch.setattr(
+        tempfile, "gettempdir", create_autospec(tempfile.gettempdir, return_value=str(link))
+    )
     return str(real_base.resolve())
 
 
@@ -693,7 +684,9 @@ def test_plan_worktree_when_tmpdir_nonexistent_does_raise_naming_temp_dir(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     bogus_dir = str(tmp_path / "no-such-tmpdir")
-    monkeypatch.setattr(tempfile, "gettempdir", lambda: bogus_dir)
+    monkeypatch.setattr(
+        tempfile, "gettempdir", create_autospec(tempfile.gettempdir, return_value=bogus_dir)
+    )
 
     with pytest.raises(GymratError) as exc_info:
         plan_worktree(RefTarget(ref="v1", resolved_sha=UNKNOWN_SHA))

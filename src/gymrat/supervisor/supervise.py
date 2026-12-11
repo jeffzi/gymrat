@@ -377,6 +377,7 @@ class _Supervision:
         # run() replaces this with the count of the launch records before any turn is classified.
         self._guards = GuardState(initial_record_count=0)
         self._reply_outstanding = False
+        self._reply_id: str | None = None
         self._tasks: dict[_TaskSlot, asyncio.Task[None]] = {}
         self._last_cost_usd = 0.0
         self._background_tasks: set[asyncio.Task[None]] = set()
@@ -481,7 +482,9 @@ class _Supervision:
         if self._cap_fired:
             return
         if self._reply_outstanding:
-            if event.origin != "agent":
+            # An injected turn answers the reply only when it took the reply in;
+            # otherwise the agent's own turn end is still to come.
+            if event.origin != "agent" and self._reply_id not in event.user_message_ids:
                 return
             self._reply_outstanding = False
 
@@ -571,11 +574,15 @@ class _Supervision:
                     FollowUpEvent(at=utils.now_ns(), action="replied", text=text),
                 )
                 self._reply_outstanding = True
+                self._reply_id = None
                 if self._session is not None:
-                    self._spawn(self._session.send(text))
+                    self._spawn(self._send_reply(self._session, text))
 
             case WaitForLock():
                 self._wait_for_lock(turn)
+
+    async def _send_reply(self, session: DriverSession, text: str) -> None:
+        self._reply_id = await session.send(text)
 
     def _wait_for_lock(self, turn: TurnEndEvent) -> None:
         self._combined(

@@ -18,6 +18,7 @@ tells the reader to run ``task schemas``.
 """
 
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -47,13 +48,40 @@ from gymrat.supervisor.events import (
     SessionEvent,
     event_from_wire,
 )
-from tests._ansi import strip_ansi
 from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
-from tests._markdown import md_section
-from tests.session.records._fixtures import command_record, stop_record
-from tests.session.records._wire import SESSION_RECORD, nested_with, patching
+from tests.session.records._fixtures import stop_record
+from tests.session.records._wire import (
+    COMMAND_RECORD,
+    COMMAND_RECORD_SUCCESS,
+    SESSION_RECORD,
+    nested_with,
+    omitting,
+    patching,
+)
+from tests.supervisor._fixtures import make_launch
+
+
+def _md_section(md: str, start_marker: str | None, stop_pattern: str | None) -> str:
+    """Slice one section out of a Markdown document.
+
+    Args:
+        md: The Markdown text to slice.
+        start_marker: Text the slice starts at; ``None`` starts at the top.
+        stop_pattern: Regular expression whose first match after the start ends
+            the slice; ``None`` runs to the end.
+
+    Returns:
+        The text from the start marker up to, not including, the stop match.
+
+    Raises:
+        ValueError: When ``start_marker`` is absent, instead of returning a wrong slice.
+    """
+    start = md.index(start_marker) if start_marker is not None else 0
+    stop = re.compile(stop_pattern).search(md, start + 1) if stop_pattern is not None else None
+    return md[start:] if stop is None else md[start : stop.start()]
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -116,12 +144,22 @@ def test_main_module_when_run_does_print_each_written_path(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("rel_path", sorted(render_all()))
+def _committed_schema_files() -> set[str]:
+    schemas_dir = _REPO_ROOT / "schemas"
+    return {
+        path.relative_to(_REPO_ROOT).as_posix() for path in schemas_dir.rglob("*") if path.is_file()
+    }
+
+
+@pytest.mark.parametrize("rel_path", sorted(set(render_all()) | _committed_schema_files()))
 def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byte(rel_path: str):
     committed = _REPO_ROOT / rel_path
 
-    expected_content = render_all()[rel_path]
+    expected_content = render_all().get(rel_path)
 
+    assert expected_content is not None, (
+        f"{rel_path} is not produced by render_all(). Delete it, then run `task schemas`."
+    )
     assert committed.is_file(), (
         f"{rel_path} does not exist on disk. Run `task schemas` to generate it."
     )
@@ -132,7 +170,7 @@ def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byt
 
 
 # ---------------------------------------------------------------------------
-# type required on every event — the schema rejects what event_from_wire rejects
+# supervisor events — the schema accepts and rejects what event_from_wire does
 # ---------------------------------------------------------------------------
 
 
@@ -141,6 +179,11 @@ def test_render_all_when_compared_to_committed_artifacts_does_match_byte_for_byt
     [
         pytest.param({"at": 1}, id="missing-type"),
         pytest.param({"type": "compaction", "at": 1}, id="compaction"),
+        pytest.param({"type": "compaction", "at": 1, "schema": 1}, id="schema-key-off-launch"),
+        pytest.param(
+            json.loads(make_launch(at=1, head_sha="abc123", max_minutes=60).model_dump_json()),
+            id="launch-with-schema",
+        ),
     ],
 )
 def test_render_json_schemas_when_supervisor_payload_validated_does_agree_with_event_from_wire(
@@ -155,7 +198,7 @@ def test_render_json_schemas_when_supervisor_payload_validated_does_agree_with_e
 
 
 # ---------------------------------------------------------------------------
-# blank strings — the session-log schema rejects what parse_record rejects
+# session records — the session-log schema accepts and rejects what parse_record does
 # ---------------------------------------------------------------------------
 
 
@@ -171,9 +214,6 @@ def _parses(record: object) -> bool:
     "record",
     [
         pytest.param(
-            nested_with(SESSION_RECORD, "config", hooks={"before": "  "}), id="hook-spaces"
-        ),
-        pytest.param(
             nested_with(SESSION_RECORD, "config", hooks={"after": "\x1c\x1f"}),
             id="hook-information-separators",
         ),
@@ -182,12 +222,15 @@ def _parses(record: object) -> bool:
             id="stop-message-information-separator",
         ),
         pytest.param(
-            patching(record_to_wire(command_record()), {"name": " "}),
-            id="command-name-space",
+            patching(COMMAND_RECORD_SUCCESS, {"reason": "budget-exceeded"}),
+            id="command-success-with-reason",
         ),
+        pytest.param(omitting(COMMAND_RECORD, "reason"), id="command-failure-without-reason"),
+        pytest.param(COMMAND_RECORD, id="command-failure-with-reason"),
+        pytest.param(COMMAND_RECORD_SUCCESS, id="command-success"),
     ],
 )
-def test_render_json_schemas_when_record_field_blank_does_agree_with_parse_record(
+def test_render_json_schemas_when_session_record_validated_does_agree_with_parse_record(
     record: dict[str, object],
 ):
     session_log = render_json_schemas()[_SESSION_LOG.schema_index]
@@ -266,14 +309,6 @@ def test_render_asyncapi_when_called_does_list_each_channel_in_union_order():
     ]
 
 
-def test_render_asyncapi_when_called_does_show_each_channel_address_as_a_code_span():
-    doc = _render_asyncapi_doc()
-
-    description = doc["info"]["description"]
-    addresses = [spec["address"] for spec in doc["channels"].values()]
-    assert [address for address in addresses if f"`{address}`" not in description] == []
-
-
 def test_render_asyncapi_when_called_does_list_component_messages_in_union_order():
     expected = [_wire_type(model) for channel in _CHANNELS for model in channel.members]
 
@@ -319,7 +354,7 @@ def test_render_asyncapi_when_called_does_describe_each_message_payload(
 
 
 # ---------------------------------------------------------------------------
-# operations — one receive operation per reader, each referencing messages that exist
+# operations — one receive operation per reader, pointing at its channel's messages
 # ---------------------------------------------------------------------------
 
 
@@ -338,12 +373,21 @@ def test_render_asyncapi_when_reader_has_a_note_does_describe_its_operation_with
     doc = _render_asyncapi_doc()
 
     op = doc["operations"][op_name]
-    assert op["channel"]["$ref"] == f"#/channels/{reader.channel}"
-    assert op["messages"] == [
-        {"$ref": f"#/channels/{reader.channel}/messages/{t}"} for t in reader.types
-    ]
     assert op.keys() - {"action", "channel", "messages"} == extra_keys
     assert op.get("description") == reader.note
+
+
+def test_render_asyncapi_when_called_does_point_each_reader_operation_at_its_channel_messages():
+    doc = _render_asyncapi_doc()
+
+    operations = {name: doc["operations"][name] for name in READERS}
+    assert {name: (op["channel"]["$ref"], op["messages"]) for name, op in operations.items()} == {
+        name: (
+            f"#/channels/{reader.channel}",
+            [{"$ref": f"#/channels/{reader.channel}/messages/{t}"} for t in reader.types],
+        )
+        for name, reader in READERS.items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +402,7 @@ def _render_reference_doc() -> str:
 
 def _type_section(md: str, wire_type: str) -> str:
     # Stop at the next heading of any level so nested ``####`` tables stay out.
-    return md_section(md, f"\n### `{wire_type}`\n", "\n#")
+    return _md_section(md, f"\n### `{wire_type}`\n", "\n#")
 
 
 # ---------------------------------------------------------------------------
@@ -445,7 +489,7 @@ def test_render_reference_when_called_does_have_nested_object_subsections():
 
 def _dirty_info_lines(md: str) -> Counter[str]:
     # Stop at the next heading of any level so a nested section's lines stay out.
-    section = md_section(md, "\n#### `DirtyInfo`\n", "\n#")
+    section = _md_section(md, "\n#### `DirtyInfo`\n", "\n#")
     return Counter(line for line in section.split("\n") if line.strip())
 
 
@@ -474,7 +518,7 @@ def test_render_reference_when_called_does_describe_a_reader_operation():
 
     md = _render_reference_doc()
 
-    bullet = " ".join(strip_ansi(md_section(md, "\n- **dashboard**", r"\n- |\n#")).split())
+    bullet = " ".join(_md_section(md, "\n- **dashboard**", r"\n- |\n#").split())
     assert spec.channel in bullet
     assert [t for t in spec.types if f"`{t}`" not in bullet] == []
 

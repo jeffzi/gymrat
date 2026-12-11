@@ -42,14 +42,23 @@ MS_PER_SECOND = 1000
 """Milliseconds in one second; shared conversion factor, declared once."""
 NS_PER_MS = 1_000_000
 """Nanoseconds in one millisecond; shared conversion factor, declared once."""
-_MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
+MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
+"""Milliseconds in one minute; shared conversion factor, declared once."""
 _MINUTES_PER_HOUR = 60
 
 ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT"
+"""Environment variable naming the base OTLP endpoint.
+
+``otlp_traces_url`` falls back to it when the caller passes no endpoint and
+``TRACES_ENDPOINT_ENV`` is unset or blank.
+"""
 TRACES_ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-# The path the OTLP exporter appends to a base endpoint for spans.
+"""Environment variable naming the full traces URL; it takes precedence over ``ENDPOINT_ENV``.
+
+An endpoint the caller passes to ``otlp_traces_url`` takes precedence over both.
+"""
 _OTLP_TRACES_PATH = "v1/traces"
-"""Environment variable every tracing entry point reads the OTLP endpoint from."""
+"""The path ``otlp_traces_url`` appends to a base endpoint to reach its span receiver."""
 
 # The budget is measured in bytes, not characters: downstream consumers size
 # their buffers in bytes, so a multi-byte-heavy string that "looks short" can
@@ -341,17 +350,33 @@ def medians_by_name(rounds: Iterable[Mapping[str, float]]) -> dict[str, float]:
     for round_ in rounds:
         for name, value in round_.items():
             readings.setdefault(name, []).append(value)
-    return {name: _median(values) for name, values in readings.items()}
+    return {name: median(values) for name, values in readings.items()}
 
 
-def _median(values: Sequence[float]) -> float:
+def median(values: Sequence[float]) -> float:
+    """The middle value of ``values``, or the midpoint of the middle two.
+
+    Unlike :func:`statistics.median`, two finite middle values whose sum
+    overflows still give their finite midpoint.
+
+    Args:
+        values: The values, in any order; at least one.
+
+    Returns:
+        The median of ``values``.
+    """
     ordered = sorted(values)
     middle = len(ordered) // 2
     if len(ordered) % 2:
         return ordered[middle]
-    # Halve before adding: two finite readings near the float maximum would
-    # overflow to ``inf`` in ``(lo + hi) / 2``.
-    return ordered[middle - 1] / 2 + ordered[middle] / 2
+    low, high = ordered[middle - 1], ordered[middle]
+    total = low + high
+    if math.isinf(total):
+        # Halving first keeps a finite midpoint for two finite values near the
+        # float maximum; adding first stays exact for subnormal values, which
+        # halving would round away.
+        return low / 2 + high / 2
+    return total / 2
 
 
 def own_values(samples: Sequence[dict[str, float]], name: str) -> list[float]:
@@ -506,37 +531,14 @@ def stderr_text_of(error: object) -> str:
 # ---------------------------------------------------------------------------
 
 
-def otlp_endpoint(value: str | None) -> str | None:
-    """Apply the one trimming rule every reader of the OTLP endpoint shares.
-
-    Args:
-        value: A raw endpoint, from a flag or ``OTEL_EXPORTER_OTLP_ENDPOINT``.
-
-    Returns:
-        The endpoint with surrounding whitespace trimmed, or ``None`` when
-        nothing is left, which means "no endpoint".
-    """
-    return (value or "").strip() or None
-
-
-def otlp_endpoint_from_env(name: str = ENDPOINT_ENV) -> str | None:
-    """Read an OTLP endpoint variable from the environment, trimmed by :func:`otlp_endpoint`.
-
-    Args:
-        name: The environment variable that holds the endpoint.
-
-    Returns:
-        The trimmed endpoint, or ``None`` when the variable is unset or blank.
-    """
-    return otlp_endpoint(os.environ.get(name))
-
-
 def otlp_traces_url(endpoint: str | None = None) -> str | None:
     """Resolve the URL spans are posted to, as the OTLP exporter's environment precedence does.
 
     An explicit endpoint wins, then ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` as
     written, then ``OTEL_EXPORTER_OTLP_ENDPOINT``; a base endpoint is joined
-    with the traces path.
+    with the traces path. Every endpoint is trimmed of surrounding whitespace,
+    and one left blank counts as unset; a blank explicit endpoint still wins,
+    so it reads no variable.
 
     Args:
         endpoint: The OTLP base endpoint passed in, or ``None`` to read the
@@ -546,11 +548,12 @@ def otlp_traces_url(endpoint: str | None = None) -> str | None:
         The traces URL, or ``None`` when no endpoint is configured.
     """
     if endpoint is None:
-        traces_endpoint = otlp_endpoint_from_env(TRACES_ENDPOINT_ENV)
-        if traces_endpoint is not None:
+        traces_endpoint = os.environ.get(TRACES_ENDPOINT_ENV, "").strip()
+        if traces_endpoint:
             return traces_endpoint
-    base = otlp_endpoint(endpoint) if endpoint is not None else otlp_endpoint_from_env()
-    if base is None:
+        endpoint = os.environ.get(ENDPOINT_ENV)
+    base = (endpoint or "").strip()
+    if not base:
         return None
     separator = "" if base.endswith("/") else "/"
     return f"{base}{separator}{_OTLP_TRACES_PATH}"
@@ -698,6 +701,27 @@ def os_error_reason(error: OSError) -> str:
     return error.strerror or str(error)
 
 
+def error_message(error: BaseException) -> str:
+    """The message of ``error``, with any path it names written as given.
+
+    ``str()`` of an ``OSError`` that names a path writes the path as a Python
+    string literal, which doubles every backslash of a Windows path. Here the
+    OS's reason is followed by the path as given, or by both paths, joined by
+    ``->``, of a two-path call such as a rename. Any other error keeps its
+    message.
+
+    Args:
+        error: The failure to describe.
+
+    Returns:
+        The message to show the user.
+    """
+    if not isinstance(error, OSError) or error.filename is None:
+        return str(error)
+    paths = [error.filename] if error.filename2 is None else [error.filename, error.filename2]
+    return f"{os_error_reason(error)}: {' -> '.join(str(path) for path in paths)}"
+
+
 # ---------------------------------------------------------------------------
 # Callback and file helpers
 # ---------------------------------------------------------------------------
@@ -781,6 +805,18 @@ def write_text_atomic(path: Path, text: str) -> None:
 # about the target, so creation falls back to writing it directly.
 _HARD_LINKS_REFUSED = frozenset({errno.EPERM, errno.ENOTSUP, errno.ENOSYS})
 
+# What Windows returns from CreateHardLink on a volume without hard links
+# (exFAT). CPython maps it to EINVAL, which other causes share, so the Windows
+# code itself is what marks the refusal.
+_ERROR_INVALID_FUNCTION = 1
+
+
+def _refuses_hard_links(error: OSError) -> bool:
+    if error.errno in _HARD_LINKS_REFUSED:
+        return True
+    # winerror exists only on Windows builds of CPython.
+    return sys.platform == "win32" and getattr(error, "winerror", None) == _ERROR_INVALID_FUNCTION
+
 
 def create_text_atomic(path: Path, text: str) -> None:
     """Create *path* holding *text*, encoded as UTF-8, unless something is already there.
@@ -810,7 +846,7 @@ def create_text_atomic(path: Path, text: str) -> None:
     try:
         os.link(tmp_path, path)
     except OSError as error:
-        if error.errno not in _HARD_LINKS_REFUSED:
+        if not _refuses_hard_links(error):
             raise
     else:
         return
@@ -934,7 +970,7 @@ def floored_clock_tiers(ms: float) -> tuple[int, int, int]:
 
 def minutes_to_ms(minutes: float) -> int:
     """Convert minutes to milliseconds, truncating toward zero via ``int()``."""
-    return int(minutes * _MS_PER_MINUTE)
+    return int(minutes * MS_PER_MINUTE)
 
 
 def format_duration(ms: float) -> str:
@@ -1091,8 +1127,6 @@ _CONSTRAINT_PHRASES: dict[str, str] = {
 
 
 def _rejects_blank(error_type: str, ctx: dict[str, object]) -> bool:
-    if error_type == "string_too_short":
-        return ctx.get("min_length") == 1
     return error_type == "string_pattern_mismatch" and ctx.get("pattern") == NON_BLANK_PATTERN
 
 

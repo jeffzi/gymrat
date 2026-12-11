@@ -24,8 +24,8 @@ from tests.session.records._fixtures import session_state
         ),
         pytest.param(
             resolved_config(stop=StopConfig(max_iterations=2)),
-            session_state(iteration_count=2),
-            ("2",),
+            session_state(iteration_count=3),
+            ("3 of 2",),
             id="max-iterations-met",
         ),
     ],

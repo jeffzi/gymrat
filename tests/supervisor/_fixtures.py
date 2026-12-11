@@ -9,7 +9,7 @@ Those pieces live here once instead of being copied into each test file.
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, override
@@ -225,6 +225,11 @@ MockStep = EmitStep | ActionStep | CostStep | TurnEndStep
 """A single step in a mock driver script."""
 
 
+def mock_reply_id(index: int) -> str:
+    """The message id a mock session's ``send`` returns for its ``index``-th call, from 1."""
+    return f"reply-{index}"
+
+
 class _MockSession:
     """Runs a mock script as a task; ``outcome`` settles when the script returns."""
 
@@ -241,6 +246,7 @@ class _MockSession:
         self._turn_gate = asyncio.Event()
         self._end_requested = False
         self._settled = False
+        self._sends = 0
         self.calls: list[tuple[str, str | None]] = []
         self._script: asyncio.Task[SessionOutcome] = asyncio.ensure_future(self._run(steps))
 
@@ -254,11 +260,13 @@ class _MockSession:
         self._abort.set()
         self._turn_gate.set()
 
-    async def send(self, text: str) -> None:
-        if self._settled:
-            return
-        self.calls.append(("send", text))
-        self._turn_gate.set()
+    async def send(self, text: str) -> str:
+        self._sends += 1
+        message_id = mock_reply_id(self._sends)
+        if not self._settled:
+            self.calls.append(("send", text))
+            self._turn_gate.set()
+        return message_id
 
     async def end(self) -> None:
         if self._settled:
@@ -399,29 +407,11 @@ class DelegatingSession:
     async def interrupt(self) -> None:
         await self._inner.interrupt()
 
-    async def send(self, text: str) -> None:
-        await self._inner.send(text)
+    async def send(self, text: str) -> str:
+        return await self._inner.send(text)
 
     async def end(self) -> None:
         await self._inner.end()
-
-
-class _InterruptEmitsEndSession(DelegatingSession):
-    """A session whose ``interrupt`` also emits a ``TurnEndEvent`` to the observer.
-
-    Models a driver that, on ``interrupt()``, pushes one more agent
-    ``TurnEndEvent`` before the session settles — exercising the cap guard in
-    ``_handle_turn_end``.
-    """
-
-    def __init__(self, inner: DriverSession, observer: SessionObserver) -> None:
-        super().__init__(inner)
-        self._observer = observer
-
-    @override
-    async def interrupt(self) -> None:
-        await self._inner.interrupt()
-        self._observer(make_turn_end(cost_usd=0.0))
 
 
 class SlowEndSession(DelegatingSession):
@@ -437,33 +427,6 @@ class SlowEndSession(DelegatingSession):
         await self._inner.end()
 
 
-class InterruptEmitsEndDriver:
-    """A driver wrapper whose sessions emit a ``TurnEndEvent`` on ``interrupt``.
-
-    Wraps a driver and intercepts the observer from ``start``.  Each session's
-    ``interrupt`` delegates to the inner session and then fires a
-    ``TurnEndEvent(origin="agent")`` into the observer, simulating a driver
-    that delivers a final turn boundary on interrupt.
-
-    Args:
-        inner: The driver whose sessions are wrapped, typically from
-            ``create_mock_driver``.
-    """
-
-    def __init__(self, inner: Driver) -> None:
-        self._inner = inner
-
-    def start(
-        self,
-        prompt: SessionPrompt,
-        observer: SessionObserver,
-        abort: asyncio.Event,
-    ) -> DriverSession:
-        """Start a session that emits a ``TurnEndEvent`` on ``interrupt``."""
-        inner_session = self._inner.start(prompt, observer, abort)
-        return _InterruptEmitsEndSession(inner_session, observer)
-
-
 # ---------------------------------------------------------------------------
 # SDK message builders
 # ---------------------------------------------------------------------------
@@ -477,6 +440,8 @@ def result_message(
     total_cost_usd: float | None = None,
     result: str | None = None,
     origin: MessageOrigin | None = None,
+    user_message_uuid: str | None = None,
+    user_message_uuids: list[str] | None = None,
 ) -> ResultMessage:
     """Build an SDK ``ResultMessage`` with fixed bookkeeping fields."""
     return ResultMessage(
@@ -489,6 +454,8 @@ def result_message(
         total_cost_usd=total_cost_usd,
         result=result,
         origin=origin,
+        user_message_uuid=user_message_uuid,
+        user_message_uuids=user_message_uuids,
     )
 
 
@@ -535,6 +502,7 @@ class FakeClient:
         self.fail_follow_up = fail_follow_up
         self.options: dict[str, object] | None = None
         self.query_prompts: list[str] = []
+        self.query_messages: list[dict[str, Any]] = []
         self.interrupt_called = False
         self.disconnect_count = 0
         self._released = asyncio.Event()
@@ -544,11 +512,16 @@ class FakeClient:
     async def connect(self) -> None:
         return None
 
-    async def query(self, prompt: str) -> None:
+    async def query(self, prompt: str | AsyncIterable[dict[str, Any]]) -> None:
         if self.fail_follow_up and self.query_prompts:
             message = "connection lost"
             raise RuntimeError(message)
-        self.query_prompts.append(prompt)
+        if isinstance(prompt, str):
+            self.query_prompts.append(prompt)
+            return
+        async for message in prompt:
+            self.query_messages.append(message)
+            self.query_prompts.append(message["message"]["content"])
 
     async def receive_messages(self) -> AsyncIterator[object]:
         for message in self.messages:
@@ -1017,7 +990,7 @@ async def run_supervised(
 
     The event log and the repository lock file sit beside ``root``; the
     session's caps come from the keywords, and the launch event carries the
-    same wall-clock and spend caps unless ``launch`` says otherwise.
+    same wall-clock and spend caps.
 
     Args:
         root: The repository the session runs in.

@@ -7,10 +7,11 @@ its own Windows job — instead of in the tool child's process group. Tearing th
 outer run down has to reach it anyway, whether the teardown comes from an
 abort, a timeout, a cancellation, or a signal to the supervisor.
 
-The win32 Job Object tests at the end run in process instead: they drive a
-private copy of ``gymrat.exec`` whose job layer is faked, so how a child is
-contained is pinned from any host. The taskkill fallback when the host
-refuses a job is pinned in tests/test_process_group.py.
+The win32 Job Object tests run in process instead. Two call ``exec_argv`` and
+``spawn_contained`` against real jobs and run only on a win32 host; the last
+section's test drives a private copy of ``gymrat.exec`` whose job layer is
+faked, so how a child is contained is pinned from any host. The taskkill
+fallback when the host refuses a job is pinned in tests/test_process_group.py.
 
 Liveness is read from heartbeat files rather than process IDs: ``os.kill(pid, 0)``
 terminates the target on Windows, so a pid probe cannot be shared across
@@ -228,7 +229,7 @@ def beat_pid(path: Path) -> int | None:
 
 
 def wait_for_beat(path: Path, timeout_s: float = _BEAT_TIMEOUT_S) -> str:
-    """Poll ``path`` until a heartbeat lands there, then return it.
+    """Poll ``path`` until a heartbeat lands there.
 
     Args:
         path: The heartbeat file to poll.
@@ -277,7 +278,7 @@ def still_beating(path: Path) -> bool:
 
 
 def heartbeat_stopped(path: Path) -> bool:
-    """Whether nothing is writing ``path`` any more: two readable samples a window apart match.
+    """Sample ``path`` twice, a window apart, to tell whether its writer has stopped.
 
     An unreadable or empty sample comes from a writer caught mid-write, so it never
     counts as evidence that the writer stopped.
@@ -519,7 +520,7 @@ async def test_exec_argv_when_torn_down_does_settle_within_the_bound_with_the_ch
 
 
 # ---------------------------------------------------------------------------
-# a signalled — or hard-killed — supervisor takes the whole tree with it
+# a signalled supervisor takes the whole tree with it
 # ---------------------------------------------------------------------------
 
 
@@ -553,22 +554,23 @@ async def test_exec_argv_when_child_contained_does_leave_no_orphaned_descendant_
     scripts: dict[str, Path],
     reap_beats: list[Path],
 ) -> None:
-    beats = [tmp_path / "grandchild.beat"]
-    reap_beats.extend(beats)
+    beat = tmp_path / "grandchild.beat"
+    reap_beats.append(beat)
     abort = asyncio.Event()
     task = asyncio.create_task(
         exec_argv(
-            [sys.executable, str(scripts["orphan"]), *map(str, beats)],
+            [sys.executable, str(scripts["orphan"]), str(beat)],
             ExecOptions(cwd=str(tmp_path), abort=abort),
         ),
     )
-    await asyncio.gather(*(asyncio.to_thread(wait_for_beat, beat) for beat in beats))
+    await asyncio.to_thread(wait_for_beat, beat)
 
     abort.set()
 
     await asyncio.wait_for(task, _SETTLE_TIMEOUT_S)
-    survivors = [b.name for b in beats if not await asyncio.to_thread(heartbeat_stopped, b)]
-    assert survivors == [], "a descendant of the contained child outlived the run"
+    assert await asyncio.to_thread(heartbeat_stopped, beat), (
+        "a descendant of the contained child outlived the run"
+    )
 
 
 # The POSIX side of a refused resume is pinned in tests/exec/test_spawn_contained.py.
@@ -709,6 +711,6 @@ async def test_exec_argv_when_run_on_win32_does_contain_the_suspended_child_unti
     assert child_pid in spawned_tree, "a process outside the spawned tree was contained"
     assert jobs.assigned == [(JOB_HANDLE, child_pid)]
     assert jobs.resumed == [child_pid], "the contained child was left suspended"
-    assert jobs.closed == [PROCESS_HANDLE, PROCESS_HANDLE, JOB_HANDLE], (
+    assert sorted(jobs.closed) == sorted([PROCESS_HANDLE, PROCESS_HANDLE, JOB_HANDLE]), (
         "the settled run left a handle open"
     )

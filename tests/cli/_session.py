@@ -13,7 +13,6 @@ from gymrat.loop.finalize import finalize_session
 from gymrat.session.records import SessionLogRecord, SessionRecord
 from tests._config import resolved_config
 from tests.config._toml import write_config
-from tests.loop._probe import BASELINE_SAMPLES
 from tests.loop._settle import (
     commit_and_keep,
     edit_experiment,
@@ -22,7 +21,6 @@ from tests.loop._settle import (
 from tests.loop.iterate._fixtures import write_iterate_session
 from tests.session._budget import install_budget
 from tests.session.records._fixtures import (
-    baseline_record,
     committed_keep,
     iteration_record,
     session_header_of,
@@ -35,12 +33,6 @@ from tests.session.records._fixtures import (
 def write_settled_session(repo: str) -> None:
     """Log a configured session with one kept iteration."""
     write_session_log(repo, session_record(), (iteration_record(seq=1), committed_keep(1)))
-    write_bench_config(repo)
-
-
-def open_probe_session(repo: str) -> None:
-    """Open a session on a recorded baseline and write the bench config, ready for probe."""
-    start_with(repo, (baseline_record(samples=BASELINE_SAMPLES),))
     write_bench_config(repo)
 
 

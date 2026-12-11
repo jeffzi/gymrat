@@ -1,12 +1,11 @@
 """Summarizing a metric's samples as a median and a relative spread."""
 
-import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 from gymrat.errors import GymratError
 from gymrat.stats import compute_half_range
-from gymrat.utils import fraction_of_median
+from gymrat.utils import fraction_of_median, median
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,9 +45,9 @@ def compute_metric_stats(name: str, values: Sequence[float]) -> MetricStats:
         message = f"Metric {name!r} has no samples to summarize"
         raise GymratError(message)
 
-    median = statistics.median(values)
+    middle = median(values)
     if len(values) < _MIN_SPREAD_SAMPLES:
-        return MetricStats(median=median, spread=None)
+        return MetricStats(median=middle, spread=None)
     return MetricStats(
-        median=median, spread=fraction_of_median(compute_half_range(values), median, 100)
+        median=middle, spread=fraction_of_median(compute_half_range(values), middle, 100)
     )

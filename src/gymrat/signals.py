@@ -50,9 +50,9 @@ TERMINATION_SIGNALS: frozenset[int] = frozenset(
 """Termination signals gymrat installs cleanup for.
 
 SIGHUP is POSIX-only and absent on win32, so each name is resolved defensively and any the
-platform does not define is dropped. This is the canonical set: :mod:`gymrat.exec` imports it to
-unblock exactly these signals in a spawned child, reversing the mask the parent holds across the
-spawn.
+platform does not define is dropped. This is the canonical set: :mod:`gymrat.child_signal_mask`
+imports it to unblock exactly these signals in a spawned child, reversing the mask the parent holds
+across the spawn.
 """
 
 pthread_sigmask: Callable[[int, Iterable[int]], set[int]] | None = getattr(
@@ -62,8 +62,9 @@ pthread_sigmask: Callable[[int, Iterable[int]], set[int]] | None = getattr(
 
 ``None`` on platforms without ``pthread_sigmask`` (win32), where callers fall back to running
 unmasked. Kept as a module-level reference so the fallback branch stays testable.
-:mod:`gymrat.exec` imports this to unblock the same signals in a spawned child, rather than
-re-resolving ``pthread_sigmask`` itself.
+:mod:`gymrat.child_signal_mask` imports this to unblock the same signals in a spawned child, and
+:mod:`gymrat.git` imports it to tell whether there is a mask to lift, rather than each re-resolving
+``pthread_sigmask`` itself.
 """
 
 
@@ -99,8 +100,12 @@ class _SignalState:
             coroutines on one event loop each hold one across an ``await``, so
             the first to exit is not necessarily the last one open.
         open_deferrals_lock: Guards ``open_deferrals`` against deferrals on other
-            threads. The handler only reads the count, so a signal landing while
-            this thread holds the lock cannot deadlock.
+            threads. Reentrant because CPython may run the handler on a thread
+            that holds it: from 3.14 a signal flagged while the lock is contended
+            runs the handler right after the acquisition, before the count
+            changes, so the handler sees no open deferral and runs the cleanups
+            at once. A cleanup that opens a deferral of its own then takes the
+            lock again on the same thread instead of waiting on itself.
         deferred_signal: The signal stored while a deferral was open, replayed
             once the last one closes.
         exit_output: Terminal output cleanups hand over through
@@ -114,7 +119,7 @@ class _SignalState:
     handled_signal: int | None = None
     escalating: bool = False
     open_deferrals: int = 0
-    open_deferrals_lock: threading.Lock = field(default_factory=threading.Lock)
+    open_deferrals_lock: threading.RLock = field(default_factory=threading.RLock)
     deferred_signal: int | None = None
     exit_output: list[str] = field(default_factory=list)
 

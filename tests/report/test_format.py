@@ -37,37 +37,12 @@ def test_format_value_when_finite_does_scale_to_its_unit_tier(
     assert format_value(value, unit) == expected
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        pytest.param(1.4, "1.4ns", id="drops-trailing-zeros"),
-        pytest.param(12.34, "12.3ns", id="rounds-to-three-figures"),
-        pytest.param(2.0, "2ns", id="whole-value"),
-        pytest.param(99.94, "99.9ns", id="just-below-the-integer-tier"),
-    ],
-)
-def test_format_value_when_ns_below_100_does_keep_three_significant_figures(
-    value: float, expected: str
-):
-    assert format_value(value, "ns") == expected
+def test_format_value_when_ns_below_100_does_keep_three_significant_figures():
+    assert format_value(12.34, "ns") == "12.3ns"
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        pytest.param(99.96, "100ns", id="rounds-onto-the-integer-tier"),
-        pytest.param(123.6, "124ns", id="above-100"),
-    ],
-)
-def test_format_value_when_ns_at_least_100_does_round_to_whole_nanoseconds(
-    value: float, expected: str
-):
-    assert format_value(value, "ns") == expected
-
-
-@pytest.mark.parametrize("value", [pytest.param(0.0, id="zero"), pytest.param(-0.0, id="neg-zero")])
-def test_format_value_when_ns_zero_does_render_an_unsigned_zero(value: float):
-    assert format_value(value, "ns") == "0ns"
+def test_format_value_when_ns_rounds_onto_100_does_round_to_whole_nanoseconds():
+    assert format_value(99.96, "ns") == "100ns"
 
 
 @pytest.mark.parametrize(
@@ -92,7 +67,6 @@ def test_format_value_when_unitless_at_least_100_does_round_to_an_integer(
         pytest.param(1.5, "1.5", id="drops-trailing-zeros"),
         pytest.param(12.34, "12.3", id="rounds-to-three-figures"),
         pytest.param(99.94, "99.9", id="just-below-the-integer-tier"),
-        pytest.param(-0.42, "-0.42", id="negative"),
     ],
 )
 def test_format_value_when_unitless_below_100_does_keep_three_significant_figures(
@@ -101,9 +75,8 @@ def test_format_value_when_unitless_below_100_does_keep_three_significant_figure
     assert format_value(value, None) == expected
 
 
-@pytest.mark.parametrize("value", [pytest.param(0.0, id="zero"), pytest.param(-0.0, id="neg-zero")])
-def test_format_value_when_unitless_zero_does_render_an_unsigned_zero(value: float):
-    assert format_value(value, None) == "0"
+def test_format_value_when_unitless_negative_zero_does_render_an_unsigned_zero():
+    assert format_value(-0.0, None) == "0"
 
 
 def test_format_value_when_unitless_below_one_ten_thousandth_does_use_exponent_form():

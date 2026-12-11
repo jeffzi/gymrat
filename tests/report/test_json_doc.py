@@ -76,7 +76,7 @@ def test_render_json_when_band_verdict_does_serialize_the_band_width():
     assert candidate["band_pct"] == 4.0
 
 
-def test_render_json_when_approximate_verdict_withheld_does_serialize_its_reason_and_detectable_change():
+def test_render_json_when_verdict_carries_a_reason_and_a_detectable_change_does_serialize_both():
     verdict = replace(permutation_verdict(delta=0.4, reason="resolution"), detectable_pct=2.1)
     metric = shared_baseline_metric(
         [CandidateMetric(median=100.4, spread=1.0, verdict=verdict)], name="decode/time"

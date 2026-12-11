@@ -19,9 +19,9 @@ settled config is returned only when that list is empty.
 pipeline and raise the first collected problem.
 
 The checks the pipeline applies beyond the file schema live here too: the blank
-flag check, :func:`loop_key_problems` for cross-field rules, and
-:func:`runbook_problem` for the runbook path. :func:`validate_config_dict`
-runs the schema and the cross-field rules over an in-memory config.
+flag check, :func:`loop_key_problems` for cross-field rules, and the runbook
+path check. :func:`validate_config_dict` runs the schema and the cross-field
+rules over an in-memory config.
 
 The file side of the pipeline lives here as well. :func:`load_config_file_collecting`
 reads and validates ``gymrat.toml``, collecting every problem.
@@ -75,6 +75,33 @@ Every source that can supply ``samples`` -- the ``--samples`` flag,
 ``GYMRAT_SAMPLES``, and the config file -- shares this ceiling, so the same input
 is accepted or rejected no matter which one it arrives through.
 """
+
+
+CONFIG_ENV = "GYMRAT_CONFIG"
+"""The environment variable that names an explicit config file, like ``--config``."""
+
+
+def absolute_config_env() -> dict[str, str]:
+    """Return the inherited :data:`CONFIG_ENV` entry made absolute against the cwd.
+
+    A child gymrat process may start in another working directory than this one,
+    so a relative path it inherits would name a different file. Passing the
+    absolute path keeps the child on the config this process loads.
+
+    Returns:
+        A one-entry mapping holding the absolute path, or an empty one when the
+        variable is unset or blank: a blank value is left for the child to
+        inherit as is, so it reports the same problem this process does.
+    """
+    raw = os.environ.get(CONFIG_ENV)
+    if raw is None or is_blank(raw):
+        return {}
+    return {CONFIG_ENV: _absolute_lexical(raw)}
+
+
+def _absolute_lexical(path: str) -> str:
+    # Lexical, not resolved, so the path keeps the symlinks the user named.
+    return os.path.normpath(Path(path).absolute())
 
 
 def _env_problem(env_var: str, phrase: str, raw: str) -> str:
@@ -609,33 +636,6 @@ def loop_key_problems(config: BenchlessConfig) -> list[str]:
     return problems
 
 
-def runbook_problem(runbook: str, base_dir: Path) -> str | None:
-    """Return a problem string when ``runbook`` does not name an existing file.
-
-    The runbook is anchored the same way as the implicit ``gymrat.toml`` lookup,
-    because a runbook path is authored relative to the repository the config
-    lives in.
-
-    Args:
-        runbook: Path to the runbook, relative to ``base_dir``.
-        base_dir: Directory the runbook path is resolved against.
-
-    Returns:
-        A problem string when ``runbook`` does not resolve to an existing
-        regular file, or ``None`` when it does.
-    """
-    resolved = Path(os.path.normpath(base_dir / runbook))
-    try:
-        info = resolved.stat()
-    except FileNotFoundError:
-        info = None
-    except (OSError, ValueError) as exc:
-        return f"Cannot read runbook path {json.dumps(runbook)}: {_reason(exc)}"
-    if info is None or not stat.S_ISREG(info.st_mode):
-        return invalid_value_message("runbook", "a path to an existing file", runbook)
-    return None
-
-
 def validate_config_dict(config: dict[str, object]) -> None:
     """Validate an in-memory config dict the same way a loaded ``gymrat.toml`` is.
 
@@ -731,10 +731,10 @@ def _resolve_config_source(
             :func:`find_implicit_base` when ``None``.
 
     Returns:
-        A ``(config_path, config_file, problems)`` triple: the resolved path
-        (``None`` when no file applies), the parsed config (``None`` on fatal
-        read/parse failure, an empty ``ConfigFile`` when the config source is
-        blank), and any problems found.
+        A ``(config_path, config_file, problems)`` triple: the resolved path,
+        absolute for an explicit one (``None`` when no file applies), the
+        parsed config (``None`` on fatal read/parse failure, an empty
+        ``ConfigFile`` when the config source is blank), and any problems found.
 
     Raises:
         GymratError: When the implicit lookup runs and git declines to answer
@@ -743,7 +743,7 @@ def _resolve_config_source(
     explicit_config = flags.config
     if explicit_config is None:
         env_problems: list[str] = []
-        explicit_config = _env_string("GYMRAT_CONFIG", env_problems)
+        explicit_config = _env_string(CONFIG_ENV, env_problems)
         if env_problems:
             return None, ConfigFile(), env_problems
     elif is_blank(explicit_config):
@@ -753,7 +753,9 @@ def _resolve_config_source(
         return None, ConfigFile(), []
 
     if explicit_config is not None:
-        resolved_path = explicit_config
+        # Absolute, so a child process started in another working directory loads
+        # the same file.
+        resolved_path = _absolute_lexical(explicit_config)
     else:
         anchor = base_dir if base_dir is not None else find_implicit_base()
         resolved_path = str(Path(anchor) / CONFIG_FILENAME)
@@ -786,11 +788,20 @@ def _resolve_runbook(
     if config.runbook is None or config_path is None:
         return config
     config_dir = Path(config_path).parent
-    problem = runbook_problem(config.runbook, config_dir)
-    if problem is not None:
-        problems.append(problem)
+    resolved = os.path.normpath(config_dir / config.runbook)
+    try:
+        info = Path(resolved).stat()
+    except FileNotFoundError:
+        info = None
+    except (OSError, ValueError) as exc:
+        problems.append(f"Cannot read runbook path {json.dumps(config.runbook)}: {_reason(exc)}")
         return config
-    return replace(config, runbook=os.path.normpath(config_dir / config.runbook))
+    if info is None or not stat.S_ISREG(info.st_mode):
+        problems.append(
+            invalid_value_message("runbook", "a path to an existing file", config.runbook)
+        )
+        return config
+    return replace(config, runbook=resolved)
 
 
 def inspect_config(flags: CliFlags, base_dir: str | Path | None = None) -> ConfigInspection:

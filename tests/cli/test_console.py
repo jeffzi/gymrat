@@ -19,9 +19,11 @@ from gymrat.cli.console import (
     set_debug_mode,
     stderr_console,
 )
+from gymrat.session.records import CommandRecord
 from tests._imports import modules_imported_by
 from tests._process_helpers import run_with_closed_reader
 from tests._streams import FakeStream, RaisingStream
+from tests.session.records._fixtures import log_records, seeded_session
 
 # ---------------------------------------------------------------------------
 # module dependencies
@@ -39,26 +41,15 @@ def test_console_module_when_imported_does_not_import_the_exit_module():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("color_flag", "env", "expected_no_color"),
-    [
-        pytest.param(False, {}, True, id="no-color-flag-vetoes"),
-        pytest.param(True, {"NO_COLOR": "1"}, False, id="color-flag-overrides-no-color-env"),
-    ],
-)
-def test_stderr_console_when_color_flag_given_does_override_the_environment(
-    color_flag: bool,
-    env: dict[str, str],
-    expected_no_color: bool,
+def test_stderr_console_when_color_flag_given_does_override_the_no_color_environment(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr("sys.stderr", FakeStream(tty=True))
 
-    console = stderr_console(color_flag=color_flag)
+    console = stderr_console(color_flag=True)
 
-    assert console.no_color is expected_no_color
+    assert console.no_color is False
 
 
 def test_stderr_console_when_command_color_flag_installed_does_outrank_no_color_env(
@@ -125,6 +116,30 @@ def test_stderr_console_when_stderr_pipe_breaks_does_exit_one_without_output():
     result = run_with_closed_reader([sys.executable, "-c", probe], stream="stderr", timeout=60)
 
     assert (result.returncode, result.stdout) == (1, b"")
+
+
+def test_stderr_console_when_stderr_pipe_breaks_inside_a_locked_command_does_record_exit_one(
+    repo: str,
+):
+    seeded_session(repo)
+    probe = (
+        "import asyncio\n"
+        "from gymrat.cli.console import stderr_console\n"
+        "from gymrat.command_run import with_repo_lock\n"
+        "async def body(trace):\n"
+        "    stderr_console(color_flag=False).print('probe')\n"
+        "    return 'ok'\n"
+        "asyncio.run(with_repo_lock('measure', body))\n"
+    )
+
+    result = run_with_closed_reader(
+        [sys.executable, "-c", probe], stream="stderr", cwd=repo, timeout=60
+    )
+
+    cmd = log_records(repo)[-1]
+    assert result.returncode == 1
+    assert isinstance(cmd, CommandRecord)
+    assert (cmd.exit_code, cmd.reason) == (1, "error")
 
 
 def test_stderr_console_when_windows_stream_has_no_file_descriptor_does_exit_one_on_einval(

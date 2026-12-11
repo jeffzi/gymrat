@@ -36,7 +36,6 @@ caller asked it to cover.
 """
 
 import math
-import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -71,17 +70,7 @@ from gymrat.stats import (
     percent_delta,
     sign_flip_permutation_test,
 )
-from gymrat.utils import WarnSink, fraction_of_median, pluralize, warn_to_stderr
-
-__all__ = [
-    "BAND_MIN_N",
-    "NOISE_K",
-    "GroupAggregate",
-    "KindAggregate",
-    "compute_geomean",
-    "compute_kind_aggregates",
-    "compute_verdicts",
-]
+from gymrat.utils import WarnSink, fraction_of_median, median, pluralize, warn_to_stderr
 
 # ---------------------------------------------------------------------------
 # Per-metric verdicts
@@ -453,8 +442,8 @@ def compute_verdicts(
         samples = _PairedSamples(
             left=paired.left,
             right=paired.right,
-            median_left=statistics.median(paired.left),
-            median_right=statistics.median(paired.right),
+            median_left=median(paired.left),
+            median_right=median(paired.right),
         )
         delta = percent_delta(samples.median_left, samples.median_right)
 
@@ -575,25 +564,6 @@ class KindAggregate:
     gated_geomean: GeomeanResult | None = None
 
 
-type _MetaByName = dict[str, ResolvedMetricMeta]
-
-
-def _bucket_by_kind(
-    metric_meta: Mapping[str, ResolvedMetricMeta],
-) -> dict[str, tuple[_MetaByName, dict[str, _MetaByName]]]:
-    """Each kind's metrics, and the groups their short names sort them into."""
-    sections = section_metrics((name, meta.kind) for name, meta in metric_meta.items())
-    buckets: dict[str, tuple[_MetaByName, dict[str, _MetaByName]]] = {}
-    for kind, members in sections.items():
-        groups: dict[str, dict[str, ResolvedMetricMeta]] = {}
-        for name, group in members:
-            if group is not None:
-                groups.setdefault(group, {})[name] = metric_meta[name]
-        metrics = {name: metric_meta[name] for name, _ in members}
-        buckets[kind] = (metrics, groups)
-    return buckets
-
-
 def compute_kind_aggregates(
     verdicts: Mapping[str, MetricVerdict],
     metric_meta: Mapping[str, ResolvedMetricMeta],
@@ -623,8 +593,14 @@ def compute_kind_aggregates(
         One :class:`KindAggregate` per kind, in first-appearance order.
     """
     aggregates: list[KindAggregate] = []
+    sections = section_metrics((name, meta.kind) for name, meta in metric_meta.items())
 
-    for kind, (metrics, groups) in _bucket_by_kind(metric_meta).items():
+    for kind, members in sections.items():
+        metrics = {name: metric_meta[name] for name, _ in members}
+        groups: dict[str, dict[str, ResolvedMetricMeta]] = {}
+        for name, group in members:
+            if group is not None:
+                groups.setdefault(group, {})[name] = metric_meta[name]
         gating = {name: meta for name, meta in metrics.items() if meta.gating}
         aggregates.append(
             KindAggregate(

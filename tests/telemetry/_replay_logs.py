@@ -84,10 +84,16 @@ def replay_command(
     duration_ms: int = 500,
     **kwargs: Any,
 ) -> CommandRecord:
-    """Build a successful ``name`` command record with no ``seq``, ending at ``T2``.
+    """Build a successful ``name`` command record with no ``seq``, ending at ``T2`` by default.
 
-    ``at``, ``duration_ms`` and any record field but ``exit_code``, ``reason`` and
-    ``seq`` can be overridden.
+    Args:
+        name: The command the record names.
+        at: When the command ended, in nanoseconds.
+        duration_ms: How long the command ran.
+        **kwargs: Any other record field but ``exit_code``, ``reason`` and ``seq``.
+
+    Returns:
+        The command record.
     """
     return command_record(
         name=name,

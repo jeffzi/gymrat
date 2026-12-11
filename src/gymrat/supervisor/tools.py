@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from gymrat.agent_env import COMMAND_ORIGIN_ENV, TOOL_ORIGIN
+from gymrat.config import absolute_config_env
 from gymrat.errors import GATE_EXIT_CODE, TOOL_FAILURE_EXIT_CODE
 from gymrat.exec import ExecOptions, ExecResult, ExecTimeoutError, exec_argv
 from gymrat.supervisor.tool_names import ITERATE_TOOL_NAME, MCP_SERVER, PROBE_TOOL_NAME
@@ -27,8 +28,6 @@ _ExecFn = Callable[[Sequence[str], ExecOptions], Awaitable[ExecResult | ExecTime
 
 # gymrat emits its JSON document on success and on a stop gate.
 _DOCUMENT_EXIT_CODES = frozenset({0, GATE_EXIT_CODE})
-
-_JSON_FORMAT_ARGS = ("--format", "json")
 
 
 def _result(text: str, *, is_error: bool) -> dict[str, Any]:
@@ -114,7 +113,7 @@ class ToolHost:
         self._busy = True
         # The agent reads the child's error text, so it must stay plain. The flag
         # beats an inherited FORCE_COLOR, which outranks the NO_COLOR set below.
-        argv = [*_GYMRAT_ARGV, "--no-color", cmd, *_JSON_FORMAT_ARGS, *args]
+        argv = [*_GYMRAT_ARGV, "--no-color", cmd, "--format", "json", *args]
         try:
             # The origin marks the run as one the agent made through a tool, so the
             # child can tell it apart from a command a person typed.
@@ -122,6 +121,7 @@ class ToolHost:
                 **os.environ,
                 "NO_COLOR": "1",
                 COMMAND_ORIGIN_ENV: TOOL_ORIGIN,
+                **absolute_config_env(),
                 **self._extra_env,
             }
             exec_options = ExecOptions(cwd=self._root, abort=self._abort, env=env)

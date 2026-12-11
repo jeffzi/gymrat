@@ -1,0 +1,121 @@
+"""Tests for the ``gymrat probe`` text report: its run header, delta colors and golden."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from gymrat.report.probe_report import render_probe_report
+from gymrat.report.style import VERDICT_STYLES
+from gymrat.report.types import ReportOptions
+from tests._ansi import strip_ansi
+from tests.report._assertions import (
+    delta_cell,
+    line_containing,
+    sgr_for,
+    styles_at,
+)
+from tests.report._probes import golden_probe, probe_metric, probe_result
+
+if TYPE_CHECKING:
+    from syrupy.assertion import SnapshotAssertion
+
+    from gymrat.loop.probe import ProbeResult
+    from gymrat.model import Direction
+
+
+# ---------------------------------------------------------------------------
+# run header
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(("total\\[1]",), id="backslash-before-bracket"),
+        pytest.param(("decode", "total_ms\\"), id="name-ending-in-backslash"),
+    ],
+)
+def test_render_probe_report_when_name_holds_backslash_does_print_it_exactly_in_the_header(
+    names: tuple[str, ...],
+):
+    result = probe_result(names=names)
+
+    header = line_containing(render_probe_report(result), "gymrat probe")
+
+    assert strip_ansi(header).endswith(", ".join(names))
+
+
+# ---------------------------------------------------------------------------
+# color
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("direction", "delta_pct", "rendered", "codes"),
+    [
+        pytest.param(
+            "higher",
+            -10.0,
+            "-10.0%",
+            sgr_for(VERDICT_STYLES["regressed"]),
+            id="higher-less-is-regressed",
+        ),
+        pytest.param(
+            "lower",
+            -10.0,
+            "-10.0%",
+            sgr_for(VERDICT_STYLES["improved"]),
+            id="lower-faster-is-improved",
+        ),
+    ],
+)
+def test_render_probe_report_when_colored_does_paint_the_delta_by_its_direction(
+    direction: Direction, delta_pct: float, rendered: str, codes: list[str]
+):
+    result = probe_result(
+        metrics=[probe_metric("decode/time", delta_pct=delta_pct, direction=direction, unit="ns")]
+    )
+
+    row = line_containing(render_probe_report(result, ReportOptions(color=True)), "decode/time")
+
+    assert styles_at(row, rendered) == codes
+
+
+def _zero_reference_result(median: float, delta_pct: float | None) -> ProbeResult:
+    """A probe of ``decode/time`` against a zero reference median."""
+    return probe_result(
+        metrics=[
+            probe_metric(
+                "decode/time", median=median, reference_median=0.0, delta_pct=delta_pct, unit="ns"
+            )
+        ]
+    )
+
+
+def test_render_probe_report_when_delta_undefined_does_leave_the_delta_blank():
+    result = _zero_reference_result(90.0, None)
+
+    row = line_containing(render_probe_report(result, ReportOptions(color=True)), "decode/time")
+
+    assert strip_ansi(delta_cell(row)).strip() == ""
+
+
+def test_render_probe_report_when_delta_rounds_to_zero_does_show_an_unstyled_zero_delta():
+    result = _zero_reference_result(0.0, 0.0)
+
+    row = line_containing(render_probe_report(result, ReportOptions(color=True)), "decode/time")
+
+    assert delta_cell(row).strip() == "0.0%"
+
+
+# ---------------------------------------------------------------------------
+# whole report — golden
+# ---------------------------------------------------------------------------
+
+
+def test_render_probe_report_when_rendered_does_match_its_golden(snapshot: SnapshotAssertion):
+    report = render_probe_report(golden_probe(), ReportOptions(color=False))
+
+    assert report.split("\n") == snapshot

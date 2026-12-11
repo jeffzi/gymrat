@@ -100,18 +100,6 @@ _FIRST_PASS = PassStarted(
 )
 
 
-def test_sidecar_writer_when_pass_started_does_write_snapshot_with_zero_completed(
-    root: str,
-):
-    writer = SidecarWriter(root)
-
-    writer(_FIRST_PASS)
-
-    snapshot = read_progress(root)
-    assert snapshot is not None
-    assert snapshot.passes_completed == 0
-
-
 def test_sidecar_writer_when_pass_started_does_total_rounds_times_targets(root: str):
     writer = SidecarWriter(root)
 
@@ -143,24 +131,14 @@ def _start_and_finish_one_pass(writer: SidecarWriter) -> None:
     )
 
 
-def test_sidecar_writer_when_pass_finished_does_increment_passes_completed(root: str):
+def test_sidecar_writer_when_pass_finished_does_count_it_with_its_duration(root: str):
     writer = SidecarWriter(root)
 
     _start_and_finish_one_pass(writer)
 
     snapshot = read_progress(root)
     assert snapshot is not None
-    assert snapshot.passes_completed == 1
-
-
-def test_sidecar_writer_when_pass_finished_does_record_the_pass_duration(root: str):
-    writer = SidecarWriter(root)
-
-    _start_and_finish_one_pass(writer)
-
-    snapshot = read_progress(root)
-    assert snapshot is not None
-    assert snapshot.last_pass_duration_ms == 250.0
+    assert (snapshot.passes_completed, snapshot.last_pass_duration_ms) == (1, 250.0)
 
 
 def test_sidecar_writer_when_non_pass_event_does_not_write(root: str):
