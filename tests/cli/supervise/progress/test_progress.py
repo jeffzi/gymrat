@@ -544,11 +544,11 @@ def test_plain_when_session_read_fails_again_after_recovering_does_warn_once():
 
     kit, writes = _plain(read_session=read_in_turn)
 
-    kit.reporter.refresh_session()
-    kit.reporter.refresh_session()
-    kit.reporter.refresh_session()
+    for _ in range(3):
+        kit.reporter.observer(orphan_tool_end_event())
 
-    assert writes == ["[00:00:00] warning: session read failed: no session file"]
+    warnings = [line for line in writes if "warning:" in line]
+    assert warnings == ["[00:00:00] warning: session read failed: no session file"]
 
 
 @pytest.mark.parametrize(

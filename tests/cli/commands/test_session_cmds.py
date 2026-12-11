@@ -5,7 +5,14 @@ throwaway repository from the shared ``create_scratch_repo`` factory, so the
 suite is order-independent and safe under ``pytest-xdist`` / ``pytest-randomly``.
 
 The closed-stdout table drives ``measure --record`` and ``supervise`` with the
-stdout reader gone.
+stdout reader gone. These seams are replaced:
+
+- the measure engine and config resolution, stubbed so ``measure --record``
+  needs no bench run;
+- the Claude driver, scripted to finish the session in one turn (see
+  :mod:`tests.cli.commands.supervise._seams`);
+- the render mode, forced to the live dashboard because the runner's stderr is
+  never a terminal.
 """
 
 import errno
@@ -25,7 +32,7 @@ from tests.cli._runner import (
 from tests.cli._session import (
     open_session,
 )
-from tests.cli.commands.supervise._seams import install_seams
+from tests.cli.commands.supervise._seams import finishing_script, install_driver, ready_session
 
 # ---------------------------------------------------------------------------
 # the stop command
@@ -49,9 +56,10 @@ def _open_and_stub_measure(repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
     stub_measure(monkeypatch)
 
 
-def _supervise_live(_repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace every supervise seam and force the live dashboard."""
-    install_seams(monkeypatch)
+def _supervise_live(repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ready a session, script a one-turn finishing driver, and force the live dashboard."""
+    ready_session(repo)
+    install_driver(monkeypatch, finishing_script(repo))
     force_render_mode(monkeypatch, "supervise", "live")
 
 

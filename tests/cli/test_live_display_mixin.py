@@ -1,7 +1,7 @@
 """Tests for the bookkeeping every CLI progress renderer inherits from ``LiveDisplayMixin``.
 
 The zero-width fallback, the ``stop()`` guards and their closed-stream
-suppression, and a termination signal after ``stop()`` are shared by every
+suppression, and an event or a termination signal after ``stop()`` are shared by every
 renderer, so they are driven through the measure/compare ``ProgressReporter``,
 which keeps the mixin's ``warn()`` and ``stop()`` unchanged.
 """
@@ -158,6 +158,19 @@ def test_stop_when_stderr_fails_every_write_does_stop_the_display_without_raisin
 # ---------------------------------------------------------------------------
 # termination signal
 # ---------------------------------------------------------------------------
+
+
+def test_progress_reporter_when_an_event_arrives_after_stop_does_paint_nothing(
+    build_reporter: ReporterFactory,
+):
+    console = sealed_console()
+    reporter = build_reporter("live", console)
+    reporter.stop()
+    after_stop = console_output(console)
+
+    reporter.report(PrepareStarted(label="other", at_ms=1))
+
+    assert console_output(console) == after_stop
 
 
 def test_progress_reporter_when_signal_arrives_after_stop_does_write_nothing(
