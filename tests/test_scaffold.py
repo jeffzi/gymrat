@@ -72,13 +72,27 @@ def test_scaffold_when_runbook_false_does_decline_the_runbook(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_scaffold_when_bench_has_quotes_and_backslashes_does_round_trip(tmp_path: Path):
-    bench = 'tricky "val\\ue"'
-
+@pytest.mark.parametrize(
+    "bench",
+    [
+        pytest.param('tricky "val\\ue"', id="quotes-and-backslashes"),
+        pytest.param('node "bench \N{ROCKET}.js"', id="character-outside-the-basic-plane"),
+        pytest.param("npm run bench\x1b[0m", id="control-character"),
+        pytest.param("npm run bench\x7f", id="delete-character"),
+    ],
+)
+def test_scaffold_when_bench_has_special_characters_does_round_trip(tmp_path: Path, bench: str):
     scaffold(str(tmp_path), ScaffoldRequest(bench=bench, runbook=False))
 
     parsed = _read_config(tmp_path)
     assert parsed["bench"] == bench
+
+
+def test_scaffold_when_bench_is_ascii_does_write_it_with_json_style_escapes(tmp_path: Path):
+    scaffold(str(tmp_path), ScaffoldRequest(bench='tricky "val\\ue"', runbook=False))
+
+    text = (tmp_path / "gymrat.toml").read_text(encoding="utf-8")
+    assert text == 'bench = "tricky \\"val\\\\ue\\""\n'
 
 
 #: What each artifact holds when a test plants it before the run.
@@ -109,6 +123,21 @@ def test_scaffold_when_artifacts_already_exist_does_keep_them(
     assert {
         relative: (tmp_path / relative).read_text(encoding="utf-8") for relative in planted
     } == {relative: _PLANTED[relative] for relative in planted}
+
+
+def test_scaffold_when_config_is_a_symlink_to_a_config_does_write_the_other_artifacts(
+    tmp_path: Path,
+):
+    (tmp_path / "linked.toml").write_text(EXISTING_CONFIG, encoding="utf-8")
+    (tmp_path / "gymrat.toml").symlink_to(tmp_path / "linked.toml")
+
+    result = scaffold(str(tmp_path), ScaffoldRequest(bench=None, install_skill=True))
+
+    assert (result.config.status, result.runbook.status, result.skill.status) == (
+        "exists",
+        "created",
+        "created",
+    )
 
 
 def test_scaffold_when_config_appears_after_its_existence_check_does_keep_it(
@@ -201,6 +230,16 @@ def _directory_at(*relatives: str) -> Callable[[Path], None]:
     return plant
 
 
+def _file_symlink_at(relative: str) -> Callable[[Path], None]:
+    def plant(base: Path) -> None:
+        target = base / "symlink-target.md"
+        target.write_text("a real file\n", encoding="utf-8")
+        (base / relative).parent.mkdir(parents=True, exist_ok=True)
+        (base / relative).symlink_to(target)
+
+    return plant
+
+
 def _dangling_symlink_at(relative: str) -> Callable[[Path], None]:
     def plant(base: Path) -> None:
         target = base / "symlink-target.md"
@@ -229,6 +268,21 @@ def _file_at(relative: str) -> Callable[[Path], None]:
             _dangling_symlink_at("gymrat-runbook.md"),
             "gymrat-runbook.md",
             id="runbook-dangling-symlink",
+        ),
+        pytest.param(
+            _dangling_symlink_at("gymrat.toml"),
+            "gymrat.toml",
+            id="config-dangling-symlink",
+        ),
+        pytest.param(
+            _file_symlink_at("gymrat-runbook.md"),
+            "gymrat-runbook.md",
+            id="runbook-symlink-to-a-file",
+        ),
+        pytest.param(
+            _file_symlink_at(str(SKILL_RELATIVE_PATH)),
+            str(SKILL_RELATIVE_PATH),
+            id="skill-symlink-to-a-file",
         ),
         pytest.param(_file_at(".claude"), ".claude", id="skill-ancestor-a-file"),
         pytest.param(
@@ -277,6 +331,54 @@ def test_scaffold_when_config_path_cannot_be_checked_does_raise_naming_it(
     message = str(caught.value)
     assert str(tmp_path / "gymrat.toml") in message
     assert "Permission denied" in message
+
+
+def _deny_checks_of(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
+    """Make every check of ``denied`` raise ``PermissionError``, as on Python 3.12.
+
+    Python 3.12 raises from these checks under a directory without search
+    permission; later versions return ``False`` instead.
+
+    Args:
+        monkeypatch: Patches the ``Path`` check methods for the test.
+        denied: The path whose checks raise ``PermissionError``.
+    """
+    for name in ("exists", "is_file", "is_dir", "is_symlink"):
+        real_check = getattr(Path, name)
+
+        def check(path: Path, *, _real: Callable[..., bool] = real_check, **kwargs: bool) -> bool:
+            if path == denied:
+                raise PermissionError(13, "Permission denied", str(path))
+            return _real(path, **kwargs)
+
+        monkeypatch.setattr(Path, name, create_autospec(real_check, side_effect=check))
+
+
+@pytest.mark.parametrize(
+    ("already_there", "denied"),
+    [
+        pytest.param({}, "gymrat-runbook.md", id="runbook"),
+        pytest.param(
+            {".claude": None, ".claude/skills": None, ".claude/skills/gymrat": None},
+            SKILL_RELATIVE_PATH,
+            id="skill",
+        ),
+    ],
+)
+def test_scaffold_when_artifact_path_cannot_be_checked_does_raise_naming_it_and_leave_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    already_there: dict[str, str | None],
+    denied: str,
+):
+    _plant_tree(tmp_path, already_there)
+    _deny_checks_of(monkeypatch, tmp_path / denied)
+
+    with pytest.raises(GymratError) as caught:
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
+
+    assert str(tmp_path / denied) in str(caught.value)
+    assert _tree(tmp_path) == already_there
 
 
 # ---------------------------------------------------------------------------

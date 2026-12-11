@@ -164,10 +164,9 @@ def _write_artifact(
         GymratError: When the file cannot be written.
     """
     full_path = base_dir / relative
-    if full_path.is_file():
-        return ScaffoldArtifact(path=relative, status="exists")
-
     try:
+        if full_path.is_file():
+            return ScaffoldArtifact(path=relative, status="exists")
         _make_directories(full_path.parent, base_dir, created_directories)
         create_text_atomic(full_path, content)
     except FileExistsError:
@@ -181,9 +180,11 @@ def _write_artifact(
 def _prepare_config(request: ScaffoldRequest) -> str:
     """Validate the scaffold config and serialize it as hand-written TOML.
 
-    One key per line, with a trailing newline. ``json.dumps`` escapes each
-    value — every JSON basic-string escape is a valid TOML basic-string escape,
-    so the result round-trips through any TOML parser.
+    One key per line, with a trailing newline. Each value is a TOML basic
+    string: ``json.dumps`` escapes quotes, backslashes, and C0 control
+    characters, and DEL is escaped on top since TOML forbids it raw. Non-ASCII
+    characters are written as-is: JSON would escape a character outside the
+    Basic Multilingual Plane as a surrogate pair, which TOML rejects.
 
     Args:
         request: The user choices; ``bench`` goes into the config and
@@ -199,12 +200,18 @@ def _prepare_config(request: ScaffoldRequest) -> str:
     if request.runbook:
         config_dict["runbook"] = DEFAULT_RUNBOOK_PATH
     validate_config_dict(config_dict)
-    return "".join(f"{key} = {json.dumps(value)}\n" for key, value in config_dict.items())
+    return "".join(f"{key} = {_toml_basic_string(value)}\n" for key, value in config_dict.items())
 
 
-def _blocking_path(base_dir: Path, relative: str) -> str | None:
+def _toml_basic_string(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def _blocking_path(base_dir: Path, relative: str, *, follow_symlink: bool) -> str | None:
     full = base_dir / relative
-    if full.is_symlink() or (full.exists() and not full.is_file()):
+    if full.is_symlink() and not (follow_symlink and full.is_file()):
+        return relative
+    if full.exists() and not full.is_file():
         return relative
     # A file or dangling symlink where a directory of the path belongs leaves
     # nowhere to write; ``is_file`` reports such a path as missing, not blocked.
@@ -220,8 +227,10 @@ def _blocking_path(base_dir: Path, relative: str) -> str | None:
 def _blocked_paths(base_dir: Path, request: ScaffoldRequest) -> list[str]:
     """The entries that occupy or cut off a requested artifact path.
 
-    Symlinks (including dangling ones) are always blocked — writing through a
-    symlink would place the content at a location the user did not choose.
+    Symlinks (including dangling ones) are blocked — writing through a symlink
+    would place the content at a location the user did not choose. The one
+    exception is a config symlink that leads to a regular file: an existing
+    config is never written, so following the link only reads it.
     Directories are blocked because they cannot be opened as regular files. A
     path is also blocked when one of its directories below ``base_dir`` is a
     file or a symlink that does not lead to a directory.
@@ -234,17 +243,30 @@ def _blocked_paths(base_dir: Path, request: ScaffoldRequest) -> list[str]:
         In write order, each requested path holding a symlink, directory, or
         other non-regular file, and, for a requested path lying under a
         non-directory, that non-directory instead.
+
+    Raises:
+        GymratError: When a requested path cannot be checked, such as a
+            permission error raised by Python before 3.14.
     """
     requested = [
         (CONFIG_FILENAME, True),
         (DEFAULT_RUNBOOK_PATH, request.runbook),
         (SKILL_RELATIVE_PATH, request.install_skill),
     ]
-    return [
-        blocking
-        for relative, wanted in requested
-        if wanted and (blocking := _blocking_path(base_dir, relative)) is not None
-    ]
+    blocked: list[str] = []
+    for relative, wanted in requested:
+        if not wanted:
+            continue
+        try:
+            blocking = _blocking_path(
+                base_dir, relative, follow_symlink=relative == CONFIG_FILENAME
+            )
+        except OSError as error:
+            msg = f"Cannot access {base_dir / relative}: {error}"
+            raise GymratError(msg, hint="Check directory permissions.") from error
+        if blocking is not None:
+            blocked.append(blocking)
+    return blocked
 
 
 def _roll_back(
@@ -294,7 +316,8 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
             config fails validation, the bundled skill cannot be read, a
             non-regular file (directory, symlink) occupies an artifact path, a
             file or dangling symlink stands where one of its directories
-            belongs, or a filesystem error prevents writing.
+            belongs, an artifact path cannot be checked, or a filesystem error
+            prevents writing.
     """
     base_dir = Path(base_dir)
     config_path = base_dir / CONFIG_FILENAME
