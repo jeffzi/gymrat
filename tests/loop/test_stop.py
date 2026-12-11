@@ -21,6 +21,7 @@ from tests.loop._settle import (
     start_with,
 )
 from tests.session.records._fixtures import (
+    gate_block,
     log_records,
     settled_history,
     stop_record,
@@ -78,3 +79,11 @@ def test_stop_session_when_session_cannot_be_stopped_does_refuse_writing_no_reco
 
     assert error.reason == reason
     assert _record_count(repo) == before
+
+
+def test_stop_session_when_nothing_measured_follows_block_does_name_blocked_iteration(repo: str):
+    start_with(repo, (*gating_blocked_history(), gate_block(2, "nothing-measured")))
+
+    error = capture_error(lambda: stop_session(repo, "done"))
+
+    assert "Iteration 1 " in str(error)
