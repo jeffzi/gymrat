@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from collections.abc import Collection
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -24,6 +25,7 @@ from gymrat.session.paths import (
     experiment_worktree_dir,
     git_common_dir,
 )
+from gymrat.signals import install_termination_cleanup, write_on_exit
 from gymrat.utils import SHORT_SHA_LENGTH, WarnSink, os_error_reason, warn_to_stderr
 
 # create_workspace names every session branch ``<prefix><session_id>``, so
@@ -95,6 +97,10 @@ def create_workspace(
     Each leftover the unwind cannot take back is warned about; the git step that
     broke the attempt is still the error raised.
 
+    A termination signal that lands while the worktrees are being checked out
+    unwinds the same way before the process exits with ``128 + signal_number``;
+    the leftovers it cannot take back are written to stderr on the way out.
+
     Args:
         root: Repository root to create the branch and worktrees in.
         session_id: Unique session identifier used to name the branch.
@@ -128,6 +134,9 @@ def create_workspace(
     workspace = WorkspaceResult(
         branch=branch, worktrees=Worktrees(experiment=experiment, baseline=baseline_dir)
     )
+    # The signal handler exits without unwinding the stack, so the except below
+    # never sees a signal: the handler has to take the leftovers back itself.
+    uninstall = install_termination_cleanup(partial(_unwind_on_signal, root, workspace, standing))
     try:
         _add_experiment_worktree(root, branch)
         _add_baseline_worktree(root, baseline.sha)
@@ -135,8 +144,15 @@ def create_workspace(
         for warning in unwind_workspace(root, workspace, standing):
             warn(warning)
         raise
+    finally:
+        uninstall()
 
     return workspace
+
+
+def _unwind_on_signal(root: str, workspace: WorkspaceResult, standing: Collection[str]) -> None:
+    for warning in unwind_workspace(root, workspace, standing):
+        write_on_exit(f"{warning}\n")
 
 
 def ensure_git_exclude(root: str) -> None:

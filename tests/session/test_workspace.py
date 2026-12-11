@@ -8,6 +8,7 @@ pruning, unwind, and detachment behavior these tests pin.
 """
 
 import shutil
+import signal
 import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -37,6 +38,7 @@ from tests._git import (
     commit_all,
     git_exclude_path,
     head_of,
+    install_git_hook,
     kill_git_during_worktree_add,
     list_worktree_dirs,
     refuse_session_branch_deletion,
@@ -45,7 +47,8 @@ from tests._git import (
 )
 from tests._git import run_git as _git
 from tests._mode_bits import needs_mode_bits
-from tests._platform import needs_posix_kill
+from tests._platform import needs_posix_kill, needs_posix_signals
+from tests.cli._signalled_cli import SETTLE_TIMEOUT_S, spawned_gymrat
 from tests.session.records._fixtures import (
     SESSION_ID,
     worktrees_at,
@@ -205,6 +208,61 @@ def test_create_workspace_when_earlier_worktree_still_on_disk_does_refuse_naming
         create_workspace(repo, NEXT_SESSION_ID, baseline)
 
     assert stranded.read_text(encoding="utf-8") == "# work from the earlier session\n"
+
+
+# ---------------------------------------------------------------------------
+# create_workspace interrupted by a signal
+# ---------------------------------------------------------------------------
+
+
+def _start_signalled_mid_checkout(repo: str, signal_number: int) -> tuple[int, str]:
+    """Run ``start`` in its own process group and signal the whole group once a worktree is on disk.
+
+    The post-checkout hook sends the signal the way a Ctrl-C at the terminal
+    reaches every process in the foreground group: gymrat, the ``git worktree
+    add`` it is waiting on, and the hook itself.
+
+    Args:
+        repo: The scratch repository the session starts in.
+        signal_number: The signal the hook sends.
+
+    Returns:
+        The exit code of ``start`` and what it wrote to stderr.
+    """
+    install_git_hook(repo, "post-checkout", f"kill -{signal_number} 0\n")
+    with spawned_gymrat(
+        ["start", "--baseline", BASELINE_REF, "--bench", "true"], repo, start_new_session=True
+    ) as proc:
+        _, stderr = proc.communicate(timeout=SETTLE_TIMEOUT_S)
+    return proc.returncode, stderr
+
+
+@needs_posix_signals
+@pytest.mark.parametrize(
+    "signal_number",
+    [signal.SIGINT, signal.SIGTERM],
+    ids=lambda number: signal.Signals(number).name,
+)
+def test_create_workspace_when_signal_arrives_mid_checkout_does_exit_128_plus_the_signal_leaving_nothing_behind(
+    repo: str, signal_number: int
+):
+    code, stderr = _start_signalled_mid_checkout(repo, signal_number)
+
+    assert code == 128 + signal_number, stderr
+    assert session_branches(repo) == []
+    assert list_worktree_dirs(repo, include_main=False) == []
+
+
+@needs_posix_signals
+def test_create_workspace_when_signalled_unwind_cannot_delete_the_branch_does_still_exit_128_plus_the_signal_naming_the_branch(
+    repo: str,
+):
+    refuse_session_branch_deletion(repo)
+
+    code, stderr = _start_signalled_mid_checkout(repo, signal.SIGTERM)
+
+    assert code == 128 + signal.SIGTERM, stderr
+    assert session_branches(repo)[0] in stderr
 
 
 # ---------------------------------------------------------------------------
