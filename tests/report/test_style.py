@@ -2,9 +2,29 @@
 
 import pytest
 
-from gymrat.report.style import format_hint, highlight_inline_code, render_lines
+from gymrat.report.style import format_hint, highlight_inline_code, markup, render_lines
 from tests._ansi import strip_ansi
 from tests.report._assertions import render_colored, render_plain, styles_at
+
+# ---------------------------------------------------------------------------
+# markup
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("a\\[b", id="backslash-before-bracket"),
+        pytest.param("a\\\\", id="ends-in-two-backslashes"),
+        pytest.param("[bold]a", id="tag-without-backslash"),
+        pytest.param("a\\[bold]", id="backslash-before-tag"),
+    ],
+)
+def test_markup_when_text_holds_markup_metacharacters_does_render_it_literally(text: str):
+    styled = markup(text, "bold")
+
+    assert render_plain(styled) == text
+
 
 # ---------------------------------------------------------------------------
 # highlight_inline_code

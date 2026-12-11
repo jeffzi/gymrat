@@ -79,12 +79,32 @@ SCOPE_SEPARATOR = "·"
 # A backtick-wrapped inline code span; the capture group is its content.
 _INLINE_CODE_PATTERN = re.compile(r"`([^`]+)`")
 
+# A run of backslashes (group 1) and what follows it (group 2): a bracket rich
+# reads as a tag, any other opening bracket, or the end of the text.
+_SPAN_ESCAPE_PATTERN = re.compile(r"(\\*)(\[[a-z#/@][^[]*?]|\[|\Z)")
+
+
+def _escape_span_text(match: re.Match[str]) -> str:
+    backslashes, rest = match.groups()
+    if rest == "":
+        # The span's closing tag follows: rich reads each backslash pair before
+        # a tag as one literal backslash.
+        return backslashes * 2
+    if rest == "[":
+        # Rich drops the one backslash right before a bracket that opens no tag.
+        return f"{backslashes}\\["
+    return f"{backslashes}{backslashes}\\{rest}"
+
 
 def markup(text: str, style: str) -> str:
-    """Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
+    r"""Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
 
     The single markup primitive the report package styles a run of plain text
     with; :func:`render_lines` resolves the span to ANSI (or strips it) once.
+
+    The text renders exactly as given, backslashes included: ``a\[b`` and a
+    trailing ``\\`` come out unchanged, as they do in a table column header.
+    :func:`rich.markup.escape` alone drops a backslash in both cases.
 
     Args:
         text: The plain text to wrap.
@@ -93,7 +113,7 @@ def markup(text: str, style: str) -> str:
     Returns:
         The text wrapped in rich-markup style tags.
     """
-    return f"[{style}]{escape(text)}[/]"
+    return f"[{style}]{_SPAN_ESCAPE_PATTERN.sub(_escape_span_text, text)}[/]"
 
 
 def join_header_parts(parts: Sequence[str]) -> str:
