@@ -16,7 +16,7 @@ from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.session.paths import session_jsonl_path
 from gymrat.session.records import record_to_wire
 from gymrat.supervisor.events import UsageUpdateEvent, to_json_line
-from gymrat.telemetry.provider import span_id_of
+from gymrat.telemetry.provider import SESSION_SPAN_KEY, span_id_of
 from gymrat.telemetry.replay import replay_session
 from gymrat.telemetry.run_spans import (
     EVENT_TURN_END,
@@ -158,74 +158,81 @@ def test_replay_session_when_command_record_present_does_span_the_command_durati
     assert (cmd_span.start_time, cmd_span.end_time) == (T2 - 500 * 1_000_000, T2)
 
 
-@pytest.mark.parametrize(
-    ("command_at", "run_end", "parent"),
-    [
-        pytest.param(T2, T4, RUN_SPAN, id="inside-the-run-parents-under-it"),
-        pytest.param(T5, T2, SESSION_SPAN, id="after-every-run-parents-under-the-session"),
-    ],
-)
-def test_replay_session_when_command_time_falls_in_or_out_of_a_run_does_parent_it_accordingly(
-    log_paths: tuple[str, str], command_at: int, run_end: int, parent: str
-):
-    session_log, sup_log = log_paths
-    cmd = replay_command("measure", at=command_at, duration_ms=100)
-    write_records_log(session_log, [session_record(at=T0), cmd])
-    write_supervisor_log(sup_log, [replay_launch_event(at=T1), replay_turn_end(at=run_end)])
-
-    spans = _replay(session_log, sup_log)
-
-    cmd_span = span_by_name(spans, "gymrat.command.measure")
-    assert cmd_span.parent is not None
-    assert cmd_span.parent.span_id == span_by_name(spans, parent).context.span_id
+#: When a command ends after both runs ``_replay_two_runs`` writes have ended.
+_AFTER_EVERY_RUN = T5 + (T5 - T4)
 
 
-@pytest.mark.parametrize(
-    ("linked_span_key", "expected_parent"),
-    [
-        pytest.param(run_span_key(T1), RUN_SPAN, id="links-to-the-run"),
-        pytest.param(run_span_key(0), SESSION_SPAN, id="links-to-no-run"),
-    ],
-)
-def test_replay_session_when_command_outside_run_range_has_traceparent_does_parent_by_its_link(
-    log_paths: tuple[str, str], linked_span_key: str, expected_parent: str
-):
-    session_log, sup_log = log_paths
-    cmd = replay_command(
-        "measure",
-        at=T5,
-        duration_ms=100,
-        traceparent=session_traceparent(SESSION_ID, linked_span_key),
-    )
-    write_records_log(session_log, [session_record(at=T0), cmd])
-    write_supervisor_log(sup_log, [replay_launch_event(at=T1), replay_turn_end(at=T2)])
-
-    spans = _replay(session_log, sup_log)
-
-    cmd_span = span_by_name(spans, "gymrat.command.measure")
-    assert cmd_span.parent.span_id == span_by_name(spans, expected_parent).context.span_id
-
-
-def test_replay_session_when_command_in_one_run_links_to_another_does_parent_under_its_time_range(
-    log_paths: tuple[str, str], tmp_path: Path
-):
+def _replay_two_runs(log_paths: tuple[str, str], tmp_path: Path, command: Any) -> tuple[Any, ...]:
+    """Replay ``command`` alongside a first run from ``T1`` to ``T3`` and a second from ``T4`` to ``T5``."""
     session_log, first_log = log_paths
     second_log = str(tmp_path / "second.jsonl")
-    cmd = replay_command(
-        "measure",
-        at=T2,
-        duration_ms=100,
-        traceparent=session_traceparent(SESSION_ID, run_span_key(T4)),
-    )
-    write_records_log(session_log, [session_record(at=T0), cmd])
+    write_records_log(session_log, [session_record(at=T0), command])
     write_supervisor_log(first_log, [replay_launch_event(at=T1), replay_turn_end(at=T3)])
     write_supervisor_log(second_log, [replay_launch_event(at=T4), replay_turn_end(at=T5)])
 
     with memory_tracing(SESSION_ID) as exporter:
         replay_session(session_record(at=T0), session_log, [first_log, second_log])
 
-    cmd_span = span_by_name(exporter.get_finished_spans(), "gymrat.command.measure")
-    assert cmd_span.parent.span_id == span_id_of(SESSION_ID, run_span_key(T1))
+    return exporter.get_finished_spans()
+
+
+@pytest.mark.parametrize(
+    ("origin", "linked_span_key", "command_at", "parent_key"),
+    [
+        pytest.param(
+            "cli", None, T2, SESSION_SPAN_KEY, id="typed-during-a-run-sits-under-the-session"
+        ),
+        pytest.param(
+            "tool", run_span_key(T4), T2, run_span_key(T4), id="tool-sits-under-its-linked-run"
+        ),
+        pytest.param(
+            "cli",
+            run_span_key(T4),
+            T2,
+            run_span_key(T4),
+            id="agent-shell-command-sits-under-its-linked-run",
+        ),
+        pytest.param("tool", None, T1, run_span_key(T1), id="tool-at-a-run-launch-sits-in-it"),
+        pytest.param("tool", None, T3, run_span_key(T1), id="tool-at-a-run-last-event-sits-in-it"),
+        pytest.param(
+            "tool",
+            run_span_key(0),
+            T2,
+            run_span_key(T1),
+            id="tool-linking-no-run-falls-back-to-its-window",
+        ),
+        pytest.param(
+            "tool", None, T2, run_span_key(T1), id="tool-unlinked-falls-back-to-its-window"
+        ),
+        pytest.param(
+            "tool",
+            None,
+            _AFTER_EVERY_RUN,
+            SESSION_SPAN_KEY,
+            id="tool-outside-every-window-sits-under-the-session",
+        ),
+    ],
+)
+def test_replay_session_when_command_replayed_does_parent_it_where_it_ran_live(
+    *,
+    log_paths: tuple[str, str],
+    tmp_path: Path,
+    origin: str,
+    linked_span_key: str | None,
+    command_at: int,
+    parent_key: str,
+):
+    traceparent = (
+        None if linked_span_key is None else session_traceparent(SESSION_ID, linked_span_key)
+    )
+    cmd = replay_command(
+        "measure", at=command_at, duration_ms=100, origin=origin, traceparent=traceparent
+    )
+
+    spans = _replay_two_runs(log_paths, tmp_path, cmd)
+
+    cmd_span = span_by_name(spans, "gymrat.command.measure")
+    assert cmd_span.parent.span_id == span_id_of(SESSION_ID, parent_key)
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +543,9 @@ async def test_replay_session_when_gymrat_traceparent_set_live_does_match_replay
     monkeypatch.setenv(
         "GYMRAT_TRACEPARENT", session_traceparent(header.session_id, run_span_key(T0))
     )
+    # Only a tool command parents under a run span: without the origin the tool
+    # host sets, the live command would hang under the session span instead.
+    monkeypatch.setenv("GYMRAT_COMMAND_ORIGIN", "tool")
 
     jsonl_path = session_jsonl_path(repo)
 

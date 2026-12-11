@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from opentelemetry.trace import StatusCode
 
+from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.supervisor.driver import SessionOutcome
 from gymrat.supervisor.events import (
     CapEvent,
@@ -37,6 +38,7 @@ from gymrat.telemetry.run_spans import (
     RUN_MAX_MINUTES,
     RUN_MAX_USD,
     RUN_SPAN,
+    SESSION_SPAN,
     TURN_BUDGET_EXHAUSTED,
     TURN_ORIGIN,
     TURN_SESSION_COST_USD,
@@ -47,7 +49,13 @@ from gymrat.telemetry.run_spans import (
     run_span_key,
     setup_tracing,
 )
-from tests.session.records._fixtures import SESSION_ID
+from tests._command_bodies import ok_body
+from tests.session.records._fixtures import (
+    FRESH_SESSION_ID,
+    SESSION_ID,
+    session_record,
+    write_session_log,
+)
 from tests.supervisor._fixtures import make_launch, make_prompt, make_turn_end
 from tests.telemetry._fixtures import (
     disable_otel_sdk,
@@ -241,6 +249,30 @@ def test_setup_tracing_when_resumed_does_finish_only_a_run_span_parented_on_the_
     assert [span.name for span in finished] == [RUN_SPAN]
     assert finished[0].parent is not None
     assert finished[0].parent.span_id == span_id_of(SESSION, SESSION_SPAN_KEY)
+
+
+async def test_setup_tracing_when_resumed_after_start_opened_the_session_does_parent_the_run_span_on_the_session_span_start_exported(
+    repo: str,
+):
+    async def open_session(trace: CommandTrace) -> str:
+        write_session_log(repo, session_record(session_id=FRESH_SESSION_ID))
+        return "started"
+
+    with memory_tracing(FRESH_SESSION_ID) as exporter:
+        await with_repo_lock("start", open_session)
+        await with_repo_lock("start", ok_body)
+        _, _, state = setup_tracing(
+            make_launch(session_id=FRESH_SESSION_ID),
+            branch=f"gymrat/{FRESH_SESSION_ID}",
+            prompt=make_prompt(),
+            resumed=True,
+        )
+        finalize_tracing(state, None)
+
+    finished = exporter.get_finished_spans()
+    session_span = span_by_name(finished, SESSION_SPAN)
+    assert session_span.parent is None
+    assert span_by_name(finished, RUN_SPAN).parent.span_id == session_span.context.span_id
 
 
 # ---------------------------------------------------------------------------
