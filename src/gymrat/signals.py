@@ -50,9 +50,9 @@ TERMINATION_SIGNALS: frozenset[int] = frozenset(
 """Termination signals gymrat installs cleanup for.
 
 SIGHUP is POSIX-only and absent on win32, so each name is resolved defensively and any the
-platform does not define is dropped. This is the canonical set: :mod:`gymrat.exec` imports it to
-unblock exactly these signals in a spawned child, reversing the mask the parent holds across the
-spawn.
+platform does not define is dropped. This is the canonical set: :mod:`gymrat.child_signal_mask`
+imports it to unblock exactly these signals in a spawned child, reversing the mask the parent holds
+across the spawn.
 """
 
 pthread_sigmask: Callable[[int, Iterable[int]], set[int]] | None = getattr(
@@ -62,8 +62,9 @@ pthread_sigmask: Callable[[int, Iterable[int]], set[int]] | None = getattr(
 
 ``None`` on platforms without ``pthread_sigmask`` (win32), where callers fall back to running
 unmasked. Kept as a module-level reference so the fallback branch stays testable.
-:mod:`gymrat.exec` imports this to unblock the same signals in a spawned child, rather than
-re-resolving ``pthread_sigmask`` itself.
+:mod:`gymrat.child_signal_mask` imports this to unblock the same signals in a spawned child, and
+:mod:`gymrat.git` imports it to tell whether there is a mask to lift, rather than each re-resolving
+``pthread_sigmask`` itself.
 """
 
 

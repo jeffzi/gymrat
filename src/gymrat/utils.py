@@ -46,10 +46,18 @@ _MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
 _MINUTES_PER_HOUR = 60
 
 ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT"
+"""Environment variable naming the base OTLP endpoint.
+
+``otlp_traces_url`` falls back to it when the caller passes no endpoint and
+``TRACES_ENDPOINT_ENV`` is unset or blank.
+"""
 TRACES_ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
-# The path the OTLP exporter appends to a base endpoint for spans.
+"""Environment variable naming the full traces URL; it takes precedence over ``ENDPOINT_ENV``.
+
+An endpoint the caller passes to ``otlp_traces_url`` takes precedence over both.
+"""
 _OTLP_TRACES_PATH = "v1/traces"
-"""Environment variable every tracing entry point reads the OTLP endpoint from."""
+"""The path ``otlp_traces_url`` appends to a base endpoint to reach its span receiver."""
 
 # The budget is measured in bytes, not characters: downstream consumers size
 # their buffers in bytes, so a multi-byte-heavy string that "looks short" can
