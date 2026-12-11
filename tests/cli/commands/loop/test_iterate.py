@@ -19,6 +19,7 @@ from unittest.mock import create_autospec
 
 import pytest
 
+from gymrat.agent_env import COMMAND_ORIGIN_ENV
 from gymrat.cli.app import app
 from gymrat.cli.console import stderr_console
 from gymrat.cli.iterate.progress import IterateRenderer
@@ -41,7 +42,6 @@ from tests._rich import Clock, frame_text, sealed_console
 from tests.cli._command_stubs import (
     force_render_mode,
 )
-from tests.cli._origin import set_origin
 from tests.cli._progress_helpers import record_mounted_lives
 from tests.cli._runner import (
     runner,
@@ -331,7 +331,7 @@ def test_iterate_command_when_format_json_and_stop_condition_does_emit_stop_docu
 ):
     write_capped_session(repo)
     install_budget_with_ten_minutes_left(repo, monkeypatch)
-    set_origin(monkeypatch, "tool")
+    monkeypatch.setenv(COMMAND_ORIGIN_ENV, "tool")
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench", "--format", "json"])
 
@@ -355,7 +355,7 @@ def test_iterate_command_when_tool_hosted_and_stop_condition_met_does_refuse_wit
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
     open_capped_session_under_budget(repo, monkeypatch)
-    set_origin(monkeypatch, "tool")
+    monkeypatch.setenv(COMMAND_ORIGIN_ENV, "tool")
 
     result = runner.invoke(app, ["iterate"])
 

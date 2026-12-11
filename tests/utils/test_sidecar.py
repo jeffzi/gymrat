@@ -10,14 +10,35 @@ success, and a removal the OS refuses is warned about, never raised. Each
 sidecar's own tests pin only the path and label it hands over.
 """
 
+import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
+from unittest.mock import create_autospec
 
 import pytest
 from pydantic import BaseModel, ConfigDict
 
 from gymrat.utils import read_sidecar, remove_sidecar
-from tests._unlink_failure import fail_unlink_of
+
+
+def _fail_unlink_of(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make removing ``path`` fail the way a win32 sharing violation does.
+
+    Every other path is removed as usual.
+
+    Args:
+        path: The file whose removal raises ``PermissionError``.
+        monkeypatch: The fixture ``os.unlink`` is replaced through.
+    """
+    original_unlink = os.unlink
+
+    def failing_unlink(target: str | os.PathLike[str], *args: Any, **kwargs: Any) -> None:
+        if str(target) == path:
+            raise PermissionError(13, "The process cannot access the file", path)
+        original_unlink(target, *args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", create_autospec(os.unlink, side_effect=failing_unlink))
 
 
 class _Sample(BaseModel):
@@ -81,7 +102,7 @@ def test_remove_sidecar_when_os_refuses_removal_does_warn_once_identifying_the_s
 ):
     path = tmp_path / "sidecar.json"
     path.write_text("{}", encoding="utf-8")
-    fail_unlink_of(str(path), monkeypatch)
+    _fail_unlink_of(str(path), monkeypatch)
     warnings: list[str] = []
 
     remove_sidecar(path, "sample sidecar", warnings.append)

@@ -16,6 +16,7 @@ import types
 from collections.abc import Callable, Generator
 from io import StringIO
 from typing import TYPE_CHECKING, Any, Literal, overload, override
+from unittest.mock import create_autospec
 
 from gymrat import process_group
 
@@ -640,43 +641,26 @@ def _refuse_every_signal(_signal_number: int) -> bool:
     return True
 
 
-@dataclasses.dataclass(slots=True)
-class KillpgRefusal:
-    """Stand-in ``os.killpg`` that refuses with ``EPERM`` every signal ``refuses`` accepts.
-
-    A signal it does not refuse goes to the real ``killpg``, so a test can still
-    tear its run down after the refusal it asserted on.
-    """
-
-    refuses: Callable[[int], bool] = _refuse_every_signal
-    """Whether to refuse a given signal number."""
-
-    def __call__(self, group_pid: int, signal_number: int) -> None:
-        """Refuse or forward one ``killpg`` call.
-
-        Args:
-            group_pid: The process group to signal.
-            signal_number: The signal to send.
-
-        Raises:
-            PermissionError: When ``refuses`` accepts the signal.
-        """
-        if self.refuses(signal_number):
-            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
-        REAL_KILLPG(group_pid, signal_number)
-
-
 def refuse_killpg(
     monkeypatch: "pytest.MonkeyPatch",
     refuses: Callable[[int], bool] = _refuse_every_signal,
 ) -> None:
-    """Install a :class:`KillpgRefusal` as ``os.killpg``.
+    """Make ``os.killpg`` refuse with ``EPERM`` every signal ``refuses`` accepts.
+
+    A signal it does not refuse goes to the real ``killpg``, so a test can still
+    tear its run down after the refusal it asserted on.
 
     Args:
         monkeypatch: The fixture that installs the swap.
         refuses: Whether to refuse a given signal number; refuses every one by default.
     """
-    monkeypatch.setattr(os, "killpg", KillpgRefusal(refuses=refuses))
+
+    def killpg(group_pid: int, signal_number: int) -> None:
+        if refuses(signal_number):
+            raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+        REAL_KILLPG(group_pid, signal_number)
+
+    monkeypatch.setattr(os, "killpg", create_autospec(REAL_KILLPG, side_effect=killpg))
 
 
 class ProcessExit(BaseException):

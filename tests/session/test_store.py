@@ -44,7 +44,6 @@ from gymrat.session.store import (
     session_header,
 )
 from gymrat.utils import os_error_reason
-from tests._json_lines import with_raw_number
 from tests.session._store_records import (
     BASELINE,
     FINALIZE,
@@ -354,7 +353,14 @@ def test_read_session_header_when_log_holds_no_complete_header_line_does_return_
     assert header is None
 
 
-_NON_FINITE = with_raw_number(_line(SESSION), ("schema",)).encode() + b"\n"
+def _with_nan_schema(line: str) -> str:
+    """Rewrite a JSON ``line`` so its ``schema`` is the bare ``NaN`` a strict reader rejects."""
+    data = json.loads(line)
+    data["schema"] = float("nan")
+    return json.dumps(data)
+
+
+_NON_FINITE = _with_nan_schema(_line(SESSION)).encode() + b"\n"
 _NOT_A_SESSION = _line(ITERATION_1).encode() + b"\n" + SESSION_LINE
 
 

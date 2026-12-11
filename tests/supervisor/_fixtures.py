@@ -406,24 +406,6 @@ class DelegatingSession:
         await self._inner.end()
 
 
-class _InterruptEmitsEndSession(DelegatingSession):
-    """A session whose ``interrupt`` also emits a ``TurnEndEvent`` to the observer.
-
-    Models a driver that, on ``interrupt()``, pushes one more agent
-    ``TurnEndEvent`` before the session settles — exercising the cap guard in
-    ``_handle_turn_end``.
-    """
-
-    def __init__(self, inner: DriverSession, observer: SessionObserver) -> None:
-        super().__init__(inner)
-        self._observer = observer
-
-    @override
-    async def interrupt(self) -> None:
-        await self._inner.interrupt()
-        self._observer(make_turn_end(cost_usd=0.0))
-
-
 class SlowEndSession(DelegatingSession):
     """A session whose ``end`` settles only after a delay."""
 
@@ -435,33 +417,6 @@ class SlowEndSession(DelegatingSession):
     async def end(self) -> None:
         await asyncio.sleep(self._delay_ms / 1000)
         await self._inner.end()
-
-
-class InterruptEmitsEndDriver:
-    """A driver wrapper whose sessions emit a ``TurnEndEvent`` on ``interrupt``.
-
-    Wraps a driver and intercepts the observer from ``start``.  Each session's
-    ``interrupt`` delegates to the inner session and then fires a
-    ``TurnEndEvent(origin="agent")`` into the observer, simulating a driver
-    that delivers a final turn boundary on interrupt.
-
-    Args:
-        inner: The driver whose sessions are wrapped, typically from
-            ``create_mock_driver``.
-    """
-
-    def __init__(self, inner: Driver) -> None:
-        self._inner = inner
-
-    def start(
-        self,
-        prompt: SessionPrompt,
-        observer: SessionObserver,
-        abort: asyncio.Event,
-    ) -> DriverSession:
-        """Start a session that emits a ``TurnEndEvent`` on ``interrupt``."""
-        inner_session = self._inner.start(prompt, observer, abort)
-        return _InterruptEmitsEndSession(inner_session, observer)
 
 
 # ---------------------------------------------------------------------------

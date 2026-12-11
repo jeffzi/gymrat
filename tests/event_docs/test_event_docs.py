@@ -18,6 +18,7 @@ tells the reader to run ``task schemas``.
 """
 
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -50,9 +51,29 @@ from gymrat.supervisor.events import (
 from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
-from tests._markdown import md_section
 from tests.session.records._fixtures import stop_record
 from tests.session.records._wire import SESSION_RECORD, nested_with, patching
+
+
+def _md_section(md: str, start_marker: str | None, stop_pattern: str | None) -> str:
+    """Slice one section out of a Markdown document.
+
+    Args:
+        md: The Markdown text to slice.
+        start_marker: Text the slice starts at; ``None`` starts at the top.
+        stop_pattern: Regular expression whose first match after the start ends
+            the slice; ``None`` runs to the end.
+
+    Returns:
+        The text from the start marker up to, not including, the stop match.
+
+    Raises:
+        ValueError: When ``start_marker`` is absent, instead of returning a wrong slice.
+    """
+    start = md.index(start_marker) if start_marker is not None else 0
+    stop = re.compile(stop_pattern).search(md, start + 1) if stop_pattern is not None else None
+    return md[start:] if stop is None else md[start : stop.start()]
+
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -351,7 +372,7 @@ def _render_reference_doc() -> str:
 
 def _type_section(md: str, wire_type: str) -> str:
     # Stop at the next heading of any level so nested ``####`` tables stay out.
-    return md_section(md, f"\n### `{wire_type}`\n", "\n#")
+    return _md_section(md, f"\n### `{wire_type}`\n", "\n#")
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +459,7 @@ def test_render_reference_when_called_does_have_nested_object_subsections():
 
 def _dirty_info_lines(md: str) -> Counter[str]:
     # Stop at the next heading of any level so a nested section's lines stay out.
-    section = md_section(md, "\n#### `DirtyInfo`\n", "\n#")
+    section = _md_section(md, "\n#### `DirtyInfo`\n", "\n#")
     return Counter(line for line in section.split("\n") if line.strip())
 
 
@@ -467,7 +488,7 @@ def test_render_reference_when_called_does_describe_a_reader_operation():
 
     md = _render_reference_doc()
 
-    bullet = " ".join(md_section(md, "\n- **dashboard**", r"\n- |\n#").split())
+    bullet = " ".join(_md_section(md, "\n- **dashboard**", r"\n- |\n#").split())
     assert spec.channel in bullet
     assert [t for t in spec.types if f"`{t}`" not in bullet] == []
 

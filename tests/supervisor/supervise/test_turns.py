@@ -18,7 +18,7 @@ are covered here too.
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -40,9 +40,9 @@ from tests.session.records._fixtures import (
 from tests.supervisor._fixtures import (
     FOLLOW_UP_TIMEOUT_S,
     ActionStep,
+    DelegatingSession,
     EmitStep,
     FollowUpWatch,
-    InterruptEmitsEndDriver,
     LockSwitch,
     MockStep,
     SlowEndSession,
@@ -61,13 +61,33 @@ from tests.supervisor._fixtures import (
     follow_up_actions,
     follow_ups_with_action,
     lock_file_path,
+    make_turn_end,
     run_supervised,
     sent_texts,
     tool_start_event,
 )
 
 if TYPE_CHECKING:
-    from gymrat.supervisor.events import SessionEvent
+    from gymrat.supervisor.driver import DriverSession
+    from gymrat.supervisor.events import SessionEvent, SessionObserver
+
+
+class _InterruptEmitsEndSession(DelegatingSession):
+    """A session whose ``interrupt`` also emits a ``TurnEndEvent`` to the observer.
+
+    Models a driver that, on ``interrupt()``, pushes one more agent
+    ``TurnEndEvent`` before the session settles — exercising the cap guard in
+    ``_handle_turn_end``.
+    """
+
+    def __init__(self, inner: DriverSession, observer: SessionObserver) -> None:
+        super().__init__(inner)
+        self._observer = observer
+
+    @override
+    async def interrupt(self) -> None:
+        await self._inner.interrupt()
+        self._observer(make_turn_end(cost_usd=0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -350,7 +370,9 @@ async def test_supervise_when_wall_clock_cap_then_turn_end_does_not_emit_follow_
             blocked_step(),
         ]
     )
-    driver = InterruptEmitsEndDriver(inner)
+    driver = WrapDriver(
+        inner, lambda session, _abort: _InterruptEmitsEndSession(session, driver.observer)
+    )
 
     await run_supervised(
         root,
