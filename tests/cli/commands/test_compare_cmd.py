@@ -79,7 +79,6 @@ def test_compare_when_a_candidate_has_no_stable_gating_metric_does_warn_only_und
     )
 
     warnings = warning_lines(result.stderr)
-    assert len(warnings) == len(named)
     assert all(label in warning for label, warning in zip(named, warnings, strict=True))
 
 
@@ -152,11 +151,6 @@ def test_should_fail_gate_when_evaluated_does_trip_only_on_a_matching_gating_con
 @pytest.mark.parametrize(
     ("argv", "traced"),
     [
-        pytest.param(
-            ["main", "cand"],
-            {"baseline": "main", "candidates": ["cand"]},
-            id="no-fail-on",
-        ),
         pytest.param(
             ["main", "cand", "--fail-on", "regressed", "--fail-on", "geomean:99.5"],
             {

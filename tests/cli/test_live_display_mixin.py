@@ -20,7 +20,7 @@ from gymrat.progress_events import PrepareStarted
 from gymrat.signals import install_termination_cleanup
 from tests._rich import TERMINATION_SIGNAL, console_output, sealed_console
 from tests._streams import RaisingStream
-from tests.cli._progress_helpers import progress_reporter
+from tests.cli._progress_helpers import progress_reporter, record_mounted_lives
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -34,7 +34,13 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def build_reporter() -> Iterator[ReporterFactory]:
+def mounted(monkeypatch: pytest.MonkeyPatch) -> list[ErasableLive]:
+    """The live displays the reporters under test mount, in mount order."""
+    return record_mounted_lives(monkeypatch)
+
+
+@pytest.fixture
+def build_reporter(mounted: list[ErasableLive]) -> Iterator[ReporterFactory]:
     """Build progress reporters showing their first event; stops each one, even after a failure."""
     built: list[ProgressReporter] = []
 
@@ -46,20 +52,12 @@ def build_reporter() -> Iterator[ReporterFactory]:
 
     yield build
     for reporter in built:
-        # A termination signal marks the reporter stopped (as os._exit would
-        # follow in production), so stop() is then a no-op; stop the Live
-        # display directly so no refresh thread or console registration leaks.
-        if reporter.live is not None:
-            reporter.live.stop()
         reporter.stop()
-
-
-def _live(reporter: ProgressReporter) -> ErasableLive:
-    """The live display ``reporter`` mounted, failing the test when it mounted none."""
-    live = reporter.live
-    if live is None:
-        pytest.fail("no live display mounted")
-    return live
+    # A termination signal marks a reporter stopped (as os._exit would follow in
+    # production), so stop() is then a no-op; stop each Live display directly
+    # so no refresh thread or console registration leaks.
+    for live in mounted:
+        live.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -68,11 +66,11 @@ def _live(reporter: ProgressReporter) -> ErasableLive:
 
 
 def test_live_renderer_when_console_width_zero_does_mount_no_live_display(
-    build_reporter: ReporterFactory,
+    build_reporter: ReporterFactory, mounted: list[ErasableLive]
 ):
-    reporter = build_reporter("live", sealed_console(width=0))
+    build_reporter("live", sealed_console(width=0))
 
-    assert reporter.live is None
+    assert mounted == []
 
 
 # ---------------------------------------------------------------------------
@@ -96,11 +94,12 @@ class _FailsFirstWriteStream(StringIO):
 
 
 def test_stop_when_signal_already_erased_the_display_does_write_nothing(
-    build_reporter: ReporterFactory,
+    build_reporter: ReporterFactory, mounted: list[ErasableLive]
 ):
     console = sealed_console()
     reporter = build_reporter("live", console)
-    _live(reporter).erase_for_exit()
+    (live,) = mounted
+    live.erase_for_exit()
     before = console_output(console)
 
     reporter.stop()
@@ -141,8 +140,10 @@ def _closed_stream() -> StringIO:
         pytest.param(_closed_stream, id="closed-stream"),
     ],
 )
-def test_stop_when_stderr_fails_every_write_does_not_raise(
-    build_reporter: ReporterFactory, make_stream: Callable[[], StringIO]
+def test_stop_when_stderr_fails_every_write_does_stop_the_display_without_raising(
+    build_reporter: ReporterFactory,
+    make_stream: Callable[[], StringIO],
+    mounted: list[ErasableLive],
 ):
     console = sealed_console()
     reporter = build_reporter("live", console)
@@ -150,7 +151,8 @@ def test_stop_when_stderr_fails_every_write_does_not_raise(
 
     reporter.stop()
 
-    assert reporter.live is None
+    (live,) = mounted
+    assert not live.is_started
 
 
 # ---------------------------------------------------------------------------

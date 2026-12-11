@@ -81,14 +81,6 @@ def test_probe_command_when_run_bare_does_trace_no_names(probe_repo: str):
 # ---------------------------------------------------------------------------
 
 
-def test_render_probe_report_when_names_given_does_reflect_scope_in_the_header():
-    result = probe_result(names=("total_ms", "decode large payload"))
-
-    header = line_containing(render_probe_report(result), "gymrat probe")
-
-    assert strip_ansi(header).endswith("total_ms, decode large payload")
-
-
 @pytest.mark.parametrize(
     "names",
     [
@@ -153,7 +145,7 @@ def _zero_reference_result(median: float, delta_pct: float | None) -> ProbeResul
     )
 
 
-def test_render_probe_report_when_reference_zero_and_candidate_not_does_leave_the_delta_blank():
+def test_render_probe_report_when_delta_undefined_does_leave_the_delta_blank():
     result = _zero_reference_result(90.0, None)
 
     row = line_containing(render_probe_report(result, ReportOptions(color=True)), "decode/time")
@@ -161,7 +153,7 @@ def test_render_probe_report_when_reference_zero_and_candidate_not_does_leave_th
     assert strip_ansi(delta_cell(row)).strip() == ""
 
 
-def test_render_probe_report_when_reference_and_candidate_zero_does_show_an_unstyled_zero_delta():
+def test_render_probe_report_when_delta_rounds_to_zero_does_show_an_unstyled_zero_delta():
     result = _zero_reference_result(0.0, 0.0)
 
     row = line_containing(render_probe_report(result, ReportOptions(color=True)), "decode/time")

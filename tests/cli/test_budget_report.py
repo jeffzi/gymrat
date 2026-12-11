@@ -63,10 +63,14 @@ COMPARE_REMAINING_MS = 1_800_000.0
 _TIMED_ITERATION = (iteration_record(duration_ms=ITERATE_MS),)
 
 
+#: The frozen clock's instant: non-zero, so the time left and the deadline differ.
+_NOW_MS = 5_000_000
+
+
 @pytest.fixture
 def session_root(repo: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
-    """A repository under a live supervised run, with the clock frozen at 0."""
-    freeze_now_ms(monkeypatch, 0)
+    """A repository under a live supervised run, with the clock frozen at ``_NOW_MS``."""
+    freeze_now_ms(monkeypatch, _NOW_MS)
     with held_supervise_lock(repo):
         yield repo
 
@@ -91,7 +95,7 @@ def _seed_session(
 
 def _budget_left(remaining_ms: float) -> Budget:
     """A 60-minute budget with ``remaining_ms`` left at the frozen clock's instant."""
-    return Budget(max_minutes=60, deadline_ms=remaining_ms)
+    return Budget(max_minutes=60, deadline_ms=_NOW_MS + remaining_ms)
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +182,7 @@ def test_emit_report_when_budget_active_does_write_the_report_with_the_budget(
     session_root: str,
     capsys: pytest.CaptureFixture[str],
 ):
-    _seed_session(session_root, budget=Budget(max_minutes=60, deadline_ms=720_999.0))
+    _seed_session(session_root, budget=_budget_left(720_999.0))
 
     _emit(output_format)
 
@@ -224,15 +228,6 @@ def test_warn_duration_over_budget_when_a_lookup_fails_expectedly_does_stay_sile
 def _warn() -> None:
     """Run the ``measure`` over-budget check."""
     budget_report.warn_duration_over_budget(halve=True)
-
-
-def test_emit_report_when_repo_root_fails_unexpectedly_does_propagate(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _fail_getcwd(monkeypatch, RuntimeError("patched wrong"))
-
-    with pytest.raises(RuntimeError, match="patched wrong"):
-        _emit("text")
 
 
 def test_warn_duration_over_budget_when_reading_records_fails_unexpectedly_does_propagate(

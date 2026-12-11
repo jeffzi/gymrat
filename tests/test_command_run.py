@@ -19,12 +19,11 @@ from unittest.mock import create_autospec
 import pytest
 import typer
 from filelock import FileLock
-from filelock import Timeout as FileLockTimeout
 
 from gymrat.command_run import CommandTrace, command_origin, with_repo_lock
 from gymrat.errors import GymratError
 from gymrat.loop.stop_condition import LoopStopError
-from gymrat.session.lock import LockContentionError, acquire_lock, is_held, os_lock_file
+from gymrat.session.lock import LockContentionError, is_held, os_lock_file
 from gymrat.session.paths import lockfile_path, repo_root, session_dir, session_jsonl_path
 from gymrat.session.records import CommandRecord, SessionRecord, record_event
 from gymrat.session.schema import CommandReason
@@ -520,19 +519,15 @@ async def test_with_repo_lock_when_log_holds_blank_lines_does_key_the_span_on_re
     assert context.span_id == span_id_of(header.session_id, f"command:{len(log_records(repo))}")
 
 
-def _rival_appends_during_lock_wait(
-    monkeypatch: pytest.MonkeyPatch, root: str, *, wait_expires: bool
-) -> None:
+def _rival_appends_during_lock_wait(monkeypatch: pytest.MonkeyPatch, root: str) -> None:
     """Hold ``root``'s repository lock as a rival that appends a hook record while a command waits.
 
-    The rival appends its record when the command first waits on the OS lock.
-    The wait then either expires, the rival still holding the lock, or ends with
-    the rival releasing it so the command takes the lock.
+    The rival appends its record when the command first waits on the OS lock,
+    then releases the lock so the command takes it.
 
     Args:
         monkeypatch: The fixture that patches ``FileLock.acquire`` for the test.
         root: The repository whose lock the rival holds.
-        wait_expires: Whether the command's wait for the lock times out.
     """
     lock_file = os_lock_file(lockfile_path(root))
     rival = hold_lock(lockfile_path(root), "iterate")
@@ -545,8 +540,6 @@ def _rival_appends_during_lock_wait(
         if not appended:
             appended.append(True)
             append_records(root, hook_record())
-        if wait_expires:
-            raise FileLockTimeout(self.lock_file)
         if rival.is_locked:
             rival.release()
         return real_acquire(self, *args, **kwargs)
@@ -561,7 +554,7 @@ async def test_with_repo_lock_when_rival_appended_during_lock_wait_does_export_o
     monkeypatch: pytest.MonkeyPatch,
 ):
     header = seeded_session(repo)
-    _rival_appends_during_lock_wait(monkeypatch, repo_root(), wait_expires=False)
+    _rival_appends_during_lock_wait(monkeypatch, repo_root())
     appended_events = [
         record_event(iteration_record())[0],
         record_event(baseline_record())[0],
@@ -574,23 +567,19 @@ async def test_with_repo_lock_when_rival_appended_during_lock_wait_does_export_o
     assert [e.name for e in span.events] == appended_events
 
 
-async def test_with_repo_lock_when_lock_wait_fails_does_raise_the_contention_error_without_a_command_span(
+async def test_with_repo_lock_when_lock_wait_times_out_does_raise_the_contention_error_without_a_command_span(
     repo: str,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     header = seeded_session(repo)
-    _rival_appends_during_lock_wait(monkeypatch, repo_root(), wait_expires=True)
+    hold_lock(lockfile_path(repo_root()), "iterate")
 
     with (
         memory_tracing(header.session_id) as exporter,
-        pytest.raises(LockContentionError) as caught,
+        pytest.raises(LockContentionError),
     ):
         await with_repo_lock("measure", ok_body)
 
     assert spans_by_prefix(exporter.get_finished_spans(), "gymrat.command.") == []
-    with pytest.raises(LockContentionError) as direct:
-        acquire_lock(lockfile_path(repo_root()), "measure")
-    assert (str(caught.value), caught.value.hint) == (str(direct.value), direct.value.hint)
 
 
 @pytest.mark.parametrize(

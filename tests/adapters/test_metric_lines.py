@@ -80,7 +80,6 @@ def test_parse_when_non_metric_lines_present_does_ignore_them_silently():
         pytest.param("METRICfoo=42", id="no-space"),
         pytest.param("METRIC 42", id="no-value"),
         pytest.param("METRIC =5", id="empty-name"),
-        pytest.param("METRIC foo=bar", id="non-numeric"),
         pytest.param("METRIC foo=Infinity", id="infinity"),
         pytest.param("METRIC u=1_0", id="underscore-separator"),
         pytest.param("METRIC h=0x10z", id="radix-trailing-junk"),

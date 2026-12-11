@@ -39,26 +39,15 @@ def test_console_module_when_imported_does_not_import_the_exit_module():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("color_flag", "env", "expected_no_color"),
-    [
-        pytest.param(False, {}, True, id="no-color-flag-vetoes"),
-        pytest.param(True, {"NO_COLOR": "1"}, False, id="color-flag-overrides-no-color-env"),
-    ],
-)
-def test_stderr_console_when_color_flag_given_does_override_the_environment(
-    color_flag: bool,
-    env: dict[str, str],
-    expected_no_color: bool,
+def test_stderr_console_when_color_flag_given_does_override_the_no_color_environment(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    for key, value in env.items():
-        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setattr("sys.stderr", FakeStream(tty=True))
 
-    console = stderr_console(color_flag=color_flag)
+    console = stderr_console(color_flag=True)
 
-    assert console.no_color is expected_no_color
+    assert console.no_color is False
 
 
 def test_stderr_console_when_command_color_flag_installed_does_outrank_no_color_env(

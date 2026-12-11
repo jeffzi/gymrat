@@ -33,7 +33,7 @@ from tests._rich import (
     frame_text,
     sealed_console,
 )
-from tests.cli._progress_helpers import iterate_renderer, report_full_pass
+from tests.cli._progress_helpers import iterate_renderer, record_mounted_lives, report_full_pass
 from tests.cli._progress_helpers import ms_from_clock as _ms
 from tests.cli._progress_helpers import pass_started as _pass_started
 
@@ -304,10 +304,11 @@ def test_report_when_plain_mode_does_print_only_milestones_stamped_from_the_run_
     ],
 )
 def test_iterate_renderer_when_created_does_set_live_transient_from_verbose(
-    verbose: bool,
-    expected_transient: bool,
+    verbose: bool, expected_transient: bool, monkeypatch: pytest.MonkeyPatch
 ):
-    _console, _clock, renderer = _live(verbose=verbose)
+    mounted = record_mounted_lives(monkeypatch)
 
-    assert renderer.live is not None
-    assert renderer.live.transient is expected_transient
+    _live(verbose=verbose)
+
+    (live,) = mounted
+    assert live.transient is expected_transient

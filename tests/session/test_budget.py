@@ -29,7 +29,7 @@ from gymrat.session.paths import budget_path
 from gymrat.session.records import SessionLogRecord
 from tests._clock import freeze_now_ms
 from tests._process_helpers import track_cleanups
-from tests.session._budget import LIVE_BUDGET
+from tests.session._budget import LIVE_BUDGET, block_supervise_lock
 from tests.session.records._fixtures import baseline_record, iteration_record
 
 
@@ -123,6 +123,13 @@ def test_read_held_budget_when_file_written_does_return_it_while_held_whatever_t
     result = read_held_budget(root)
 
     assert result == expected
+
+
+def test_read_held_budget_when_no_budget_file_does_return_none_without_probing_the_lock(root: str):
+    with block_supervise_lock(root):
+        result = read_held_budget(root)
+
+    assert result is None
 
 
 # ---------------------------------------------------------------------------
