@@ -128,10 +128,6 @@ class MetricMeasurement:
     meta: ResolvedMetricMeta
 
 
-type MetricMeasurements = dict[str, MetricMeasurement]
-"""Every metric a measurement produced, keyed by metric name."""
-
-
 @dataclass(frozen=True, slots=True)
 class MeasurementResult:
     """Everything a single-target run measured — the rendering input contract for a measurement.
@@ -155,7 +151,7 @@ class MeasurementResult:
     label: str
     samples: int
     adapter: str
-    metrics: MetricMeasurements
+    metrics: dict[str, MetricMeasurement]
     rounds: tuple[dict[str, float], ...]
     cleanup: CleanupResult
     config_kinds: dict[str, KindEntry] | None = None

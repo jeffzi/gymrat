@@ -31,14 +31,13 @@ from gymrat.report.types import (
 from gymrat.sample_balance import require_balanced_samples
 from gymrat.sampling import (
     RunOptions,
-    TargetSamples,
     TargetSpec,
     WorktreeInfo,
     collect_samples,
     to_context,
 )
 from gymrat.targets import resolve_target
-from gymrat.utils import WarnSink, own_values
+from gymrat.utils import own_values
 from gymrat.verdict import compute_kind_aggregates, compute_verdicts
 from gymrat.worktree_sweep import CleanupResult, run_with_worktrees
 
@@ -132,30 +131,6 @@ def _side_figures(metric_name: str, values: Sequence[float]) -> tuple[float | No
         return None, None
     stats = compute_metric_stats(metric_name, values)
     return stats.median, stats.spread
-
-
-def _measure_candidates(
-    baseline_samples: list[dict[str, float]],
-    candidates: list[TargetSamples],
-    metric_meta: dict[str, ResolvedMetricMeta],
-    unstable_noise_pct: float,
-    warn: WarnSink,
-) -> list[CandidateMeasurement]:
-    """Judge every candidate against the same baseline samples, one comparison each."""
-    return [
-        CandidateMeasurement(
-            label=candidate.ctx.label,
-            samples=candidate.samples,
-            verdicts=compute_verdicts(
-                baseline_samples,
-                candidate.samples,
-                metric_meta,
-                unstable_noise_pct=unstable_noise_pct,
-                warn=warn,
-            ),
-        )
-        for candidate in candidates
-    ]
 
 
 def build_comparison_result(
@@ -266,13 +241,20 @@ async def _compare_phase(
     return ComparisonMeasurement(
         baseline_label=baseline.ctx.label,
         baseline_samples=baseline.samples,
-        candidates=_measure_candidates(
-            baseline.samples,
-            candidates,
-            metric_meta,
-            options.unstable_noise_pct,
-            run.sampling.warn,
-        ),
+        candidates=[
+            CandidateMeasurement(
+                label=candidate.ctx.label,
+                samples=candidate.samples,
+                verdicts=compute_verdicts(
+                    baseline.samples,
+                    candidate.samples,
+                    metric_meta,
+                    unstable_noise_pct=options.unstable_noise_pct,
+                    warn=run.sampling.warn,
+                ),
+            )
+            for candidate in candidates
+        ],
         metric_meta=metric_meta,
     )
 

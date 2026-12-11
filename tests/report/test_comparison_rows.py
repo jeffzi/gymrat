@@ -152,7 +152,7 @@ _CANDIDATES = (
 
 
 def _rows() -> list[ComparisonRow]:
-    build = comparison_row_builder(len(_CANDIDATES), 10, with_band=True)
+    build = comparison_row_builder(10, with_band=True)
     gating = n_way_kind_metric(
         kind="time",
         short_name="entity.spawn",
@@ -256,7 +256,7 @@ _INFORMATIONAL_CANDIDATES = (
 
 
 def _informational_rows() -> list[ComparisonRow]:
-    build = comparison_row_builder(len(_INFORMATIONAL_CANDIDATES), 10, with_band=True)
+    build = comparison_row_builder(10, with_band=True)
     warmup = n_way_kind_metric(
         kind="time",
         short_name="warmup",

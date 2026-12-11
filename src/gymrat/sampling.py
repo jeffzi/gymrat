@@ -488,17 +488,11 @@ def _captured_output(result: ExecResult | ExecTimeoutError) -> list[str]:
     match present:
         case [(_, text, _, truncated)] if not truncated:
             return [text]
-    return [
-        line
-        for label, text, total, truncated in present
-        for line in _labeled(label, text, total, truncated=truncated)
-    ]
-
-
-def _labeled(label: str, text: str, total: int, *, truncated: bool) -> list[str]:
-    """Build a labeled stream entry, flagging truncation with the byte total."""
-    suffix = f" (truncated, {total} bytes total)" if truncated else ""
-    return [f"--- {label}{suffix} ---", text]
+    lines: list[str] = []
+    for label, text, total, truncated in present:
+        suffix = f" (truncated, {total} bytes total)" if truncated else ""
+        lines += [f"--- {label}{suffix} ---", text]
+    return lines
 
 
 # ---------------------------------------------------------------------------

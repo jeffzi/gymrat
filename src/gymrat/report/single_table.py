@@ -158,7 +158,7 @@ def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
 
     layout = plan_sections(
         result.metrics,
-        comparison_row_builder(1, result.samples, with_band=True),
+        comparison_row_builder(result.samples, with_band=True),
     )
     skeleton = plan_table_skeleton(
         layout,

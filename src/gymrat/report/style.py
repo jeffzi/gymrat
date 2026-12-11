@@ -120,11 +120,7 @@ def highlight_inline_code(text: str) -> str:
         Rich markup with each ``` `...` ``` span replaced by its escaped content
         wrapped in a blue span.
     """
-
-    def style_span(match: re.Match[str]) -> str:
-        return _code_span(match.group(1))
-
-    return _INLINE_CODE_PATTERN.sub(style_span, text)
+    return _INLINE_CODE_PATTERN.sub(lambda match: _code_span(match.group(1)), text)
 
 
 def _code_span(code: str) -> str:

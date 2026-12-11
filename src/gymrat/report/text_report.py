@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 import operator
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, assert_never
 
 from rich.cells import cell_len, set_cell_size
@@ -43,7 +44,6 @@ from gymrat.report.format import (
 )
 from gymrat.report.labels import truncate_labels
 from gymrat.report.measure_table import (
-    MeasuredRow,
     measured_cells,
     measured_header_cells,
     measured_row,
@@ -734,13 +734,10 @@ def render_measure_table(
     skeleton = plan_table_skeleton(layout, None, result.config_kinds, lambda row: row.value, label)
     widths = [skeleton.metric_width, skeleton.value_width]
 
-    def metric_cells(row: MeasuredRow) -> tuple[Text, Text]:
-        return measured_cells(skeleton, row)
-
     to_cells = build_cell_dispatcher(
         header=lambda title: measured_header_cells(title, label),
         group=lambda group_label: (group_metric_cell(group_label), ""),
-        metric=metric_cells,
+        metric=partial(measured_cells, skeleton),
     )
 
     return render_body(skeleton.body, widths, to_cells, color=color)
