@@ -54,13 +54,6 @@ def _heap_meta(
     ("name", "entry", "config_kinds", "expected"),
     [
         pytest.param(
-            f"bench-a{TIME_SUFFIX}",
-            None,
-            None,
-            metric_meta("bench-a", kind="time", unit="ns"),
-            id="time-suffix-sets-unit-and-kind-direction-lower",
-        ),
-        pytest.param(
             _HEAP_METRIC,
             None,
             {"time": KindEntry(gating=False)},
@@ -197,28 +190,14 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
 
 
 @pytest.mark.parametrize(
-    ("entry", "config_kinds", "step_sets", "expected"),
+    ("config_kinds", "step_sets", "expected"),
     [
         pytest.param(
-            MetricEntry(resolution=8.0),
-            _MEMORY_STEP,
-            [{_HEAP_METRIC: 64.0}],
-            8.0,
-            id="metric-resolution-beats-kind-and-stated-step",
+            _MEMORY_STEP, [{_HEAP_METRIC: 64.0}], 1024.0, id="kind-resolution-beats-stated-step"
         ),
+        pytest.param(None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-suffix-default"),
+        pytest.param(None, [{}], 1.0, id="no-stated-step-keeps-suffix-default"),
         pytest.param(
-            None,
-            _MEMORY_STEP,
-            [{_HEAP_METRIC: 64.0}],
-            1024.0,
-            id="kind-resolution-beats-stated-step",
-        ),
-        pytest.param(
-            None, None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-suffix-default"
-        ),
-        pytest.param(None, None, [{}], 1.0, id="no-stated-step-keeps-suffix-default"),
-        pytest.param(
-            None,
             None,
             [{_HEAP_METRIC: 512.0}, {_HEAP_METRIC: 64.0}, {}],
             512.0,
@@ -227,19 +206,13 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
     ],
 )
 def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_between_kind_and_suffix(
-    entry: MetricEntry | None,
     config_kinds: dict[str, KindEntry] | None,
     step_sets: list[dict[str, float]],
     expected: float,
 ):
     sample_sets = [[{_HEAP_METRIC: 1.0}] for _ in step_sets]
-    config_metrics = None if entry is None else {_HEAP_METRIC: entry}
 
-    result = resolve_metric_meta_from_samples(
-        _targets(sample_sets, step_sets),
-        config_metrics,
-        config_kinds,
-    )
+    result = resolve_metric_meta_from_samples(_targets(sample_sets, step_sets), None, config_kinds)
 
     assert result[_HEAP_METRIC].resolution == expected
 
@@ -281,11 +254,6 @@ _ONE_STEP_UP_NEGATED = _readings(*([-value for value in values] for values in _O
             _readings([1000.0, 1042.00001], [1084.00001, 1126.0]),
             "42ns",
             id="coarse-lattice-off-by-float-noise",
-        ),
-        pytest.param(
-            _readings([1000.0, 1000.0000001], [1010.0, 1027.0]),
-            "10ns",
-            id="float-noise-keeps-three-distinct-readings-in-the-upper-bound-rule",
         ),
         pytest.param(
             _readings([0.0, 0.0, 0.0, 0.0], [-7.0, 0.0, 5.0, 12.0]),

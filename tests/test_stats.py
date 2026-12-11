@@ -10,8 +10,8 @@ they were captured by running the statistic through
 
 import math
 import statistics
+from collections.abc import Sequence
 from itertools import combinations_with_replacement
-from unittest.mock import create_autospec
 
 import pytest
 from hypothesis import example, given, settings
@@ -19,7 +19,6 @@ from hypothesis import strategies as st
 
 from gymrat.model import Direction
 from gymrat.stats import (
-    SignFlipResult,
     combine_geomean,
     compute_half_range,
     count_nonzero_pairs,
@@ -75,7 +74,9 @@ def test_compute_half_range_when_any_floats_does_return_nan_exactly_when_non_fin
 ):
     has_non_finite = any(not math.isfinite(value) for value in values)
 
-    assert math.isnan(compute_half_range(values)) == has_non_finite
+    half_range = compute_half_range(values)
+
+    assert math.isnan(half_range) == has_non_finite
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +323,7 @@ _SIGNIFICANCE = 0.05
 _BASELINE = 100.0
 
 
-def _centered(differences: list[int]) -> list[float]:
+def _centered(differences: Sequence[float]) -> list[float]:
     walsh_averages = [(a + b) / 2 for a, b in combinations_with_replacement(differences, 2)]
     center = statistics.median(walsh_averages)
     return [d - center for d in differences]
@@ -434,16 +435,47 @@ def test_detectable_shift_when_no_shift_can_reach_significance_does_return_inf_o
     assert result == pytest.approx(expected, nan_ok=True)
 
 
-def test_detectable_shift_when_no_candidate_registers_does_fall_back_to_the_shift_where_all_share_sign(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    never_significant = create_autospec(
-        sign_flip_permutation_test, return_value=SignFlipResult(p=1.0, statistic=0.0)
-    )
-    monkeypatch.setattr("gymrat.stats.sign_flip_permutation_test", never_significant)
-    differences = [-7, 3, 1, 12, -2, 5, 9, -4]
+# Thirty differences whose candidate shifts never register under the seeded
+# permutation test, so the search falls back to the shift that gives every
+# centered difference one sign.
+_NEVER_REGISTERING_DIFFERENCES = [
+    3.281908851749556,
+    -9.360660914045472,
+    -4.8156122440198015,
+    -0.2746546384517871,
+    5.429422557124637,
+    -2.3207514946827383,
+    8.231977105725193,
+    -5.8859558894201855,
+    -7.609816145273532,
+    8.740158812768305,
+    4.391406886390153,
+    -2.874746574746786,
+    2.2368364474282254,
+    -1.9955241178058045,
+    1.5940597385048914,
+    3.2505940655518635,
+    1.3719192778833826,
+    2.7660396098246305,
+    -4.711625931912926,
+    -0.301385038363428,
+    -6.382130704902157,
+    -0.5522433924631258,
+    5.428605905677607,
+    -0.16453488609395545,
+    -5.24765597862073,
+    3.118115108933081,
+    3.993575386510815,
+    -2.5882974683360644,
+    -3.945039548890317,
+    -2.6265203782391007,
+]
+
+
+def test_detectable_shift_when_no_candidate_registers_does_fall_back_to_the_shift_where_all_share_sign():
+    differences = _NEVER_REGISTERING_DIFFERENCES
 
     shift = detectable_shift([0.0] * len(differences), differences)
 
-    centered = _centered(differences)
-    assert shift == pytest.approx(max(abs(value) for value in centered))
+    widest = max(abs(value) for value in _centered(differences))
+    assert widest < shift <= widest + 4 * math.ulp(2 * widest)

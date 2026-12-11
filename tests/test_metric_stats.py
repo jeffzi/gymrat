@@ -13,7 +13,7 @@ from gymrat.metric_stats import compute_metric_stats
         pytest.param([10.0, 20.0, 30.0], 20.0, pytest.approx(50.0), id="odd-length-sorted"),
     ],
 )
-def test_compute_metric_stats_when_given_values_does_return_the_summary_stats(
+def test_compute_metric_stats_when_given_values_does_return_the_median_with_a_spread_only_past_one_value(
     values: list[float],
     expected_median: float,
     expected_spread: object,

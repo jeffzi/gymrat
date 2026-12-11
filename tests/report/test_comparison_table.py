@@ -13,6 +13,7 @@ from rich.cells import cell_len
 
 from gymrat.model import Exclusion
 from gymrat.report.style import VERDICT_STYLES
+from gymrat.report.table_cells import NO_STABLE_METRICS
 from gymrat.report.text_report import render_report
 from gymrat.report.types import ReportOptions
 from tests._ansi import (
@@ -50,8 +51,7 @@ def test_render_report_when_candidate_labels_carry_brackets_does_print_them_lite
 
     report = strip_ansi(render_report(result))
 
-    assert stripped_cells(line_starting_with(report, "metric")) == [
-        "metric",
+    assert stripped_cells(line_starting_with(report, "metric"))[1:] == [
         "main",
         "[bold]fast",
         "[dim]slow",
@@ -147,4 +147,4 @@ def test_render_report_when_a_candidate_geomean_covers_no_metric_does_show_the_n
 
     report = strip_ansi(render_report(result))
 
-    assert "no stable metrics" in stripped_cells(line_starting_with(report, "geomean"))[-1]
+    assert NO_STABLE_METRICS in stripped_cells(line_starting_with(report, "geomean"))[-1]

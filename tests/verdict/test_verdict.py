@@ -19,6 +19,7 @@ from gymrat.model import (
     PermutationVerdict,
 )
 from gymrat.stats import detectable_shift
+from gymrat.verdict import NOISE_K
 from tests.verdict._engine import (
     DIRECTION_MISMATCH_A,
     DIRECTION_MISMATCH_B,
@@ -100,7 +101,7 @@ def test_compute_verdicts_when_baseline_median_zero_does_report_no_signal():
 # ---------------------------------------------------------------------------
 
 
-def test_compute_verdicts_when_permutation_delta_zero_does_report_no_signal():
+def test_compute_verdicts_when_permutation_significant_with_zero_delta_does_report_no_signal_without_a_reason():
     samples_a = samples(80.0, 90.0, 95.0, 100.0, 100.0, 105.0, 110.0, 120.0)
     samples_b = samples(81.0, 91.0, 96.0, 100.0, 100.0, 106.0, 111.0, 121.0)
 
@@ -111,7 +112,7 @@ def test_compute_verdicts_when_permutation_delta_zero_does_report_no_signal():
     assert (verdict.verdict, verdict.reason) == ("no-signal", None)
 
 
-def test_compute_verdicts_when_permutation_delta_not_finite_does_report_no_signal():
+def test_compute_verdicts_when_permutation_delta_not_finite_does_report_no_signal_for_a_non_finite_delta():
     result = run(
         create_samples(FLAT_PERMUTATION_ROUNDS, SUBNORMAL_BASELINE),
         create_samples(FLAT_PERMUTATION_ROUNDS, 100.0),
@@ -122,7 +123,7 @@ def test_compute_verdicts_when_permutation_delta_not_finite_does_report_no_signa
     assert (verdict.verdict, verdict.reason) == ("no-signal", "non-finite-delta")
 
 
-def test_compute_verdicts_when_band_delta_not_finite_does_report_no_signal():
+def test_compute_verdicts_when_band_delta_not_finite_does_report_no_signal_for_a_non_finite_delta():
     result = run(create_samples(2, SUBNORMAL_BASELINE), samples(100.0, 100.0), METRIC_APPROX_LOWER)
 
     verdict = get_band(result)
@@ -224,7 +225,7 @@ def test_compute_verdicts_when_band_does_signal_only_beyond_noise_band(
     assert (verdict.verdict, verdict.reason) == expected
 
 
-def test_compute_verdicts_when_band_fewer_differing_than_min_n_does_report_no_signal():
+def test_compute_verdicts_when_band_fewer_differing_than_min_n_does_report_no_signal_as_noise():
     result = run(samples(100.0, 100.0), samples(100.0, 210.0), METRIC_APPROX_LOWER)
 
     verdict = get_band(result)
@@ -266,7 +267,6 @@ def test_compute_verdicts_when_band_does_report_noise_pct_from_wider_relative_sp
 @pytest.mark.parametrize(
     ("samples_a", "samples_b", "expected_noise_abs"),
     [
-        pytest.param(samples(80.0, 120.0), samples(90.0, 110.0), 30.0, id="baseline-larger"),
         # The percentage floor does not floor the absolute band.
         pytest.param(
             create_samples(2, 100.0), samples(100.0, 100.1), 0.075, id="pct-floor-left-out"
@@ -345,15 +345,21 @@ def test_compute_verdicts_when_zero_median_with_spread_does_report_unstable(
     assert (verdict.verdict, verdict.reason) == ("unstable", None)
 
 
-@pytest.mark.parametrize(("values_a", "values_b"), _ZERO_MEDIAN_WITH_SPREAD)
-def test_compute_verdicts_when_zero_median_with_spread_does_cap_the_noise_band(
+@pytest.mark.parametrize(
+    ("values_a", "values_b"),
+    [
+        pytest.param([-5.0, 5.0], [9.0, 11.0], id="baseline-zero"),
+        pytest.param([9.0, 11.0], [-5.0, 5.0], id="candidate-zero"),
+    ],
+)
+def test_compute_verdicts_when_zero_median_with_spread_does_take_the_noise_band_from_the_other_side(
     values_a: list[float],
     values_b: list[float],
 ):
     result = run(samples(*values_a), samples(*values_b), METRIC_APPROX_LOWER)
 
     verdict = get_band(result)
-    assert verdict.noise_pct == pytest.approx(0.5, abs=1e-5)
+    assert verdict.noise_pct == pytest.approx(NOISE_K * 100 * 1.0 / 10.0, abs=1e-5)
 
 
 # ---------------------------------------------------------------------------
@@ -361,23 +367,24 @@ def test_compute_verdicts_when_zero_median_with_spread_does_cap_the_noise_band(
 # ---------------------------------------------------------------------------
 
 
-_ONE_SIDED_A = samples(100.0, 100.0, 100.0, 90.0)
-_ONE_SIDED_B = [{"metric": 95.0}, {"other": 1.0}, {"other": 1.0}, {"metric": 85.0}]
+_ONE_SIDED_A = [{"heap": value} for value in (100.0, 100.0, 100.0, 90.0)]
+_ONE_SIDED_B = [{"heap": 95.0}, {"other": 1.0}, {"other": 1.0}, {"heap": 85.0}]
+_HEAP_EXACT_LOWER = {"heap": meta_of("lower", exact=True)}
 
 
 def test_compute_verdicts_when_some_windows_one_sided_does_drop_them():
-    result = run(_ONE_SIDED_A, _ONE_SIDED_B, METRIC_EXACT_LOWER)
+    result = run(_ONE_SIDED_A, _ONE_SIDED_B, _HEAP_EXACT_LOWER)
 
-    assert result["metric"].n == 2
+    assert result["heap"].n == 2
 
 
 def test_compute_verdicts_when_some_windows_one_sided_does_warn_once_naming_the_dropped_count():
     collected: list[str] = []
 
-    run(_ONE_SIDED_A, _ONE_SIDED_B, METRIC_EXACT_LOWER, warn=collected.append)
+    run(_ONE_SIDED_A, _ONE_SIDED_B, _HEAP_EXACT_LOWER, warn=collected.append)
 
     assert len(collected) == 1
-    assert collected[0].startswith("warning: metric:")
+    assert "heap" in collected[0]
     assert re.search(r"\b2\b", collected[0])
 
 

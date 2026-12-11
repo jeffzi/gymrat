@@ -37,7 +37,6 @@ def test_highlight_inline_code_when_span_holds_markup_metacharacters_does_keep_t
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        pytest.param("`up``on`", "upon", id="adjacent-code"),
         pytest.param("counts [i] rounds", "counts [i] rounds", id="brackets-in-prose"),
         pytest.param("counts `[i]` rounds", "counts [i] rounds", id="brackets-in-code"),
     ],

@@ -35,7 +35,7 @@ def _measure_main(run: RunOptions) -> Awaitable[MeasurementResult]:
     return measure(MeasureOptions(run=run, target=TargetSpec(label=None, target="main")))
 
 
-async def test_measure_when_target_benched_does_assemble_the_result(
+async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metric_over_its_own_readings(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     install_pipeline(

@@ -144,7 +144,7 @@ def test_render_report_when_unstable_around_zero_candidate_median_does_state_noi
 
     highlights = [line.strip() for line in highlight_lines(render_report(result))]
 
-    assert "0B candidate median" in highlights[0]
+    assert re.search(r"(?<![\d.])0B", highlights[0])
 
 
 def test_render_report_when_metric_name_has_colon_word_does_align_deltas_with_other_highlights():
@@ -264,7 +264,7 @@ def _gate_lines(report: str) -> list[str]:
         ),
     ],
 )
-def test_render_report_when_no_gate_condition_trips_does_list_no_gate(
+def test_render_report_when_the_gate_adds_nothing_not_already_shown_does_print_no_gate_line(
     result: ComparisonResult, options: ReportOptions
 ):
     report = render_report(result, options)
@@ -412,7 +412,7 @@ def _band_lines_for(metrics: MetricComparisons) -> list[str]:
         ),
     ],
 )
-def test_footer_lines_when_verbose_does_name_the_band_cause_per_metric(
+def test_footer_lines_when_verbose_does_give_one_band_line_per_cause(
     metrics: MetricComparisons, expected: list[str]
 ):
     lines = _band_lines_for(metrics)

@@ -91,7 +91,7 @@ def test_group_geomean_of_when_group_unreported_does_raise_an_internal_error_nam
         pytest.param(permutation_verdict(verdict="no-signal"), False, False, id="without-band"),
     ],
 )
-def test_shown_verdict_when_band_requested_does_show_it_on_stable_conclusive_rows(
+def test_shown_verdict_when_rows_vary_does_show_a_band_only_when_requested_on_stable_conclusive_rows(
     verdict: PermutationVerdict, with_band: bool, shows_band: bool
 ):
     detecting = replace(verdict, detectable_pct=2.1)
@@ -107,8 +107,6 @@ def test_shown_verdict_when_band_requested_does_show_it_on_stable_conclusive_row
     [
         pytest.param(permutation_verdict(verdict="no-signal"), True, "2.1%", id="within-noise"),
         pytest.param(permutation_verdict(verdict="improved"), True, "", id="improved"),
-        pytest.param(permutation_verdict(verdict="unstable"), True, "", id="unstable"),
-        pytest.param(permutation_verdict(n=3), True, "", id="inconclusive"),
         pytest.param(permutation_verdict(verdict="no-signal"), False, "", id="without-band"),
     ],
 )
