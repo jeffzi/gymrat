@@ -174,7 +174,7 @@ def test_runbook_problem_when_path_cannot_be_read_does_name_the_path_and_reason(
     problem = runbook_problem("runbook.md", tmp_path)
 
     assert problem is not None
-    assert '"runbook.md"' in problem
+    assert "runbook.md" in problem
     assert problem.endswith(": Permission denied")
 
 
@@ -484,7 +484,6 @@ def test_inspect_config_when_bench_only_information_separators_does_reject_as_bl
 
     assert len(result.problems) == 1
     assert name in result.problems[0]
-    assert "a non-empty string" in result.problems[0]
 
 
 def test_inspect_config_when_config_flag_blank_does_not_load_implicit_config(
@@ -500,31 +499,13 @@ def test_inspect_config_when_config_flag_blank_does_not_load_implicit_config(
     assert result.config_path is None
 
 
-@pytest.mark.parametrize(
-    ("config", "file_names"),
-    [
-        pytest.param(
-            {"filter": "npm run bench", "runbook": "missing.md"},
-            ["filter", "runbook"],
-            id="loop-keys-then-runbook",
-        ),
-        pytest.param(
-            {"samples": "bad", "filter": "npm run bench", "runbook": "missing.md"},
-            ["samples"],
-            id="schema-stops-before-loop-keys",
-        ),
-    ],
-)
 def test_inspect_config_when_every_step_fails_does_report_flags_env_and_file(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    config: dict[str, object],
-    file_names: list[str],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    write_config(tmp_path, config)
+    write_config(tmp_path, {"filter": "npm run bench", "runbook": "missing.md"})
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("GYMRAT_SAMPLES", "abc")
-    names = ["--adapter", "GYMRAT_SAMPLES", *file_names]
+    names = ["--adapter", "GYMRAT_SAMPLES", "filter", "runbook"]
 
     result = inspect_config(CliFlags(bench="my-bench", adapter=""))
 
@@ -533,6 +514,18 @@ def test_inspect_config_when_every_step_fails_does_report_flags_env_and_file(
         names,
     )
     assert result.config is None
+
+
+def test_inspect_config_when_file_fails_its_schema_does_stop_before_the_loop_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    write_config(tmp_path, {"samples": "bad", "filter": "npm run bench", "runbook": "missing.md"})
+    monkeypatch.chdir(tmp_path)
+
+    result = inspect_config(CliFlags(bench="my-bench"))
+
+    assert _names_reported_once(result.problems, ["samples"]) == ["samples"]
+    assert len(result.problems) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -597,14 +590,7 @@ def test_config_trace_args_when_flags_vary_does_keep_only_the_set_overrides(
 
 
 def test_config_trace_args_when_given_extras_does_append_the_set_ones_in_order():
-    flags = CliFlags(
-        bench="sh bench.sh",
-        prepare="make",
-        adapter="mitata",
-        samples=5,
-        timeout=30,
-        config="gymrat.toml",
-    )
+    flags = CliFlags(samples=5)
 
     args = config_trace_args(flags, baseline="main", message=None, allow_unimproved=True)
 

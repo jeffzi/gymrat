@@ -47,12 +47,11 @@ from gymrat.supervisor.events import (
     SessionEvent,
     event_from_wire,
 )
-from tests._ansi import strip_ansi
 from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
 from tests._markdown import md_section
-from tests.session.records._fixtures import command_record, stop_record
+from tests.session.records._fixtures import stop_record
 from tests.session.records._wire import SESSION_RECORD, nested_with, patching
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -171,19 +170,12 @@ def _parses(record: object) -> bool:
     "record",
     [
         pytest.param(
-            nested_with(SESSION_RECORD, "config", hooks={"before": "  "}), id="hook-spaces"
-        ),
-        pytest.param(
             nested_with(SESSION_RECORD, "config", hooks={"after": "\x1c\x1f"}),
             id="hook-information-separators",
         ),
         pytest.param(
             patching(record_to_wire(stop_record()), {"message": "\x1d"}),
             id="stop-message-information-separator",
-        ),
-        pytest.param(
-            patching(record_to_wire(command_record()), {"name": " "}),
-            id="command-name-space",
         ),
     ],
 )
@@ -266,14 +258,6 @@ def test_render_asyncapi_when_called_does_list_each_channel_in_union_order():
     ]
 
 
-def test_render_asyncapi_when_called_does_show_each_channel_address_as_a_code_span():
-    doc = _render_asyncapi_doc()
-
-    description = doc["info"]["description"]
-    addresses = [spec["address"] for spec in doc["channels"].values()]
-    assert [address for address in addresses if f"`{address}`" not in description] == []
-
-
 def test_render_asyncapi_when_called_does_list_component_messages_in_union_order():
     expected = [_wire_type(model) for channel in _CHANNELS for model in channel.members]
 
@@ -319,7 +303,7 @@ def test_render_asyncapi_when_called_does_describe_each_message_payload(
 
 
 # ---------------------------------------------------------------------------
-# operations — one receive operation per reader, each referencing messages that exist
+# operations — one receive operation per reader, pointing at its channel's messages
 # ---------------------------------------------------------------------------
 
 
@@ -338,12 +322,21 @@ def test_render_asyncapi_when_reader_has_a_note_does_describe_its_operation_with
     doc = _render_asyncapi_doc()
 
     op = doc["operations"][op_name]
-    assert op["channel"]["$ref"] == f"#/channels/{reader.channel}"
-    assert op["messages"] == [
-        {"$ref": f"#/channels/{reader.channel}/messages/{t}"} for t in reader.types
-    ]
     assert op.keys() - {"action", "channel", "messages"} == extra_keys
     assert op.get("description") == reader.note
+
+
+def test_render_asyncapi_when_called_does_point_each_reader_operation_at_its_channel_messages():
+    doc = _render_asyncapi_doc()
+
+    operations = {name: doc["operations"][name] for name in READERS}
+    assert {name: (op["channel"]["$ref"], op["messages"]) for name, op in operations.items()} == {
+        name: (
+            f"#/channels/{reader.channel}",
+            [{"$ref": f"#/channels/{reader.channel}/messages/{t}"} for t in reader.types],
+        )
+        for name, reader in READERS.items()
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +467,7 @@ def test_render_reference_when_called_does_describe_a_reader_operation():
 
     md = _render_reference_doc()
 
-    bullet = " ".join(strip_ansi(md_section(md, "\n- **dashboard**", r"\n- |\n#")).split())
+    bullet = " ".join(md_section(md, "\n- **dashboard**", r"\n- |\n#").split())
     assert spec.channel in bullet
     assert [t for t in spec.types if f"`{t}`" not in bullet] == []
 

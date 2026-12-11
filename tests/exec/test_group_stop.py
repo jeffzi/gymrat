@@ -260,13 +260,6 @@ def roomy_terminate_grace(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(exec_mod, "TERMINATE_GRACE_S", _ROOMY_TERMINATE_GRACE_S)
 
 
-# The abort-timing test's unscaled grace and nesting depth: two levels scale the
-# grace to a quarter, which a wait one level short or unscaled would overshoot.
-_ABORT_TERMINATE_GRACE_S = 1.0
-_ABORT_NESTING_DEPTH = 2
-_ABORT_NESTED_GRACE_S = 0.25
-
-
 @pytest.mark.usefixtures("spawned_processes")
 async def test_exec_when_aborted_in_nested_run_does_wait_the_nested_grace(
     tmp_path: Path,
@@ -274,8 +267,8 @@ async def test_exec_when_aborted_in_nested_run_does_wait_the_nested_grace(
     make_opts: Callable[..., ExecOptions],
     group_wait_clock: WaitClock,
 ) -> None:
-    monkeypatch.setattr(exec_mod, "TERMINATE_GRACE_S", _ABORT_TERMINATE_GRACE_S)
-    monkeypatch.setattr(exec_mod, "NESTING_DEPTH", _ABORT_NESTING_DEPTH)
+    monkeypatch.setattr(exec_mod, "TERMINATE_GRACE_S", _BASE_GRACE_S)
+    monkeypatch.setattr(exec_mod, "NESTING_DEPTH", _NESTING_DEPTH)
     abort = asyncio.Event()
     options = make_opts(stdin="go\n", abort=abort)
     task = asyncio.create_task(run_exec(_STARTED_TERM_IGNORING_COMMAND, options))
@@ -285,7 +278,7 @@ async def test_exec_when_aborted_in_nested_run_does_wait_the_nested_grace(
         abort.set()
         await task
 
-    assert group_wait_clock.now == pytest.approx(_ABORT_NESTED_GRACE_S, abs=_GROUP_POLL_S)
+    assert group_wait_clock.now == pytest.approx(_NESTED_GRACE_S, abs=_GROUP_POLL_S)
 
 
 # ---------------------------------------------------------------------------

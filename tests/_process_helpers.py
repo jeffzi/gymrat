@@ -574,6 +574,7 @@ def fake_install(
     return install
 
 
+@dataclasses.dataclass(slots=True)
 class CleanupRegistry:
     """The termination cleanups installed through a patched seam and not yet uninstalled.
 
@@ -582,9 +583,8 @@ class CleanupRegistry:
     what is armed, and read it afterwards to see what was left behind.
     """
 
-    def __init__(self) -> None:
-        self._live: list[Callable[[], None]] = []
-        self._uninstall_counts: list[int] = []
+    _live: list[Callable[[], None]] = dataclasses.field(default_factory=list)
+    _uninstall_counts: list[int] = dataclasses.field(default_factory=list)
 
     def install(self, cleanup: Callable[[], None]) -> Callable[[], None]:
         """Record *cleanup* as armed.

@@ -1,14 +1,16 @@
 """End-to-end signal-cleanup hardening tests over real subprocesses.
 
 Each test runs the CLI out of process against a throwaway repo and a real shell
-bench, then delivers a real signal while the bench is mid-run. Together they pin
-the guarantees that must outlive an interrupted run:
+bench, then delivers a real signal while the run is under way: mid-bench, or
+during the worktree sweep once the bench has finished. Together they pin the
+guarantees that must outlive an interrupted run:
 
 - no bench process — nor a grandchild it spawned — survives the CLI,
 - the terminal status line is cleared on a TTY and left untouched off one,
-- every worktree is swept, even when a second signal lands during cleanup,
+- every worktree is swept, and a second signal during that sweep stops it
+  after the removal in flight,
 - a signal that lands during the normal sweep never starts a second sweep,
-- and still reports the worktree that sweep had failed to remove.
+- a signal after the normal sweep left a worktree behind names that worktree.
 
 The whole module is POSIX-only: it relies on real signals, ``sh`` bench scripts,
 and process-group tree-kill. Every test that spawns a real tree registers its

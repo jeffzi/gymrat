@@ -11,6 +11,7 @@ from collections.abc import Buffer, Callable, Iterator
 from pathlib import Path
 from types import FrameType
 from typing import NoReturn, override
+from unittest.mock import create_autospec
 
 import pytest
 from rich.console import Console
@@ -565,12 +566,11 @@ def test_deferring_termination_signals_when_signal_arrives_while_overlapping_def
 @pytest.fixture
 def exploding_mask(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make every ``pthread_sigmask`` call in the signals module raise ``OSError``."""
-
-    def explode(*args: object, **kwargs: object) -> None:
-        message = "mask failed"
-        raise OSError(message)
-
-    monkeypatch.setattr(signals, "pthread_sigmask", explode)
+    monkeypatch.setattr(
+        signals,
+        "pthread_sigmask",
+        create_autospec(signal.pthread_sigmask, side_effect=OSError("mask failed")),
+    )
 
 
 @needs_signal_masking
@@ -728,7 +728,7 @@ def test_leaves_deferred_signal_behind():
         pytest.param(_DEFERRED_SIGNAL_POLLUTER, id="after-a-deferred-signal"),
     ],
 )
-def test_signal_state_when_earlier_test_left_state_behind_does_start_next_test_empty(
+def test_signal_state_when_earlier_test_left_a_handled_or_deferred_signal_behind_does_reset_it_for_the_next_test(
     tmp_path: Path, polluter: str
 ):
     source = _INNER_LEAKED_STATE_TESTS.format(polluter=polluter)
