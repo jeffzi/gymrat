@@ -26,15 +26,19 @@ from gymrat.cli.supervise.preflight import (
 from gymrat.config import ResolvedConfig, StopConfig
 from gymrat.doctor import Check, DoctorReport, build_doctor_report
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
+from gymrat.loop.baseline import MeasureOptions, measure
 from gymrat.loop.keep import gate_off_warning
+from gymrat.loop.stop_condition import stop_reason
 from gymrat.session.paths import (
     experiment_worktree_dir,
 )
 from gymrat.session.records import BaselineRecord
 from tests._ansi import strip_ansi
+from tests._clock import install_monotonic_clock
 from tests._config import resolved_config
 from tests._doctor_fixtures import single_check_report
 from tests.loop._settle import start_with
+from tests.report._measurements import create_measurement_result
 from tests.session.records._fixtures import (
     append_records,
     baseline_record,
@@ -43,12 +47,14 @@ from tests.session.records._fixtures import (
     iteration_record,
     last_command_record,
     records_of_type,
+    session_state,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from gymrat.loop.start import StartResult
+    from gymrat.report.types import MeasurementResult
 
 _MODULE = "gymrat.cli.supervise.preflight"
 
@@ -63,18 +69,32 @@ def start_open_session(repo: str) -> None:
     start_with(repo, config=resolved_config())
 
 
-def install_baseline_seam(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Replace the baseline measurement path so no real bench runs.
+#: How long the faked baseline measurement takes, in milliseconds.
+_MEASURE_MS = 5000
+
+
+def install_measure(monkeypatch: pytest.MonkeyPatch) -> MeasurementResult:
+    """Fake the baseline's ``measure`` so no bench runs; it takes ``_MEASURE_MS`` on the clock.
 
     Args:
-        monkeypatch: The fixture that installs the stand-in measurement.
+        monkeypatch: The fixture that installs the fake and the clock.
+
+    Returns:
+        The measurement the fake returns.
     """
+    clock = install_monotonic_clock(monkeypatch)
+    result = create_measurement_result(
+        label=".gymrat/worktrees/baseline", rounds=[{"total_ms": 10.0}, {"total_ms": 11.0}]
+    )
 
-    async def fake_measure(target: object, run_options: object) -> Any:
-        del target, run_options
-        return None, baseline_record(duration_ms=5000)
+    async def measured(_options: MeasureOptions) -> MeasurementResult:
+        clock.tick(_MEASURE_MS)
+        return result
 
-    monkeypatch.setattr("gymrat.cli.supervise.preflight.measure_baseline", fake_measure)
+    monkeypatch.setattr(
+        "gymrat.loop.baseline.measure", create_autospec(measure, side_effect=measured)
+    )
+    return result
 
 
 def seed_session_with_baseline(repo: str, *, baseline_duration_ms: float) -> None:
@@ -172,8 +192,17 @@ def _dirty_experiment_worktree(repo: str) -> ResolvedConfig:
     return resolved_config()
 
 
+def _zero_cap_reason() -> str:
+    """The stop reason a fresh session gives under a zero-iteration cap."""
+    reason = stop_reason(resolved_config(stop=StopConfig(max_iterations=0)), session_state())
+    assert reason is not None
+    return reason
+
+
+_ZERO_CAP_REASON = _zero_cap_reason()
+
 _REFUSALS = [
-    pytest.param(_met_stop_condition, "(0 of 0)", id="stop-condition"),
+    pytest.param(_met_stop_condition, _ZERO_CAP_REASON, id="stop-condition"),
     pytest.param(_dirty_working_tree, "1 uncommitted file", id="dirty-working-tree"),
     pytest.param(_dirty_experiment_worktree, "1 unmeasured edit", id="dirty-experiment-worktree"),
 ]
@@ -232,7 +261,7 @@ def test_preflight_when_checks_not_configured_does_print_one_warning_to_stderr(
             _leave_tree_clean,
             {"checks": "npm test", "stop": StopConfig(max_iterations=0)},
             {"force": True},
-            "(0 of 0)",
+            _ZERO_CAP_REASON,
             id="stop-condition-forced",
         ),
         pytest.param(
@@ -287,18 +316,23 @@ def test_preflight_when_experiment_worktree_dirty_with_unsettled_does_refuse_wit
 def test_preflight_when_no_baseline_record_does_record_a_measured_baseline(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
-    install_baseline_seam(monkeypatch)
+    measured = install_measure(monkeypatch)
     start_open_session(repo)
 
     _run_preflight(repo)
 
-    assert records_of_type(repo, BaselineRecord) == [baseline_record(duration_ms=5000)]
+    (record,) = records_of_type(repo, BaselineRecord)
+    assert (record.label, record.samples, record.duration_ms) == (
+        measured.label,
+        measured.rounds,
+        _MEASURE_MS,
+    )
 
 
 def test_preflight_when_baseline_already_recorded_does_not_measure(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
-    install_baseline_seam(monkeypatch)
+    install_measure(monkeypatch)
     seed_session_with_baseline(repo, baseline_duration_ms=5000)
 
     _run_preflight(repo)

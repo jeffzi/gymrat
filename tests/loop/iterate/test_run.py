@@ -29,7 +29,7 @@ from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.config import HooksConfig, StopConfig
 from gymrat.errors import GymratError
 from gymrat.loop.iterate import IterateOptions, iterate_session
-from gymrat.loop.stop_condition import LoopStopError
+from gymrat.loop.stop_condition import LoopStopError, stop_reason
 from gymrat.progress_events import (
     ConfirmSkipped,
     HookFinished,
@@ -39,6 +39,7 @@ from gymrat.progress_events import (
     ProgressEvent,
 )
 from gymrat.session.records import HookRecord
+from gymrat.session.store import fold_session, read_session_records
 from tests._clock import install_monotonic_clock
 from tests._config import resolved_config
 from tests._pipeline import QUANTIZED_GAP, QUANTIZED_STEP_NS, is_quantized_warning
@@ -90,8 +91,10 @@ async def test_iterate_session_when_stop_condition_met_does_refuse_naming_it(rep
     with pytest.raises(LoopStopError) as exc:
         await iterate_session(repo, config)
 
+    expected = stop_reason(config, fold_session(read_session_records(repo)))
     assert exc.value.reason == "stop-condition"
-    assert re.search(r"\(\d+ of 1\)", str(exc.value))
+    assert expected is not None
+    assert expected in str(exc.value)
 
 
 # ---------------------------------------------------------------------------

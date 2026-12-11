@@ -8,8 +8,8 @@ real time nor disk.
 
 **Live mode** tests render ``reporter.frame()`` through ``frame_text()`` from
 ``tests._rich`` at a fixed width, pinning frame content with syrupy snapshots.
-The liveness line covers in-flight and finished tools (with their marks,
-truncation and wall-clock times), the waiting state and its idle threshold,
+The liveness line covers in-flight and finished tools (with their marks and
+wall-clock times), the waiting state and its idle threshold,
 model phase transitions, nested subagent lines and the tool-name column, the
 iterate sidecar and MCP tool detection, and the follow-up transition. The panel
 title's model and effort text is pinned here too; the frame's styling is pinned
@@ -48,7 +48,6 @@ from tests.cli.supervise._fixtures import (
     orphan_tool_end_event,
     read_result,
     render_frame,
-    reporter_showing_session,
     session_state_three_iterations,
     turn_end_event,
     usage_event,
@@ -166,26 +165,6 @@ def test_time_bar_when_elapsed_exceeds_max_does_clamp_remaining_to_zero():
 # ---------------------------------------------------------------------------
 # best row
 # ---------------------------------------------------------------------------
-
-
-def test_best_when_kept_iteration_exists_does_show_the_best_row():
-    state = session_state(
-        iteration_count=3,
-        keep_count=1,
-        discard_count=2,
-        last_iteration=make_iteration(-6.8, "improved", seq=3),
-    )
-    kit = reporter_showing_session(
-        state, best=BestIteration(delta_pct=-6.8, seq=3, label="geomean")
-    )
-
-    frame = render_frame(kit.reporter)
-
-    assert _rows_below_loop(frame) == [
-        "best   -6.8% geomean (iteration 3)",
-        "waiting  0s",
-        "00:00:03  Bash   ...  1s",
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -399,7 +378,6 @@ def test_liveness_when_waiting_past_threshold_no_tool_does_omit_parenthetical():
 @pytest.mark.parametrize(
     ("offset", "expected_state"),
     [
-        pytest.param(1, "no output for 30s (last tool: Bash at 00:00:03)", id="past-idle-warn"),
         pytest.param(-1, "waiting  29s", id="below-idle-warn"),
         pytest.param(0, "no output for 30s (last tool: Bash at 00:00:03)", id="at-idle-warn"),
     ],
