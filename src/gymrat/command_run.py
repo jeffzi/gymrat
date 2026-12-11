@@ -92,15 +92,29 @@ def _resolve_exit(  # noqa: PLR0911 -- flat branch per exception type, each an e
     if isinstance(caught, typer.Exit):
         if caught.exit_code == 0:
             return 0, trace.reason
-        if caught.exit_code == GATE_EXIT_CODE:
-            return GATE_EXIT_CODE, trace.reason
-        return TOOL_FAILURE_EXIT_CODE, trace.reason or "error"
+        return _failed_exit(trace, caught.exit_code)
+
+    if isinstance(caught, SystemExit):
+        # Python exits 0 for a missing code and 1 for a non-integer one (it
+        # prints that one instead), so the record follows the process status.
+        code = caught.code
+        if code is None or code == 0:
+            return 0, None
+        return _failed_exit(trace, code if isinstance(code, int) else 1)
 
     if isinstance(caught, GymratError):
         gym_reason: CommandReason = caught.reason or "error"
         return TOOL_FAILURE_EXIT_CODE, gym_reason
 
     return TOOL_FAILURE_EXIT_CODE, "error"
+
+
+def _failed_exit(trace: CommandTrace, code: int) -> tuple[Literal[1, 2], CommandReason]:
+    """Map a non-zero process exit code to its record pair, which always carries a reason."""
+    reason: CommandReason = trace.reason or "error"
+    if code == GATE_EXIT_CODE:
+        return GATE_EXIT_CODE, reason
+    return TOOL_FAILURE_EXIT_CODE, reason
 
 
 async def with_repo_lock[T](

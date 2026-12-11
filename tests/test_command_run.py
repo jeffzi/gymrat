@@ -263,6 +263,32 @@ async def _exit_three_body(trace: CommandTrace) -> str:
     raise typer.Exit(code=3)
 
 
+async def _exit_one_body(trace: CommandTrace) -> str:
+    raise typer.Exit(code=1)
+
+
+async def _system_exit_one_with_reason_body(trace: CommandTrace) -> str:
+    trace.reason = "fail-on"
+    raise SystemExit(1)
+
+
+async def _system_exit_none_body(trace: CommandTrace) -> str:
+    raise SystemExit
+
+
+async def _system_exit_message_body(trace: CommandTrace) -> str:
+    msg = "fatal"
+    raise SystemExit(msg)
+
+
+async def _system_exit_three_body(trace: CommandTrace) -> str:
+    raise SystemExit(3)
+
+
+async def _system_exit_zero_body(trace: CommandTrace) -> str:
+    raise SystemExit(0)
+
+
 async def _gymrat_error_with_reason_body(trace: CommandTrace) -> str:
     msg = "boom"
     raise GymratError(msg, reason="no-session")
@@ -290,11 +316,24 @@ async def _unexpected_error_body(trace: CommandTrace) -> str:
             id="loop-stop-with-reason",
         ),
         pytest.param(_exit_with_reason_body, typer.Exit, (1, "fail-on"), id="exit-1"),
+        pytest.param(_exit_one_body, typer.Exit, (1, "error"), id="exit-1-no-reason"),
         pytest.param(_exit_zero_body, typer.Exit, (0, None), id="exit-0"),
         pytest.param(
             _exit_three_with_reason_body, typer.Exit, (2, "fail-on"), id="exit-3-with-reason"
         ),
         pytest.param(_exit_three_body, typer.Exit, (2, "error"), id="exit-3-no-reason"),
+        pytest.param(
+            _system_exit_one_with_reason_body,
+            SystemExit,
+            (1, "fail-on"),
+            id="system-exit-1-with-reason",
+        ),
+        pytest.param(_system_exit_none_body, SystemExit, (0, None), id="system-exit-none"),
+        pytest.param(_system_exit_zero_body, SystemExit, (0, None), id="system-exit-0"),
+        pytest.param(
+            _system_exit_message_body, SystemExit, (1, "error"), id="system-exit-non-integer"
+        ),
+        pytest.param(_system_exit_three_body, SystemExit, (2, "error"), id="system-exit-3"),
         pytest.param(
             _gymrat_error_with_reason_body,
             GymratError,
