@@ -18,8 +18,11 @@ time-left line is pinned in ``tests/cli/test_budget_report.py``.
 """
 
 import contextlib
+import errno
 import io
+import itertools
 import json
+import os
 import shlex
 import signal
 import subprocess
@@ -33,12 +36,14 @@ import pytest
 from typer.testing import CliRunner
 
 from gymrat.cli.app import app
+from gymrat.progress_events import ProgressEvent
 from gymrat.session.paths import experiment_worktree_dir
+from gymrat.session.progress_file import SidecarWriter
 from gymrat.session.records import (
     KeepRecord,
 )
 from gymrat.utils import is_tty
-from tests._ansi import SGR_RE, strip_ansi
+from tests._ansi import SGR_RE, strip_ansi, warning_lines
 from tests._cli import no_color_env
 from tests._git import status_of
 from tests._platform import needs_posix_shell, needs_posix_signals
@@ -66,6 +71,7 @@ from tests.loop._settle import (
     settling_record_of,
     unimproved,
 )
+from tests.loop.iterate._fixtures import install_improved_samples, write_iterate_session
 from tests.session._budget import install_budget_with_ten_minutes_left
 from tests.session.records._fixtures import (
     last_command_record,
@@ -303,6 +309,37 @@ def test_keep_command_when_no_checks_and_stderr_a_terminal_does_color_the_warnin
     assert "no checks command is configured" in strip_ansi(result.stderr)
     hint = result.stderr.splitlines()[1]
     assert SGR_RE.search(hint)
+
+
+# ---------------------------------------------------------------------------
+# the iterate command — a progress-file write that keeps failing
+# ---------------------------------------------------------------------------
+
+
+class _DeniedSidecar:
+    """A stand-in progress sidecar writer denied access to a fresh temporary file per event."""
+
+    def __init__(self, repo: str) -> None:
+        self._temp_paths = (f"{repo}/.progress.{n}.tmp" for n in itertools.count())
+
+    def __call__(self, _event: ProgressEvent) -> None:
+        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), next(self._temp_paths))
+
+
+def test_iterate_command_when_progress_write_fails_alike_on_fresh_temp_files_does_warn_once(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    write_iterate_session(repo)
+    install_improved_samples(monkeypatch, repo)
+    monkeypatch.setattr(
+        "gymrat.cli.commands.loop.SidecarWriter",
+        create_autospec(SidecarWriter, return_value=_DeniedSidecar(repo)),
+    )
+
+    result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
+
+    reason = os.strerror(errno.EACCES)
+    assert len([line for line in warning_lines(result.stderr) if reason in line]) == 1
 
 
 # ---------------------------------------------------------------------------

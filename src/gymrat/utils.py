@@ -784,6 +784,18 @@ def write_text_atomic(path: Path, text: str) -> None:
 # about the target, so creation falls back to writing it directly.
 _HARD_LINKS_REFUSED = frozenset({errno.EPERM, errno.ENOTSUP, errno.ENOSYS})
 
+# What Windows returns from CreateHardLink on a volume without hard links
+# (exFAT). CPython maps it to EINVAL, which other causes share, so the Windows
+# code itself is what marks the refusal.
+_ERROR_INVALID_FUNCTION = 1
+
+
+def _refuses_hard_links(error: OSError) -> bool:
+    if error.errno in _HARD_LINKS_REFUSED:
+        return True
+    # winerror exists only on Windows builds of CPython.
+    return sys.platform == "win32" and getattr(error, "winerror", None) == _ERROR_INVALID_FUNCTION
+
 
 def create_text_atomic(path: Path, text: str) -> None:
     """Create *path* holding *text*, encoded as UTF-8, unless something is already there.
@@ -813,7 +825,7 @@ def create_text_atomic(path: Path, text: str) -> None:
     try:
         os.link(tmp_path, path)
     except OSError as error:
-        if error.errno not in _HARD_LINKS_REFUSED:
+        if not _refuses_hard_links(error):
             raise
     else:
         return
