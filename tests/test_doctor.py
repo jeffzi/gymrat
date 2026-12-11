@@ -17,10 +17,12 @@ The text renderer is pinned by one golden per named scenario (glyphs, hint
 and multi-line indentation, caveat note, summary counts).
 """
 
+import errno
+import os
 import re
 import shutil
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -47,6 +49,8 @@ from gymrat.session.paths import repository_lookup_error
 from tests._config import benchless_config as _config
 from tests._doctor_fixtures import doctor_report, environment_info
 from tests._git import refuse_git_lookups
+from tests._mode_bits import needs_mode_bits
+from tests._platform import needs_posix_shell
 from tests.adapters._inputs import unknown_adapter_error
 from tests.config._toml import write_raw
 
@@ -330,6 +334,14 @@ def test_build_bench_section_when_adapter_unknown_does_fail_only_the_adapter_che
         pytest.param("npx tsx bench.ts", "/usr/bin/npx", "npx", "ok", id="executable-found"),
         pytest.param("node bench.js", None, "node", "warn", id="executable-missing"),
         pytest.param("VAR=1 make test", "/usr/bin/x", "make", "ok", id="env-var-prefix"),
+        pytest.param(
+            "'my bench' --fast",
+            "/usr/bin/x",
+            "my bench is available",
+            "ok",
+            id="single-quoted-name",
+            marks=needs_posix_shell,
+        ),
     ],
 )
 def test_build_bench_section_when_bench_starts_with_an_executable_does_check_it_on_path(
@@ -359,6 +371,7 @@ def test_build_bench_section_when_bench_starts_with_an_executable_does_check_it_
         pytest.param("~/bin/bench.sh", id="home-shorthand"),
         pytest.param("$HOME/bin/bench.sh --fast", id="variable-expansion"),
         pytest.param("`pwd`/bench.sh", id="command-substitution"),
+        pytest.param("make build\nmake bench", id="multi-line"),
     ],
 )
 def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable_check(
@@ -369,6 +382,30 @@ def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable
     section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=".")
 
     assert _names_and_statuses(section) == [("adapter", "ok"), ("bench", "ok")]
+
+
+@pytest.mark.parametrize(
+    ("bench", "executable"),
+    [
+        pytest.param(r"C:\tools\bench.exe --fast", r"C:\tools\bench.exe", id="windows-path"),
+        pytest.param(
+            r'"C:\Program Files\bench.exe" --fast',
+            r"C:\Program Files\bench.exe",
+            id="quoted-windows-path",
+        ),
+    ],
+)
+def test_build_bench_section_when_win32_bench_starts_with_a_windows_path_does_check_that_path(
+    bench: str, executable: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _stub_which(monkeypatch, None)
+    monkeypatch.setattr(sys, "platform", "win32")
+    # A POSIX host knows only `/` as a separator; win32 also splits paths on `\`.
+    monkeypatch.setattr(os, "altsep", "\\")
+
+    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
+
+    assert _find(section, "executable").detail == f"{executable} was not found"
 
 
 # ---------------------------------------------------------------------------
@@ -467,6 +504,28 @@ def test_build_doctor_report_when_skill_path_checked_does_report_installed_only_
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
     assert _check(report, "Workflow", "skill file").status == status
+
+
+@pytest.fixture
+def unsearchable_skill_directory(tmp_path: Path) -> Iterator[Path]:
+    """The skill file's directory with its search bit stripped, restored at teardown."""
+    directory = (tmp_path / SKILL_RELATIVE_PATH).parent
+    directory.mkdir(parents=True)
+    directory.chmod(0o000)
+    yield directory
+    directory.chmod(0o755)
+
+
+@needs_mode_bits
+@pytest.mark.usefixtures("unsearchable_skill_directory")
+def test_build_doctor_report_when_skill_path_unreadable_does_warn_naming_the_reason(
+    tmp_path: Path,
+):
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    check = _check(report, "Workflow", "skill file")
+    assert check.status == "warn"
+    assert os.strerror(errno.EACCES) in check.detail
 
 
 def test_build_doctor_report_when_runbook_unset_does_hint_adding_the_key_to_the_config_file(
