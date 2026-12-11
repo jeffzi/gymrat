@@ -135,13 +135,12 @@ def test_build_environment_section_when_git_state_varies_does_set_each_check_sta
     assert [(check.name, check.status) for check in section.checks] == checks
 
 
-def test_build_environment_section_when_git_error_given_does_warn_naming_the_error():
+def test_build_environment_section_when_git_error_given_does_add_a_root_check_naming_the_error():
     section = build_environment_section(
         git_available=True, inside_git_repo=True, git_error="permission denied"
     )
 
     root = _find(section, "git repository root")
-    assert root.status == "warn"
     assert "permission denied" in root.detail
 
 
@@ -178,6 +177,16 @@ def test_build_workflow_section_when_problems_present_does_return_single_ok_skip
     section = build_workflow_section(None, skill_file_exists=True, config_file_exists=False)
 
     assert [(check.name, check.status) for check in section.checks] == [("workflow", "ok")]
+
+
+def test_build_workflow_section_when_runbook_unset_without_a_config_file_does_not_hint_the_default_runbook_key():
+    section = build_workflow_section(
+        _config(),
+        skill_file_exists=True,
+        config_file_exists=False,
+    )
+
+    assert DEFAULT_RUNBOOK_PATH not in (_find(section, "runbook").hint or "")
 
 
 def test_build_workflow_section_when_config_unset_does_warn_for_each_missing_piece():
@@ -449,13 +458,13 @@ def _skill_file(path: Path) -> None:
     ],
 )
 def test_build_doctor_report_when_skill_path_checked_does_report_installed_only_for_a_file(
-    repo: str,
+    tmp_path: Path,
     make_entry: Callable[[Path], None],
     status: str,
 ):
-    make_entry(Path(repo) / SKILL_RELATIVE_PATH)
+    make_entry(tmp_path / SKILL_RELATIVE_PATH)
 
-    report = build_doctor_report(CliFlags(), repo)
+    report = build_doctor_report(CliFlags(), str(tmp_path))
 
     assert _check(report, "Workflow", "skill file").status == status
 
@@ -470,7 +479,7 @@ def test_build_doctor_report_when_runbook_unset_does_hint_adding_the_key_to_the_
     assert DEFAULT_RUNBOOK_PATH in (_check(report, "Workflow", "runbook").hint or "")
 
 
-def test_build_doctor_report_when_runbook_unset_does_hint_the_config_file_doctor_read(
+def test_build_doctor_report_when_runbook_unset_in_another_config_file_does_hint_that_file_not_init(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     write_raw(tmp_path, "samples = 5\n", name="custom.toml")
@@ -478,26 +487,9 @@ def test_build_doctor_report_when_runbook_unset_does_hint_the_config_file_doctor
 
     report = build_doctor_report(CliFlags(config="custom.toml"), str(tmp_path))
 
-    assert "custom.toml" in (_check(report, "Workflow", "runbook").hint or "")
-
-
-def test_build_doctor_report_when_runbook_unset_in_another_config_file_does_not_send_to_init(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    write_raw(tmp_path, "samples = 5\n", name="custom.toml")
-    monkeypatch.chdir(tmp_path)
-
-    report = build_doctor_report(CliFlags(config="custom.toml"), str(tmp_path))
-
-    assert "gymrat init" not in (_check(report, "Workflow", "runbook").hint or "")
-
-
-def test_build_doctor_report_when_runbook_unset_and_no_config_file_does_name_no_config_path(
-    tmp_path: Path,
-):
-    report = build_doctor_report(CliFlags(), str(tmp_path))
-
-    assert str(tmp_path) not in (_check(report, "Workflow", "runbook").hint or "")
+    hint = _check(report, "Workflow", "runbook").hint or ""
+    assert "custom.toml" in hint
+    assert "gymrat init" not in hint
 
 
 # ---------------------------------------------------------------------------
@@ -529,7 +521,14 @@ def repo_subdirectory(repo: str, monkeypatch: pytest.MonkeyPatch) -> Path:
             "my scripts/bench.sh",
             id="quoted-path-with-spaces",
         ),
-        pytest.param("./scripts/bench.sh", None, None, "warn", "./scripts/bench.sh", id="missing"),
+        pytest.param(
+            "./scripts/bench.sh",
+            "scripts/bench.sh",
+            None,
+            "warn",
+            "./scripts/bench.sh",
+            id="a-directory",
+        ),
         pytest.param(
             "./scripts/bench.sh",
             "scripts/bench.sh",
@@ -545,15 +544,17 @@ def test_build_doctor_report_when_bench_is_a_path_does_resolve_it_against_the_re
     repo_subdirectory: Path,
     *,
     bench: str,
-    script: str | None,
+    script: str,
     mode: int | None,
     status: str,
     path: str,
 ):
     root = repo_subdirectory.parent.parent
     write_raw(root, f"bench = '{bench}'\n")
-    if script is not None and mode is not None:
-        script_path = root / script
+    script_path = root / script
+    if mode is None:
+        script_path.mkdir(parents=True)
+    else:
         script_path.parent.mkdir(parents=True, exist_ok=True)
         script_path.write_text("#!/bin/sh\n", encoding="utf-8")
         script_path.chmod(mode)

@@ -2,8 +2,8 @@
 
 These drive the assembled app through :class:`typer.testing.CliRunner` with the
 report builder replaced by a one-check report; both renderers run for real. They
-cover the exit-code contract and the JSON path. Color precedence is pinned on
-``status`` in ``test_app`` and in ``tests/cli/test_console.py``.
+cover the exit-code contract and the JSON path. Color precedence is pinned by the
+``stderr_console`` and ``apply_command_flags`` tests in ``tests/cli/test_console.py``.
 """
 
 import json
