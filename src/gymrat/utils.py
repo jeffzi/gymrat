@@ -42,7 +42,8 @@ MS_PER_SECOND = 1000
 """Milliseconds in one second; shared conversion factor, declared once."""
 NS_PER_MS = 1_000_000
 """Nanoseconds in one millisecond; shared conversion factor, declared once."""
-_MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
+MS_PER_MINUTE = SECONDS_PER_MINUTE * MS_PER_SECOND
+"""Milliseconds in one minute; shared conversion factor, declared once."""
 _MINUTES_PER_HOUR = 60
 
 ENDPOINT_ENV = "OTEL_EXPORTER_OTLP_ENDPOINT"
@@ -942,7 +943,7 @@ def floored_clock_tiers(ms: float) -> tuple[int, int, int]:
 
 def minutes_to_ms(minutes: float) -> int:
     """Convert minutes to milliseconds, truncating toward zero via ``int()``."""
-    return int(minutes * _MS_PER_MINUTE)
+    return int(minutes * MS_PER_MINUTE)
 
 
 def format_duration(ms: float) -> str:

@@ -50,8 +50,7 @@ from gymrat.session.store import (
 )
 from gymrat.session.workspace import dirty_file_count
 from gymrat.utils import (
-    MS_PER_SECOND,
-    SECONDS_PER_MINUTE,
+    MS_PER_MINUTE,
     minutes_to_ms,
     pluralize,
     warn_to_stderr,
@@ -205,7 +204,7 @@ async def _baseline_step(
 
 
 def _ms_to_minutes(ms: float) -> float:
-    return ms / (SECONDS_PER_MINUTE * MS_PER_SECOND)
+    return ms / MS_PER_MINUTE
 
 
 def _check_feasibility(root: str, *, max_minutes: float, force: bool) -> None:

@@ -66,14 +66,8 @@ if TYPE_CHECKING:
 EXIT_LOCK_POLL_MS = 1000
 """How often the sequence re-probes a repository lock it is waiting out."""
 
-_SKIP_TEXT = "exit sequence skipped: gymrat is still running (PID {pid})"
-
-_CAP_NOTE = " — expected after a cap trip: the agent's last command outlives the cap"
-
-_FAILED_TEXT = "exit sequence failed: {message}"
-
 _CAP_ENDS = frozenset(get_args(CapType))
-"""The run endings whose skip line closes on :data:`_CAP_NOTE`.
+"""The run endings whose skip line closes on a note that a cap trip expects the skip.
 
 A cap cuts the agent off mid-command, so the command it was running is expected to outlive it and
 hold the lock on the way out.
@@ -140,8 +134,15 @@ class ExitPhase:
 def _skip_step(lock_path: str, ended_by: EndedBy) -> ExitStep:
     """The single step a sequence that never got the lock reports."""
     holder = read_holder(lock_path)
-    text = _SKIP_TEXT.format(pid="unknown" if holder is None else holder.pid)
-    return ExitStep(kind="skipped", text=text + (_CAP_NOTE if ended_by in _CAP_ENDS else ""))
+    pid = "unknown" if holder is None else holder.pid
+    note = (
+        " — expected after a cap trip: the agent's last command outlives the cap"
+        if ended_by in _CAP_ENDS
+        else ""
+    )
+    return ExitStep(
+        kind="skipped", text=f"exit sequence skipped: gymrat is still running (PID {pid}){note}"
+    )
 
 
 async def _held_past_wait(
@@ -273,7 +274,7 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
         with contextlib.suppress(Exception):
             log(
                 FollowUpEvent(
-                    at=utils.now_ns(), action="ended", reason=_FAILED_TEXT.format(message=message)
+                    at=utils.now_ns(), action="ended", reason=f"exit sequence failed: {message}"
                 )
             )
         return ExitReport(steps=tuple(steps), error=message)

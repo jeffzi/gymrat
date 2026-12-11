@@ -423,14 +423,15 @@ def _append_meta_field(text: Text, label: str, value: str) -> None:
 def _build_title(state: ReporterState) -> Text:
     title = Text()
     title.append("supervise", style=STYLE_LABEL)
-    if state.session_id:
-        _append_meta_field(title, "session", state.session_id)
-    if state.branch:
-        _append_meta_field(title, "branch", state.branch)
-    if state.model:
-        _append_meta_field(title, "model", state.model)
-    if state.effort:
-        _append_meta_field(title, "effort", state.effort)
+    fields = (
+        ("session", state.session_id),
+        ("branch", state.branch),
+        ("model", state.model),
+        ("effort", state.effort),
+    )
+    for label, value in fields:
+        if value:
+            _append_meta_field(title, label, value)
     return title
 
 

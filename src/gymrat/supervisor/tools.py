@@ -28,8 +28,6 @@ _ExecFn = Callable[[Sequence[str], ExecOptions], Awaitable[ExecResult | ExecTime
 # gymrat emits its JSON document on success and on a stop gate.
 _DOCUMENT_EXIT_CODES = frozenset({0, GATE_EXIT_CODE})
 
-_JSON_FORMAT_ARGS = ("--format", "json")
-
 
 def _result(text: str, *, is_error: bool) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": text}], "is_error": is_error}
@@ -114,7 +112,7 @@ class ToolHost:
         self._busy = True
         # The agent reads the child's error text, so it must stay plain. The flag
         # beats an inherited FORCE_COLOR, which outranks the NO_COLOR set below.
-        argv = [*_GYMRAT_ARGV, "--no-color", cmd, *_JSON_FORMAT_ARGS, *args]
+        argv = [*_GYMRAT_ARGV, "--no-color", cmd, "--format", "json", *args]
         try:
             # The origin marks the run as one the agent made through a tool, so the
             # child can tell it apart from a command a person typed.
