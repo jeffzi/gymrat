@@ -49,6 +49,20 @@ def test_highlight_inline_code_when_span_holds_markup_metacharacters_does_keep_t
     assert render_plain(styled) == "Metric [i] counts."
 
 
+@pytest.mark.parametrize(
+    "span",
+    [
+        pytest.param("a\\[b", id="backslash-before-bracket"),
+        pytest.param("a\\\\", id="ends-in-two-backslashes"),
+        pytest.param("a\\[bold]", id="backslash-before-tag"),
+    ],
+)
+def test_highlight_inline_code_when_span_holds_backslashes_does_render_them_exactly(span: str):
+    styled = highlight_inline_code(f"run `{span}` now")
+
+    assert render_plain(styled) == f"run {span} now"
+
+
 # ---------------------------------------------------------------------------
 # format_hint
 # ---------------------------------------------------------------------------
@@ -64,6 +78,21 @@ def test_highlight_inline_code_when_span_holds_markup_metacharacters_does_keep_t
 def test_format_hint_when_given_text_does_render_code_spans_as_literal_text(
     text: str, expected: str
 ):
+    assert render_plain(format_hint(text)) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param("run a\\[b now", "run a\\[b now", id="prose-backslash-before-bracket"),
+        pytest.param("run a\\\\", "run a\\\\", id="prose-ends-in-two-backslashes"),
+        pytest.param("run a\\[bold] now", "run a\\[bold] now", id="prose-backslash-before-tag"),
+        pytest.param("run `a\\[b` now", "run a\\[b now", id="code-backslash-before-bracket"),
+        pytest.param("run `a\\\\` now", "run a\\\\ now", id="code-ends-in-two-backslashes"),
+        pytest.param("run `a\\[bold]` now", "run a\\[bold] now", id="code-backslash-before-tag"),
+    ],
+)
+def test_format_hint_when_text_holds_backslashes_does_render_them_exactly(text: str, expected: str):
     assert render_plain(format_hint(text)) == expected
 
 

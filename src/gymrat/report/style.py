@@ -22,7 +22,6 @@ import re
 from typing import TYPE_CHECKING, Literal
 
 from rich.console import Console
-from rich.markup import escape
 
 from gymrat.utils import color_from_env
 
@@ -96,6 +95,12 @@ def _escape_span_text(match: re.Match[str]) -> str:
     return f"{backslashes}{backslashes}\\{rest}"
 
 
+def _escape_exact(text: str) -> str:
+    # Valid only where a tag directly follows the text, as it does in every
+    # caller: the trailing backslash run is doubled for that tag.
+    return _SPAN_ESCAPE_PATTERN.sub(_escape_span_text, text)
+
+
 def markup(text: str, style: str) -> str:
     r"""Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
 
@@ -113,7 +118,7 @@ def markup(text: str, style: str) -> str:
     Returns:
         The text wrapped in rich-markup style tags.
     """
-    return f"[{style}]{_SPAN_ESCAPE_PATTERN.sub(_escape_span_text, text)}[/]"
+    return f"[{style}]{_escape_exact(text)}[/]"
 
 
 def join_header_parts(parts: Sequence[str]) -> str:
@@ -129,9 +134,9 @@ def highlight_inline_code(text: str) -> str:
     :func:`render_lines` decide how to present them. Each span is styled
     independently, and text with no backtick pair comes back unchanged.
 
-    The code content is passed through :func:`rich.markup.escape` so that
-    markup-significant characters in a command or path render literally rather
-    than being parsed as further markup.
+    The code content renders exactly as written, as :func:`markup` renders its
+    text: markup-significant characters and backslashes in a command or path
+    come out literally rather than being parsed as further markup.
 
     Args:
         text: Prose that may contain backtick-wrapped inline code spans.
@@ -144,7 +149,7 @@ def highlight_inline_code(text: str) -> str:
 
 
 def _code_span(code: str) -> str:
-    return f"[blue]{escape(code)}[/blue]"
+    return f"[blue]{_escape_exact(code)}[/blue]"
 
 
 def format_hint(text: str) -> str:
@@ -168,7 +173,7 @@ def format_hint(text: str) -> str:
     """
     # Splitting on a pattern with one capture group alternates prose and code.
     parts = [
-        _code_span(piece) if index % 2 else escape(piece)
+        _code_span(piece) if index % 2 else _escape_exact(piece)
         for index, piece in enumerate(_INLINE_CODE_PATTERN.split(text))
     ]
     return f"[dim]{''.join(parts)}[/dim]"
