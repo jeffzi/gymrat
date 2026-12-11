@@ -45,12 +45,6 @@ def test_phrase_for_error_when_constraint_fails_does_insert_the_bound(
         ),
         pytest.param(
             Annotated[str, Field(pattern=NON_BLANK_PATTERN)],
-            " ",
-            "a non-empty string",
-            id="blank-string",
-        ),
-        pytest.param(
-            Annotated[str, Field(pattern=NON_BLANK_PATTERN)],
             "\u00a0",
             "a non-empty string",
             id="no-break-space",

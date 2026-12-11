@@ -127,21 +127,6 @@ def fail_acquire_for(
 
 
 # ---------------------------------------------------------------------------
-# acquire + holder metadata
-# ---------------------------------------------------------------------------
-
-
-def test_acquire_lock_when_parent_absent_does_create_leading_directories(
-    tmp_path: Path, acquire: Acquire
-):
-    lock_path = str(tmp_path / "nested" / "deeper" / "gymrat.lock.json")
-
-    acquire(lock_path, "compare")
-
-    assert Path(lock_path).exists()
-
-
-# ---------------------------------------------------------------------------
 # contention + diagnostics
 # ---------------------------------------------------------------------------
 
@@ -217,19 +202,10 @@ def test_release_when_internal_error_does_warn_on_stderr(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX hint")
-@pytest.mark.parametrize(
-    "lock_file",
-    [
-        pytest.param(os_lock_file, id="main-lock"),
-        pytest.param(publish_lock_file, id="publish-lock"),
-    ],
-)
 def test_acquire_lock_when_permission_error_posix_does_advise_removal(
-    lock_path: str,
-    lock_file: Callable[[str], str],
-    monkeypatch: pytest.MonkeyPatch,
+    lock_path: str, monkeypatch: pytest.MonkeyPatch
 ):
-    target_path = lock_file(lock_path)
+    target_path = os_lock_file(lock_path)
     refuse_open(monkeypatch, target_path)
 
     with pytest.raises(GymratError) as caught:

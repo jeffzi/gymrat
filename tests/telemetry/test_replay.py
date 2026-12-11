@@ -144,7 +144,7 @@ def test_replay_session_when_usage_update_in_supervisor_does_set_cost_usd(
 # ---------------------------------------------------------------------------
 
 
-def test_replay_session_when_command_record_present_does_create_command_span(
+def test_replay_session_when_command_record_present_does_span_the_command_duration_ending_at_the_record(
     log_paths: tuple[str, str],
 ):
     session_log, sup_log = log_paths
@@ -353,7 +353,7 @@ def _write_invalid_launch(sup_log: str) -> None:
         pytest.param(_write_invalid_launch, id="a-launch-of-this-session-that-fails-to-parse"),
     ],
 )
-def test_replay_session_when_supervisor_log_cannot_be_read_does_skip_it_with_a_warning(
+def test_replay_session_when_supervisor_log_unusable_does_skip_its_run_spans_with_one_warning(
     *,
     log_paths: tuple[str, str],
     capsys: pytest.CaptureFixture[str],

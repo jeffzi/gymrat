@@ -230,7 +230,7 @@ def test_setup_tracing_when_tracing_active_does_hand_the_prompt_the_run_span_tra
     assert traced_prompt.traceparent == session_traceparent(SESSION, run_span_key(launch.at))
 
 
-def test_setup_tracing_when_resumed_does_parent_the_run_span_on_the_existing_session_span():
+def test_setup_tracing_when_resumed_does_finish_only_a_run_span_parented_on_the_existing_session_span():
     launch = make_launch(session_id=SESSION)
 
     with memory_tracing(SESSION) as exporter:

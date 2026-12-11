@@ -285,7 +285,8 @@ async def test_supervise_when_driver_settles_on_end_at_turn_boundary_does_leave_
     driver = WrapDriver(create_mock_driver(_SPEND_CAP_AT_SETTLE.script(root)))
 
     await _supervise_boundary_case(root, driver, _SPEND_CAP_AT_SETTLE, supervisor_clock)
-    # Outlast the grace period, so a grace timer left armed would still be running.
+    # Let the run's cancelled tasks finish unwinding, so only a task the run
+    # leaked is left.
     await asyncio.sleep(0.15)
 
     assert asyncio.all_tasks() == {asyncio.current_task()}

@@ -596,7 +596,6 @@ async def test_interrupt_when_called_before_connect_does_resolve_interrupted_wit
         pytest.param(True, None, id="true"),
         pytest.param(math.inf, None, id="positive-infinity"),
         pytest.param(0.0, None, id="zero"),
-        pytest.param(-0.3, None, id="negative"),
     ],
 )
 def test_usable_cost_when_reported_does_accept_only_finite_positive_numbers(

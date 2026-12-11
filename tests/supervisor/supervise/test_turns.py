@@ -143,20 +143,11 @@ async def test_supervise_when_lock_file_held_does_wait_until_released(root: str)
         result = await run_supervised(root, driver, observer=watch, is_lock_held=None)
 
     assert result.ended_by == "session"
+    assert watch.actions() == ["waiting", "replied"]
 
 
-@pytest.mark.parametrize(
-    ("waits_before_release", "actions", "calls"),
-    [
-        pytest.param(1, ["waiting", "replied", "ended"], ["send", "end"], id="freed-during-settle"),
-    ],
-)
 async def test_supervise_when_turn_end_arrives_while_waiting_on_the_lock_does_follow_up_once(
     root: str,
-    *,
-    waits_before_release: int,
-    actions: list[str],
-    calls: list[str],
 ):
     # The stop record lands well after the release, so a
     # superseded lock poll left pending would follow up a second time in between,
@@ -165,7 +156,7 @@ async def test_supervise_when_turn_end_arrives_while_waiting_on_the_lock_does_fo
     watch = FollowUpWatch()
 
     async def release_lock() -> None:
-        await watch.until(lambda seen: seen.count("waiting") == waits_before_release)
+        await watch.until(lambda seen: seen.count("waiting") == 1)
         await lock.release()
         await watch.until(lambda seen: "replied" in seen or "ended" in seen)
 
@@ -187,8 +178,8 @@ async def test_supervise_when_turn_end_arrives_while_waiting_on_the_lock_does_fo
     await asyncio.sleep(0.05)
 
     assert result.ended_by == "session"
-    assert watch.actions() == actions
-    assert driver_calls(driver.sessions[0]) == calls
+    assert watch.actions() == ["waiting", "replied", "ended"]
+    assert driver_calls(driver.sessions[0]) == ["send", "end"]
     assert asyncio.all_tasks() == {asyncio.current_task()}
 
 

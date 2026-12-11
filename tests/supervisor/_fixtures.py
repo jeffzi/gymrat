@@ -1017,7 +1017,7 @@ async def run_supervised(
 
     The event log and the repository lock file sit beside ``root``; the
     session's caps come from the keywords, and the launch event carries the
-    same wall-clock and spend caps unless ``launch`` says otherwise.
+    same wall-clock and spend caps.
 
     Args:
         root: The repository the session runs in.

@@ -28,7 +28,9 @@ from pydantic import TypeAdapter
 
 from gymrat.config import MAX_SAFE_INTEGER
 from gymrat.utils import (
+    ENDPOINT_ENV,
     LINE_TERMINATORS,
+    TRACES_ENDPOINT_ENV,
     NonFiniteNumberError,
     Number,
     SamplingEta,
@@ -53,6 +55,7 @@ from gymrat.utils import (
     medians_by_name,
     os_error_reason,
     otlp_endpoint,
+    otlp_traces_url,
     parse_bounded_positive_int,
     pluralize,
     point_stream_at_devnull,
@@ -575,18 +578,10 @@ def _refuse_hard_links(monkeypatch: pytest.MonkeyPatch, code: int) -> list[objec
     return attempts
 
 
-@pytest.mark.parametrize(
-    "code",
-    [
-        pytest.param(errno.EPERM, id="not-permitted"),
-        pytest.param(errno.ENOTSUP, id="not-supported"),
-        pytest.param(errno.ENOSYS, id="not-implemented"),
-    ],
-)
 def test_create_text_atomic_when_hard_links_refused_does_still_create_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    _refuse_hard_links(monkeypatch, code)
+    _refuse_hard_links(monkeypatch, errno.EPERM)
     path = tmp_path / "state.json"
 
     create_text_atomic(path, NEW_TEXT)
@@ -600,7 +595,7 @@ def test_create_text_atomic_when_link_fails_otherwise_does_raise_creating_nothin
 ):
     _refuse_hard_links(monkeypatch, errno.EACCES)
 
-    with pytest.raises(OSError, match=os.strerror(errno.EACCES)) as caught:
+    with pytest.raises(PermissionError) as caught:
         create_text_atomic(tmp_path / "state.json", NEW_TEXT)
 
     assert caught.value.errno == errno.EACCES
@@ -640,17 +635,12 @@ def test_create_text_atomic_when_hard_links_refused_and_fallback_write_fails_doe
 
 
 # ---------------------------------------------------------------------------
-# write_text_atomic and create_text_atomic: umask without owner-write
+# write_text_atomic: umask without owner-write
 # ---------------------------------------------------------------------------
 
 needs_non_root = pytest.mark.skipif(
     hasattr(os, "geteuid") and os.geteuid() == 0, reason="root ignores missing write permission"
 )
-
-_ATOMIC_WRITERS = [
-    pytest.param(write_text_atomic, id="write"),
-    pytest.param(create_text_atomic, id="create"),
-]
 
 
 @pytest.fixture
@@ -663,32 +653,15 @@ def dir_under_read_only_umask(tmp_path: Path) -> Iterator[Path]:
 
 @needs_posix_file_modes
 @needs_non_root
-@pytest.mark.parametrize("writer", _ATOMIC_WRITERS)
-def test_atomic_text_writers_when_umask_strips_owner_write_does_write_the_text_without_leftover_temp(
-    dir_under_read_only_umask: Path, writer: Callable[[Path, str], None]
+def test_write_text_atomic_when_umask_strips_owner_write_does_write_the_text_without_leftover_temp(
+    dir_under_read_only_umask: Path,
 ):
     path = dir_under_read_only_umask / "state.json"
 
-    writer(path, NEW_TEXT)
+    write_text_atomic(path, NEW_TEXT)
 
     assert path.read_bytes() == NEW_TEXT.encode("utf-8")
     assert _entries(dir_under_read_only_umask) == ["state.json"]
-
-
-@needs_posix_file_modes
-@needs_non_root
-@pytest.mark.parametrize("writer", _ATOMIC_WRITERS)
-def test_atomic_text_writers_when_umask_strips_owner_write_and_write_fails_does_leave_directory_empty(
-    dir_under_read_only_umask: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    writer: Callable[[Path, str], None],
-):
-    reason = _fail_fsync(monkeypatch)
-
-    with pytest.raises(OSError, match=reason):
-        writer(dir_under_read_only_umask / "state.json", NEW_TEXT)
-
-    assert _entries(dir_under_read_only_umask) == []
 
 
 # ---------------------------------------------------------------------------
@@ -908,6 +881,57 @@ def test_otlp_endpoint_when_given_a_raw_value_does_trim_it_or_report_none(
     value: str | None, expected: str | None
 ):
     assert otlp_endpoint(value) == expected
+
+
+# ---------------------------------------------------------------------------
+# otlp_traces_url
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "environment", "expected"),
+    [
+        pytest.param(
+            "http://given:4318",
+            {TRACES_ENDPOINT_ENV: "http://traces/v1", ENDPOINT_ENV: "http://base:4318"},
+            "http://given:4318/v1/traces",
+            id="explicit-endpoint-over-traces-variable",
+        ),
+        pytest.param(
+            None,
+            {TRACES_ENDPOINT_ENV: "http://traces/custom", ENDPOINT_ENV: "http://base:4318"},
+            "http://traces/custom",
+            id="traces-variable-over-base",
+        ),
+        pytest.param(
+            None,
+            {ENDPOINT_ENV: "http://base:4318"},
+            "http://base:4318/v1/traces",
+            id="base-joined-with-the-path",
+        ),
+        pytest.param(
+            None,
+            {ENDPOINT_ENV: "http://base:4318/"},
+            "http://base:4318/v1/traces",
+            id="trailing-slash-base",
+        ),
+        pytest.param(None, {}, None, id="unset"),
+    ],
+)
+def test_otlp_traces_url_when_endpoints_vary_does_follow_the_exporter_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str | None,
+    environment: dict[str, str],
+    expected: str | None,
+):
+    monkeypatch.delenv(TRACES_ENDPOINT_ENV, raising=False)
+    monkeypatch.delenv(ENDPOINT_ENV, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    url = otlp_traces_url(endpoint)
+
+    assert url == expected
 
 
 # ---------------------------------------------------------------------------

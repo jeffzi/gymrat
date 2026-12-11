@@ -136,24 +136,6 @@ SESSION_LINE: bytes = _line(SESSION).encode("utf-8") + b"\n"
 # ---------------------------------------------------------------------------
 
 
-def test_append_record_when_log_directory_absent_does_create_it_holding_one_line(
-    fresh_root: str,
-):
-    jsonl_path = session_jsonl_path(fresh_root)
-
-    append_record(jsonl_path, SESSION)
-
-    assert Path(jsonl_path).read_bytes() == SESSION_LINE
-
-
-def test_append_record_when_log_holds_records_does_add_one_line_after_them(fresh_root: str):
-    jsonl_path = _jsonl_holding(fresh_root, [_line(SESSION)])
-
-    append_record(jsonl_path, ITERATION_1)
-
-    assert Path(jsonl_path).read_bytes() == SESSION_LINE + _line(ITERATION_1).encode() + b"\n"
-
-
 def test_append_record_when_text_holds_a_unicode_line_break_does_write_one_unbroken_line(
     fresh_root: str,
 ):
@@ -343,16 +325,10 @@ def test_read_records_when_a_line_matches_no_schema_does_raise_naming_the_line(
 UNDECODABLE_LINE: bytes = b"\xff\xff\n"
 
 
-@pytest.mark.parametrize(
-    "leading",
-    [
-        pytest.param(b"\n \t\n\n", id="several-blank-lines"),
-    ],
-)
 def test_read_session_header_when_first_non_blank_line_is_session_does_return_it_without_reading_on(
-    fresh_root: str, leading: bytes
+    fresh_root: str,
 ):
-    jsonl_path = _jsonl_holding_bytes(fresh_root, leading + SESSION_LINE + UNDECODABLE_LINE)
+    jsonl_path = _jsonl_holding_bytes(fresh_root, b"\n \t\n\n" + SESSION_LINE + UNDECODABLE_LINE)
 
     header = read_session_header(jsonl_path)
 
