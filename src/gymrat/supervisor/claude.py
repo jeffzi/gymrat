@@ -18,7 +18,8 @@ SDK's own dataclasses.
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable, Mapping
+import uuid
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Protocol
@@ -301,11 +302,11 @@ class ClaudeClient(Protocol):
         """Establish the session with the agent backend."""
         ...
 
-    async def query(self, prompt: str) -> None:
-        """Send the kickoff prompt that starts the agent's work.
+    async def query(self, prompt: str | AsyncIterable[dict[str, object]]) -> None:
+        """Send a prompt to the agent.
 
         Args:
-            prompt: The initial prompt text to send.
+            prompt: The kickoff text, or a stream of SDK user-message dicts.
         """
         ...
 
@@ -407,6 +408,40 @@ async def _disconnect_quietly(client: ClaudeClient, warn: utils.WarnSink) -> Non
 # ---------------------------------------------------------------------------
 
 
+def _user_message(text: str, message_id: str) -> dict[str, object]:
+    """An SDK user message carrying ``text``, stamped with ``message_id`` for result matching."""
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": text},
+        "parent_tool_use_id": None,
+        "uuid": message_id,
+    }
+
+
+async def _single_message(message: dict[str, object]) -> AsyncIterator[dict[str, object]]:
+    yield message
+
+
+def _user_message_ids(message: "ResultMessage") -> tuple[str, ...]:
+    """The ids of the user messages a result's turn took in.
+
+    Older CLIs and some results report only the id of the message that
+    started the turn, so that one stands in when the full list is missing.
+
+    Args:
+        message: The result closing the turn.
+
+    Returns:
+        The ids in the order the turn took the messages in; empty when the
+        result names none.
+    """
+    if message.user_message_uuids is not None:
+        return tuple(message.user_message_uuids)
+    if message.user_message_uuid is not None:
+        return (message.user_message_uuid,)
+    return ()
+
+
 class _ClaudeSession:
     """Runs one SDK session as a task; ``outcome`` settles when the stream ends.
 
@@ -464,17 +499,20 @@ class _ClaudeSession:
             self._awaiting_interrupted_result = self._turn_open
             await self._client.interrupt()
 
-    async def send(self, text: str) -> None:
+    async def send(self, text: str) -> str:
+        # A fresh id per message: the CLI can skip a message whose id it has seen.
+        message_id = str(uuid.uuid4())
         if self._stopped is not None or self._result_outcome is not None or self._client is None:
-            return
+            return message_id
         self._turn_open = True
         try:
-            await self._client.query(text)
+            await self._client.query(_single_message(_user_message(text, message_id)))
         except Exception as err:  # noqa: BLE001 - query failure settles the session as error
             self._stopped = SessionOutcome(
                 reason="error", cost_usd=self._cost_usd, message=str(err)
             )
             await self._disconnect()
+        return message_id
 
     async def end(self) -> None:
         if self._stopped is not None or self._result_outcome is not None:
@@ -656,6 +694,7 @@ class _ClaudeSession:
                     else "injected"
                 ),
                 budget_exhausted=budget_exhausted,
+                user_message_ids=_user_message_ids(message),
             )
         )
         self._turn_end_count += 1

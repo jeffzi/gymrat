@@ -22,6 +22,7 @@ import pytest
 from claude_agent_sdk import (
     HookMatcher,
     McpSdkServerConfig,
+    ResultMessage,
     ServerToolResultBlock,
     ServerToolUseBlock,
     SystemMessage,
@@ -58,6 +59,7 @@ from tests.supervisor._fixtures import (
     abort_on_first_usage_update,
     assistant,
     collecting_observer,
+    end_and_settle,
     events_of,
     make_prompt,
     result_message,
@@ -67,6 +69,7 @@ from tests.supervisor._fixtures import (
     run_with_messages,
     settled_outcome,
     start_claude_session,
+    start_past_turns,
     wait_for_event_or_task,
 )
 
@@ -527,6 +530,49 @@ async def test_start_when_compact_boundary_arrives_does_emit_a_compaction_event(
     await run_outcome(FiniteClient([system_message(subtype="compact_boundary")]), probe.observer)
 
     assert len(events_of(probe.events, CompactionEvent)) == 1
+
+
+# ---------------------------------------------------------------------------
+# user-message ids — stamped on each sent message, reported on each turn end
+# ---------------------------------------------------------------------------
+
+
+async def test_send_when_called_does_stamp_each_message_with_the_distinct_id_it_returns():
+    client = FakeClient([result_message(total_cost_usd=0.01)])
+    session, _ = await start_past_turns(client, turns=1)
+
+    message_ids = [await session.send("first"), await session.send("second")]
+    await end_and_settle(session)
+
+    assert len(set(message_ids)) == 2
+    assert [
+        (message["uuid"], message["message"]["content"]) for message in client.query_messages
+    ] == [
+        (message_ids[0], "first"),
+        (message_ids[1], "second"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        pytest.param(
+            result_message(user_message_uuid="msg-2", user_message_uuids=["msg-1", "msg-2"]),
+            ("msg-1", "msg-2"),
+            id="every-id-listed",
+        ),
+        pytest.param(
+            result_message(user_message_uuid="msg-1"), ("msg-1",), id="only-the-starting-id"
+        ),
+        pytest.param(result_message(), (), id="no-ids"),
+    ],
+)
+async def test_start_when_result_names_user_messages_does_carry_their_ids_on_the_turn_end(
+    result: ResultMessage, expected: tuple[str, ...]
+):
+    events = await run_with_messages([result])
+
+    assert [turn_end.user_message_ids for turn_end in events_of(events, TurnEndEvent)] == [expected]
 
 
 # ---------------------------------------------------------------------------

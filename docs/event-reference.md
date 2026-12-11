@@ -407,6 +407,7 @@ Emitted when the agent finishes a conversational turn.
 | `cost_usd` | number | required | Cumulative session cost in US dollars when the turn ended. |
 | `origin` | `"agent"` \| `"injected"` | required | Whether the turn was agent-generated or injected by the supervisor. |
 | `budget_exhausted` | boolean | required | Whether the turn exhausted the remaining budget. |
+| `user_message_ids` | array of string | optional | Ids of the supervisor messages the turn took in, in order. A reply sent while an injected turn runs can be answered inside it, so an injected turn listing the outstanding reply's id answers that reply. |
 
 ### `follow_up`
 

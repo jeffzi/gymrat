@@ -546,6 +546,15 @@
           "description": "Event type discriminator.",
           "title": "Type",
           "type": "string"
+        },
+        "user_message_ids": {
+          "default": [],
+          "description": "Ids of the supervisor messages the turn took in, in order. A reply sent while an injected turn runs can be answered inside it, so an injected turn listing the outstanding reply's id answers that reply.",
+          "items": {
+            "type": "string"
+          },
+          "title": "User Message Ids",
+          "type": "array"
         }
       },
       "required": [
