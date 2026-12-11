@@ -42,51 +42,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and mark any overrun stream as truncated.
 - Stop the quantized-readings warning from firing on finely spaced readings that repeat, and correct
   the `resolution` it advises.
-- Trace commands when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, and keep the records another
-  command appends out of a command's trace span.
-- Export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let `gymrat export --endpoint`
-  override it, fail the export when spans are dropped, and nest each command under the span it ran
-  under live.
+- Trace commands and export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let
+  `gymrat export --endpoint` override it, and keep another command's records out of a command's
+  trace span.
+- Fail `gymrat export` when it drops spans, nest each exported command under the span it ran under
+  live, and warn about corrupt supervisor-log lines instead of skipping them, ignoring a torn last
+  line.
 - Refuse `iterate` once the supervised deadline has passed, and refuse `iterate` and `probe` typed in
   a shell for as long as `supervise` holds its lock.
-- Report an oversized integer in `mitata` or `tinybench` output as an adapter error instead of
-  crashing.
+- Report an oversized integer in `mitata` output as an adapter error instead of crashing.
 - Let a termination signal end a hung git read or worktree creation, and report a worktree removal
   or prune it interrupts instead of losing it.
-- Copy working-tree renames in `gymrat sync`, and refuse a git path outside the worktree instead of
-  writing or removing a file elsewhere on disk.
+- Copy working-tree renames in `gymrat sync`, refuse a sync that would undo a rename staged in the
+  experiment worktree, and refuse a git path outside the worktree instead of touching a file
+  elsewhere on disk.
 - Write files atomically under a umask that strips owner-write and on filesystems without hard
   links, exFAT on Windows included, instead of failing.
 - Print small times and unitless values with three significant figures, so a median below 1 no
   longer reads 0.
-- Refuse `gymrat init` when a file sits where one of its directories belongs, and keep a file that
-  appears while it runs instead of overwriting it.
-- Drop `null` defaults the published log schemas' own property types reject.
+- Refuse `gymrat init` when a file sits where one of its directories belongs, keep a file that
+  appears while it runs, accept a symlinked config, and write a `gymrat.toml` that loads back
+  whatever characters the bench command holds.
+- Make the published log schemas reject every record gymrat's own readers reject, and drop the
+  `null` defaults their own property types reject.
 - Exit with git's own error from `measure`, `compare` and `probe` when git cannot resolve the
   repository, instead of silently dropping the budget trailer and over-budget warning.
-- Keep a failed `start`'s new workspace and session log instead of restoring the closed session's
-  log over them, and warn when removing a stale session worktree fails.
+- Keep a failed `gymrat start`'s new workspace and session log, remove its session branch and
+  worktrees when a signal interrupts it, exiting with 128 plus the signal number, and warn when
+  removing a stale session worktree fails.
 - End a single-kind comparison with no gating metrics on that kind's geometric mean, instead of
   reporting no stable metrics.
-- Warn about corrupt supervisor-log lines in `gymrat export` instead of skipping them silently, and
-  ignore a torn last line.
 - Report failed cleanup and shutdown steps as warnings.
-- Reject in the published log schemas every record gymrat's own readers reject.
 - Keep a metric name exact when a space or a line separator precedes `=` in a `METRIC` line.
 - Check the bench executable in `gymrat doctor` the way the shell runs it, quoted Windows paths
   included.
-- Write a `gymrat.toml` that loads back when the bench command holds an emoji or a DEL character,
-  and accept an existing config that is a symlink.
-- Refuse a `gymrat sync` that would undo a rename staged in the experiment worktree.
 - Keep medians and detectable changes finite for readings near the largest float.
-- Record a command's real exit code in the session log when stderr closes or it exits through
-  `SystemExit(0)`.
+- Record a command's real exit code in the session log when its stderr closes or it exits early
+  with status 0.
 - Resolve a relative `--config` or `GYMRAT_CONFIG` path the same way for every command, including
   those the supervised agent runs.
 - Return the baseline worktree to the last kept commit when `discard` follows an interrupted `keep`.
-- Remove the session branch and worktrees when a signal interrupts `gymrat start`, and exit with 128
-  plus the signal number.
-- Stop a termination signal that arrives as a deferral opens from hanging gymrat on Python 3.14.
+- Stop gymrat from hanging on Python 3.14 when a termination signal arrives just as it starts
+  holding signals back for a step that must finish.
 - Count an interrupted turn's cost in `supervise`'s spend, and stop `supervise` idling until the
   wall-clock cap when the agent answers a reply inside a background-task turn.
 
@@ -435,14 +432,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Report a metric-by-metric table with verdicts and a geometric-mean row per kind in `compare`.
-- Report each metric's median and spread, grouped by kind, in `measure`.
+- Render a comparison report with a metric-by-metric table of verdicts and a geometric-mean row
+  per kind.
+- Render a single revision's report with each metric's median and spread, grouped by kind.
 - Include a verdict summary and a highlights block calling out the metrics that moved most.
-- Report the kind and threshold from `--fail-on` when tripped, and show leftover worktrees in a
-  closing footer.
-- Add `--format json` to `compare` and `measure` for machine-readable output.
+- Report the kind and threshold of a tripped gate, and show leftover worktrees in a closing footer.
+- Render each report as JSON for machine-readable output.
 - Honor `FORCE_COLOR` and `NO_COLOR` in reports.
-- Report each loop iteration's verdict and outcome.
+- Render each optimization-loop iteration's verdict and outcome.
 
 ## [0.6.0] - 2026-08-23
 
