@@ -294,7 +294,7 @@ def test_inspect_config_when_cwd_inside_git_repo_does_find_config_at_repo_root(
     assert result.config.checks == "repo-checks"
 
 
-def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_runbook_from_it(
+def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_runbook_beside_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     config_dir = tmp_path / "settings"
@@ -308,7 +308,7 @@ def test_inspect_config_when_config_flag_names_file_in_other_dir_does_resolve_ru
     result = inspect_config(CliFlags(config="settings/gymrat.toml"))
 
     assert result.config is not None
-    assert result.config.runbook == str(Path("docs") / "RUNBOOK.md")
+    assert result.config.runbook == str(tmp_path / "docs" / "RUNBOOK.md")
 
 
 # ---------------------------------------------------------------------------
@@ -366,6 +366,43 @@ def test_inspect_config_when_config_source_names_missing_path_does_report_naming
     assert result.config_path == str(missing_path)
     assert len(result.problems) == 1
     assert str(missing_path) in result.problems[0]
+
+
+def test_inspect_config_when_relative_config_path_crosses_a_symlink_does_keep_the_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    write_config(real_dir, {"bench": "a-bench"})
+    (tmp_path / "linked").symlink_to(real_dir, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+
+    result = inspect_config(CliFlags(config="linked/gymrat.toml"))
+
+    assert result.config_path == str(tmp_path / "linked" / "gymrat.toml")
+
+
+@pytest.mark.parametrize(
+    "name_config",
+    [
+        pytest.param(_name_config_by_flag, id="flag"),
+        pytest.param(_name_config_by_env_var, id="env-var"),
+    ],
+)
+def test_inspect_config_when_config_source_names_relative_path_does_resolve_it_to_absolute(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name_config: Callable[[pytest.MonkeyPatch, str], CliFlags],
+):
+    config_dir = tmp_path / "settings"
+    config_dir.mkdir()
+    write_config(config_dir, {"bench": "a-bench"})
+    monkeypatch.chdir(tmp_path)
+    flags = name_config(monkeypatch, "settings/gymrat.toml")
+
+    result = inspect_config(flags)
+
+    assert result.config_path == str(config_dir / "gymrat.toml")
 
 
 def test_inspect_config_when_target_value_with_geomean_primary_does_report(

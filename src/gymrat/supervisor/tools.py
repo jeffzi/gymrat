@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from gymrat.agent_env import COMMAND_ORIGIN_ENV, TOOL_ORIGIN
+from gymrat.config import absolute_config_env
 from gymrat.errors import GATE_EXIT_CODE, TOOL_FAILURE_EXIT_CODE
 from gymrat.exec import ExecOptions, ExecResult, ExecTimeoutError, exec_argv
 from gymrat.supervisor.tool_names import ITERATE_TOOL_NAME, MCP_SERVER, PROBE_TOOL_NAME
@@ -120,6 +121,7 @@ class ToolHost:
                 **os.environ,
                 "NO_COLOR": "1",
                 COMMAND_ORIGIN_ENV: TOOL_ORIGIN,
+                **absolute_config_env(),
                 **self._extra_env,
             }
             exec_options = ExecOptions(cwd=self._root, abort=self._abort, env=env)

@@ -92,6 +92,22 @@ async def test_probe_when_run_does_hand_the_child_the_supervisor_environment(
     assert opts.env.get("GYMRAT_TEST_INHERITED") == "banana"
 
 
+async def test_probe_when_config_env_var_is_relative_does_hand_the_child_its_absolute_path(
+    tmp_path: pathlib.Path, fake_exec: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launch_dir = tmp_path / "packages"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    monkeypatch.setenv("GYMRAT_CONFIG", "gymrat.toml")
+    host = ToolHost(root=str(tmp_path), abort=asyncio.Event(), extra_env={}, _exec_fn=fake_exec)
+
+    await host.probe({})
+
+    opts: ExecOptions = fake_exec.call_args[0][1]
+    assert opts.env is not None
+    assert opts.env.get("GYMRAT_CONFIG") == str(launch_dir / "gymrat.toml")
+
+
 # ---------------------------------------------------------------------------
 # result mapping
 # ---------------------------------------------------------------------------

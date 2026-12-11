@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from gymrat import utils
 from gymrat.agent_env import TRACEPARENT_ENV
+from gymrat.config import absolute_config_env
 from gymrat.supervisor.driver import (
     Driver,
     DriverSession,
@@ -369,10 +370,12 @@ def _build_options(prompt: SessionPrompt) -> dict[str, object]:
     # both the default and max tool-use timeout variables. Automatically moving
     # a command to the background is disabled (empty string) because it would
     # otherwise detach a long `gymrat` command into the background, where the
-    # agent can no longer observe its output or exit status.
+    # agent can no longer observe its output or exit status. The agent's shell
+    # runs in ``prompt.cwd``, so the gymrat it runs gets the config path absolute.
     timeout_ms = str(prompt.command_timeout_ms)
     options["env"] = {
         **_traceparent_env(prompt.traceparent),
+        **absolute_config_env(),
         "CLAUDE_CODE_DEFAULT_TOOL_USE_TIMEOUT_MS": timeout_ms,
         "CLAUDE_CODE_MAX_TOOL_USE_TIMEOUT_MS": timeout_ms,
         "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS": "",

@@ -77,6 +77,33 @@ is accepted or rejected no matter which one it arrives through.
 """
 
 
+CONFIG_ENV = "GYMRAT_CONFIG"
+"""The environment variable that names an explicit config file, like ``--config``."""
+
+
+def absolute_config_env() -> dict[str, str]:
+    """Return the inherited :data:`CONFIG_ENV` entry made absolute against the cwd.
+
+    A child gymrat process may start in another working directory than this one,
+    so a relative path it inherits would name a different file. Passing the
+    absolute path keeps the child on the config this process loads.
+
+    Returns:
+        A one-entry mapping holding the absolute path, or an empty one when the
+        variable is unset or blank: a blank value is left for the child to
+        inherit as is, so it reports the same problem this process does.
+    """
+    raw = os.environ.get(CONFIG_ENV)
+    if raw is None or is_blank(raw):
+        return {}
+    return {CONFIG_ENV: _absolute_lexical(raw)}
+
+
+def _absolute_lexical(path: str) -> str:
+    # Lexical, not resolved, so the path keeps the symlinks the user named.
+    return os.path.normpath(Path(path).absolute())
+
+
 def _env_problem(env_var: str, phrase: str, raw: str) -> str:
     return f"Invalid value for {env_var}: {expected_got(phrase, raw)}"
 
@@ -704,10 +731,10 @@ def _resolve_config_source(
             :func:`find_implicit_base` when ``None``.
 
     Returns:
-        A ``(config_path, config_file, problems)`` triple: the resolved path
-        (``None`` when no file applies), the parsed config (``None`` on fatal
-        read/parse failure, an empty ``ConfigFile`` when the config source is
-        blank), and any problems found.
+        A ``(config_path, config_file, problems)`` triple: the resolved path,
+        absolute for an explicit one (``None`` when no file applies), the
+        parsed config (``None`` on fatal read/parse failure, an empty
+        ``ConfigFile`` when the config source is blank), and any problems found.
 
     Raises:
         GymratError: When the implicit lookup runs and git declines to answer
@@ -716,7 +743,7 @@ def _resolve_config_source(
     explicit_config = flags.config
     if explicit_config is None:
         env_problems: list[str] = []
-        explicit_config = _env_string("GYMRAT_CONFIG", env_problems)
+        explicit_config = _env_string(CONFIG_ENV, env_problems)
         if env_problems:
             return None, ConfigFile(), env_problems
     elif is_blank(explicit_config):
@@ -726,7 +753,9 @@ def _resolve_config_source(
         return None, ConfigFile(), []
 
     if explicit_config is not None:
-        resolved_path = explicit_config
+        # Absolute, so a child process started in another working directory loads
+        # the same file.
+        resolved_path = _absolute_lexical(explicit_config)
     else:
         anchor = base_dir if base_dir is not None else find_implicit_base()
         resolved_path = str(Path(anchor) / CONFIG_FILENAME)

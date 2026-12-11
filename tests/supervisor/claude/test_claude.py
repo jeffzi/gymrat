@@ -15,6 +15,7 @@ import math
 import sys
 from collections.abc import AsyncIterator, Callable, Mapping
 from operator import methodcaller
+from pathlib import Path
 from typing import override
 
 import pytest
@@ -177,6 +178,23 @@ async def test_start_when_traceparent_given_does_hand_it_to_the_agent_env():
     env = client.options["env"]
     assert isinstance(env, dict)
     assert env[TRACEPARENT_ENV] == TRACEPARENT
+
+
+async def test_start_when_config_env_var_is_relative_does_hand_the_agent_its_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launch_dir = tmp_path / "packages"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    monkeypatch.setenv("GYMRAT_CONFIG", "gymrat.toml")
+    client = FiniteClient([result_message()])
+
+    await run_outcome(client, prompt=make_prompt(cwd=str(tmp_path)))
+
+    assert client.options is not None
+    env = client.options["env"]
+    assert isinstance(env, dict)
+    assert env["GYMRAT_CONFIG"] == str(launch_dir / "gymrat.toml")
 
 
 async def test_start_when_factories_given_does_mount_their_results_in_client_options():
