@@ -27,6 +27,7 @@ from gymrat.utils import (
     balancing_cycle,
     collapse_whitespace,
     color_from_env,
+    error_message,
     expected_got,
     fan_out,
     finite_or_none,
@@ -310,6 +311,41 @@ def test_os_error_reason_when_error_varies_does_prefer_strerror_over_the_message
     error: OSError, expected: str
 ):
     assert os_error_reason(error) == expected
+
+
+# ---------------------------------------------------------------------------
+# error_message
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("error", "paths"),
+    [
+        pytest.param(
+            PermissionError(errno.EACCES, "Permission denied", r"C:\Users\me\lock.json"),
+            [r"C:\Users\me\lock.json"],
+            id="one-path",
+        ),
+        pytest.param(
+            PermissionError(errno.EACCES, "Permission denied", r"C:\a\x.tmp", None, r"C:\a\x"),
+            [r"C:\a\x.tmp", r"C:\a\x"],
+            id="two-paths",
+        ),
+    ],
+)
+def test_error_message_when_os_error_names_paths_does_write_them_as_given(
+    error: OSError, paths: list[str]
+):
+    message = error_message(error)
+
+    assert "Permission denied" in message
+    assert [path for path in paths if path not in message] == []
+
+
+def test_error_message_when_error_names_no_path_does_return_its_message():
+    error = RuntimeError("boom")
+
+    assert error_message(error) == "boom"
 
 
 # ---------------------------------------------------------------------------

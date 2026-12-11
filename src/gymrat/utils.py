@@ -701,6 +701,27 @@ def os_error_reason(error: OSError) -> str:
     return error.strerror or str(error)
 
 
+def error_message(error: BaseException) -> str:
+    """The message of ``error``, with any path it names written as given.
+
+    ``str()`` of an ``OSError`` that names a path writes the path as a Python
+    string literal, which doubles every backslash of a Windows path. Here the
+    OS's reason is followed by the path as given, or by both paths, joined by
+    ``->``, of a two-path call such as a rename. Any other error keeps its
+    message.
+
+    Args:
+        error: The failure to describe.
+
+    Returns:
+        The message to show the user.
+    """
+    if not isinstance(error, OSError) or error.filename is None:
+        return str(error)
+    paths = [error.filename] if error.filename2 is None else [error.filename, error.filename2]
+    return f"{os_error_reason(error)}: {' -> '.join(str(path) for path in paths)}"
+
+
 # ---------------------------------------------------------------------------
 # Callback and file helpers
 # ---------------------------------------------------------------------------

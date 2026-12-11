@@ -22,7 +22,7 @@ from gymrat.adapters.contract import AdapterError
 from gymrat.cli import console
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
 from gymrat.report.style import format_hint, highlight_inline_code, markup, render_lines
-from gymrat.utils import is_broken_pipe, point_stream_at_devnull, write_and_flush
+from gymrat.utils import error_message, is_broken_pipe, point_stream_at_devnull, write_and_flush
 
 BUGS_URL = "https://github.com/jeffzi/gymrat/issues"
 
@@ -44,7 +44,11 @@ def format_cli_error(error: Exception, *, debug: bool = False) -> str:
     """
     error_label = f"{markup('Error', 'red')}: "
 
-    body = f"{type(error).__name__}: {error!s}" if isinstance(error, AdapterError) else str(error)
+    body = (
+        f"{type(error).__name__}: {error!s}"
+        if isinstance(error, AdapterError)
+        else error_message(error)
+    )
 
     doc = f"{error_label}{escape(body)}"
 

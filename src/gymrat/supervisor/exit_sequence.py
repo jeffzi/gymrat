@@ -293,7 +293,7 @@ async def run_exit_sequence(  # noqa: PLR0913 -- one parameter per exit knob
             except LockContentionError:
                 record(_skip_step(context.lock_path, ended_by))
     except Exception as error:  # noqa: BLE001 -- the report is the caller's error channel
-        message = str(error)
+        message = utils.error_message(error)
         # Straight to ``log``, not through the step recorder: a step would render
         # as a second summary row next to the ``exit  error`` one the report
         # already produces. The emit is the last act of the error boundary, so an
