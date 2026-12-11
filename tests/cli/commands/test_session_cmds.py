@@ -4,27 +4,19 @@ Each command is driven through :class:`typer.testing.CliRunner` against a
 throwaway repository from the shared ``create_scratch_repo`` factory, so the
 suite is order-independent and safe under ``pytest-xdist`` / ``pytest-randomly``.
 
-The closed-stdout table drives ``measure --record`` and ``supervise`` with the
-stdout reader gone. These seams are replaced:
-
-- the measure engine and config resolution, stubbed so ``measure --record``
-  needs no bench run;
-- the Claude driver, scripted to finish the session in one turn (see
-  :mod:`tests.cli.commands.supervise._seams`);
-- the render mode, forced to the live dashboard because the runner's stderr is
-  never a terminal.
+The closed-stdout tests drive ``measure --record``, which runs a real bench
+script against a real config, and ``supervise`` with the stdout reader gone.
+The ``supervise`` test replaces one seam: the Claude driver, scripted to finish
+the session in one turn (see :mod:`tests.cli.commands.supervise._seams`).
 """
 
 import errno
-from collections.abc import Callable
+import re
 
 import pytest
 
 from gymrat.cli.app import app
-from tests.cli._command_stubs import (
-    force_render_mode,
-    stub_measure,
-)
+from tests._git import EMIT_ONE_BENCH, write_committed_bench
 from tests.cli._runner import (
     FailingStdoutRunner,
     runner,
@@ -50,42 +42,38 @@ def test_stop_command_when_message_blank_does_exit_two(stop_repo: str):
 # ---------------------------------------------------------------------------
 
 
-def _open_and_stub_measure(repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open a session and replace the measurement engine and config resolution."""
+#: A plain-mode progress line of the two-sample ``measure`` run below.
+_MEASURE_PROGRESS_LINE = re.compile(r"\[\d{2}:\d{2}:\d{2}\] pass [12]/2 · main \(\d+s\)")
+
+_PIPE_ERROR = "Broken pipe"
+
+_CLOSED_STDOUT = FailingStdoutRunner(BrokenPipeError(errno.EPIPE, _PIPE_ERROR))
+
+
+def test_measure_record_when_stdout_reader_closed_does_exit_zero_writing_only_its_progress(
+    repo: str,
+):
+    write_committed_bench(repo, EMIT_ONE_BENCH)
     open_session(repo)
-    stub_measure(monkeypatch)
+
+    result = _CLOSED_STDOUT.invoke(
+        app, ["measure", "main", "--bench", "sh bench.sh", "--samples", "2", "--record"]
+    )
+
+    assert result.exit_code == 0
+    stray = [
+        line for line in result.stderr.splitlines() if not _MEASURE_PROGRESS_LINE.fullmatch(line)
+    ]
+    assert stray == []
 
 
-def _supervise_live(repo: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ready a session, script a one-turn finishing driver, and force the live dashboard."""
+def test_supervise_when_stdout_reader_closed_does_exit_zero_reporting_no_pipe_error(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
     ready_session(repo)
     install_driver(monkeypatch, finishing_script(repo))
-    force_render_mode(monkeypatch, "supervise", "live")
 
+    result = _CLOSED_STDOUT.invoke(app, ["supervise", "optimize it", "--max-minutes", "10"])
 
-_MEASURE_MAIN = ["measure", "main", "--bench", "sh bench.sh"]
-
-
-@pytest.mark.parametrize(
-    ("argv", "arrange"),
-    [
-        pytest.param(
-            [*_MEASURE_MAIN, "--record"], _open_and_stub_measure, id="measure-record-note"
-        ),
-        pytest.param(
-            ["supervise", "optimize it", "--max-minutes", "10"], _supervise_live, id="supervise"
-        ),
-    ],
-)
-def test_command_when_stdout_reader_closed_does_exit_without_stderr(
-    *,
-    repo: str,
-    monkeypatch: pytest.MonkeyPatch,
-    argv: list[str],
-    arrange: Callable[[str, pytest.MonkeyPatch], None],
-):
-    arrange(repo, monkeypatch)
-
-    result = FailingStdoutRunner(BrokenPipeError(errno.EPIPE, "Broken pipe")).invoke(app, argv)
-
-    assert (result.exit_code, result.stderr) == (0, "")
+    assert result.exit_code == 0
+    assert _PIPE_ERROR not in result.stderr
