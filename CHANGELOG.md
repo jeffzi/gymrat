@@ -45,7 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trace commands when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, and keep the records another
   command appends out of a command's trace span.
 - Export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let `gymrat export --endpoint`
-  override it, and fail the export when spans are dropped.
+  override it, fail the export when spans are dropped, and nest each command under the span it ran
+  under live.
 - Refuse `iterate` once the supervised deadline has passed, and refuse `iterate` and `probe` typed in
   a shell for as long as `supervise` holds its lock.
 - Report an oversized integer in `mitata` or `tinybench` output as an adapter error instead of
@@ -55,7 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Copy working-tree renames in `gymrat sync`, and refuse a git path outside the worktree instead of
   writing or removing a file elsewhere on disk.
 - Write files atomically under a umask that strips owner-write and on filesystems without hard
-  links, instead of failing.
+  links, exFAT on Windows included, instead of failing.
 - Print small times and unitless values with three significant figures, so a median below 1 no
   longer reads 0.
 - Refuse `gymrat init` when a file sits where one of its directories belongs, and keep a file that
@@ -70,6 +71,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Warn about corrupt supervisor-log lines in `gymrat export` instead of skipping them silently, and
   ignore a torn last line.
 - Report failed cleanup and shutdown steps as warnings.
+- Reject in the published log schemas every record gymrat's own readers reject.
+- Keep a metric name exact when a space or a line separator precedes `=` in a `METRIC` line.
+- Check the bench executable in `gymrat doctor` the way the shell runs it, quoted Windows paths
+  included.
+- Write a `gymrat.toml` that loads back when the bench command holds an emoji or a DEL character,
+  and accept an existing config that is a symlink.
+- Refuse a `gymrat sync` that would undo a rename staged in the experiment worktree.
+- Keep medians and detectable changes finite for readings near the largest float.
+- Record a command's real exit code in the session log when stderr closes or it exits through
+  `SystemExit(0)`.
+- Resolve a relative `--config` or `GYMRAT_CONFIG` path the same way for every command, including
+  those the supervised agent runs.
+- Return the baseline worktree to the last kept commit when `discard` follows an interrupted `keep`.
+- Remove the session branch and worktrees when a signal interrupts `gymrat start`, and exit with 128
+  plus the signal number.
+- Stop a termination signal that arrives as a deferral opens from hanging gymrat on Python 3.14.
+- Count an interrupted turn's cost in `supervise`'s spend, and stop `supervise` idling until the
+  wall-clock cap when the agent answers a reply inside a background-task turn.
 
 ## [0.22.0] - 2026-10-24
 
