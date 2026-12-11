@@ -88,8 +88,12 @@ def test_parse_max_minutes_when_within_ceiling_does_accept():
     ("value", "expected"),
     [
         pytest.param("regressed", RegressedFailOn(), id="regressed"),
-        pytest.param("geomean:2", GeomeanFailOn(pct=2.0), id="geomean-integer"),
-        pytest.param("geomean:-1.5", GeomeanFailOn(pct=-1.5), id="geomean-negative-decimal"),
+        pytest.param("geomean:2", GeomeanFailOn(pct=2.0, text="geomean:2"), id="geomean-integer"),
+        pytest.param(
+            "geomean:-1.5",
+            GeomeanFailOn(pct=-1.5, text="geomean:-1.5"),
+            id="geomean-negative-decimal",
+        ),
     ],
 )
 def test_parse_fail_on_when_regressed_or_geomean_percentage_does_accept(

@@ -259,7 +259,7 @@ def _gate_lines(report: str) -> list[str]:
         ),
         pytest.param(
             _tripping_result(5, 1),
-            ReportOptions(fail_on=(GeomeanFailOn(pct=2),)),
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),)),
             id="overall-trips-gated-does-not",
         ),
     ],
@@ -302,8 +302,8 @@ def test_render_report_when_the_gate_adds_nothing_not_already_shown_does_print_n
         ),
         pytest.param(
             _tripping_result(1, 5),
-            ReportOptions(fail_on=(GeomeanFailOn(pct=2),)),
-            ["time", "+5.0%", "geomean:2"],
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2.1234567, text="geomean:2.1234567"),)),
+            ["time", "+5.0%", "geomean:2.1234567"],
             id="gated-trips-overall-does-not",
         ),
     ],
@@ -335,7 +335,10 @@ def test_render_report_when_multi_kind_name_holds_backslash_does_print_it_exactl
 
 def test_render_report_when_gating_multi_candidate_does_flag_only_those_that_exceeded():
     highlights = highlight_lines(
-        render_report(grouped_comparison(), ReportOptions(fail_on=(GeomeanFailOn(pct=2),)))
+        render_report(
+            grouped_comparison(),
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),)),
+        )
     )
 
     lines = [line.strip() for line in highlights if line.strip().startswith(("candidate", "⚑"))]

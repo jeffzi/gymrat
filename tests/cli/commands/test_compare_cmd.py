@@ -135,13 +135,13 @@ _REGRESSED_GATING = {"m/time": permutation_metric(verdict="regressed", delta=4, 
             id="regression-non-gating",
         ),
         pytest.param(
-            (GeomeanFailOn(pct=2.0),),
+            (GeomeanFailOn(pct=2.0, text="geomean:2"),),
             {"candidates": [create_candidate(kinds=[other_kind(5.0, 3)])]},
             True,
             id="geomean-above-threshold",
         ),
         pytest.param(
-            (GeomeanFailOn(pct=99.0), RegressedFailOn()),
+            (GeomeanFailOn(pct=99.0, text="geomean:99"), RegressedFailOn()),
             {
                 "metrics": _REGRESSED_GATING,
                 "candidates": [create_candidate(kinds=[other_kind(1.0, 3)])],
@@ -177,6 +177,11 @@ def test_should_fail_gate_when_evaluated_does_trip_only_on_a_matching_gating_con
                 "fail_on": "regressed,geomean:99.5",
             },
             id="regressed-and-geomean-fail-on",
+        ),
+        pytest.param(
+            ["main", "cand", "--fail-on", "geomean:1000000"],
+            {"baseline": "main", "candidates": ["cand"], "fail_on": "geomean:1000000"},
+            id="geomean-fail-on-as-typed",
         ),
         pytest.param(
             ["before=main", "after=cand"],

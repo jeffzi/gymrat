@@ -134,7 +134,7 @@ def parse_fail_on(value: str) -> FailOnCondition:
 
     match = _GEOMEAN_CONDITION_RE.fullmatch(value)
     if match is not None:
-        return GeomeanFailOn(pct=float(match.group(1)))
+        return GeomeanFailOn(pct=float(match.group(1)), text=value)
 
     message = 'allowed values are "regressed" or "geomean:<number>" (e.g. geomean:2).'
     raise typer.BadParameter(message)

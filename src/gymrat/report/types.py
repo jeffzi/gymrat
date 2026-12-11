@@ -172,14 +172,17 @@ class GeomeanFailOn:
 
     Attributes:
         pct: The percentage threshold the geomean must cross to trip the gate.
+        text: The flag value exactly as the user typed it, e.g. ``geomean:2.50``.
     """
 
     pct: float
+    text: str
 
     def __str__(self) -> str:
         """The condition as the user writes it on the command line."""
-        # `:g` states the threshold as it was written, dropping a trailing `.0`.
-        return f"geomean:{self.pct:g}"
+        # Echo the typed text: formatting `pct` back loses digits (`2.1234567`
+        # becomes `2.12346`) or switches notation (`1000000` becomes `1e+06`).
+        return self.text
 
 
 type FailOnCondition = RegressedFailOn | GeomeanFailOn
