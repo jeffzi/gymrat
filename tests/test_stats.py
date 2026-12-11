@@ -435,6 +435,14 @@ def test_detectable_shift_when_no_shift_can_reach_significance_does_return_inf_o
     assert result == pytest.approx(expected, nan_ok=True)
 
 
+def test_detectable_shift_when_differences_near_float_max_does_return_a_finite_shift():
+    differences = [1.7e308] * 8
+
+    shift = detectable_shift([0.0] * len(differences), differences)
+
+    assert math.isfinite(shift)
+
+
 # Thirty differences whose candidate shifts never register under the seeded
 # permutation test, so the search falls back to the shift that gives every
 # centered difference one sign.

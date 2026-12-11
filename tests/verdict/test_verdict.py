@@ -134,6 +134,12 @@ def test_compute_verdicts_when_band_delta_not_finite_does_report_no_signal_for_a
     )
 
 
+def test_compute_verdicts_when_medians_near_float_max_does_report_a_finite_delta():
+    result = run(samples(1.7e308, 1.7e308), samples(8.5e307, 8.5e307), METRIC_APPROX_LOWER)
+
+    assert result["metric"].delta == pytest.approx(-50.0)
+
+
 # ---------------------------------------------------------------------------
 # Why a no-signal verdict was withheld
 # ---------------------------------------------------------------------------

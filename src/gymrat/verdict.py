@@ -36,7 +36,6 @@ caller asked it to cover.
 """
 
 import math
-import statistics
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
@@ -71,7 +70,7 @@ from gymrat.stats import (
     percent_delta,
     sign_flip_permutation_test,
 )
-from gymrat.utils import WarnSink, fraction_of_median, pluralize, warn_to_stderr
+from gymrat.utils import WarnSink, fraction_of_median, median, pluralize, warn_to_stderr
 
 # ---------------------------------------------------------------------------
 # Per-metric verdicts
@@ -443,8 +442,8 @@ def compute_verdicts(
         samples = _PairedSamples(
             left=paired.left,
             right=paired.right,
-            median_left=statistics.median(paired.left),
-            median_right=statistics.median(paired.right),
+            median_left=median(paired.left),
+            median_right=median(paired.right),
         )
         delta = percent_delta(samples.median_left, samples.median_right)
 

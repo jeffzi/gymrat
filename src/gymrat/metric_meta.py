@@ -12,7 +12,6 @@ resolution whose readings look like a quantized timer's.
 """
 
 import itertools
-import statistics
 from collections.abc import Sequence
 from typing import Final
 
@@ -22,7 +21,7 @@ from gymrat.errors import GymratError
 from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
 from gymrat.report.format import format_value
 from gymrat.sampling import TargetSamples, raise_steps
-from gymrat.utils import WarnSink, first_set, own_values, warn_to_stderr
+from gymrat.utils import WarnSink, first_set, median, own_values, warn_to_stderr
 
 DEFAULT_METRIC_KIND: Final[str] = "other"
 """The kind a metric falls under when its name ends in neither ``#time`` nor ``#memory``."""
@@ -240,23 +239,23 @@ def _fitted_step(gaps: list[float], min_step: float, tolerance: float) -> float 
     fitted = list(zip(gaps, multiples, strict=True))
     lowest = max((gap - tolerance) / multiple for gap, multiple in fitted)
     highest = min((gap + tolerance) / multiple for gap, multiple in fitted)
-    step = (lowest + highest) / 2
+    step = median((lowest, highest))
     fits = all(abs(gap - multiple * step) <= tolerance for gap, multiple in fitted)
     return step if fits and step > min_step else None
 
 
 def _quantized_readings_warning(name: str, per_target: list[list[float]]) -> str | None:
     pooled = sorted(value for values in per_target for value in values)
-    median = statistics.median(pooled)
-    tolerance = abs(median) * _SAME_VALUE_FRACTION
-    min_step = abs(median) * _QUANTIZED_GAP_FRACTION
+    middle = median(pooled)
+    tolerance = abs(middle) * _SAME_VALUE_FRACTION
+    min_step = abs(middle) * _QUANTIZED_GAP_FRACTION
     distinct: list[float] = []
     for value in pooled:
         if not distinct or value - distinct[-1] > tolerance:
             distinct.append(value)
     gaps = [later - earlier for earlier, later in itertools.pairwise(distinct)]
 
-    if len(distinct) >= _MIN_FIT_READINGS and median != 0:
+    if len(distinct) >= _MIN_FIT_READINGS and middle != 0:
         fitted = _fitted_step(gaps, min_step, tolerance)
         if fitted is None:
             return None

@@ -350,17 +350,33 @@ def medians_by_name(rounds: Iterable[Mapping[str, float]]) -> dict[str, float]:
     for round_ in rounds:
         for name, value in round_.items():
             readings.setdefault(name, []).append(value)
-    return {name: _median(values) for name, values in readings.items()}
+    return {name: median(values) for name, values in readings.items()}
 
 
-def _median(values: Sequence[float]) -> float:
+def median(values: Sequence[float]) -> float:
+    """The middle value of ``values``, or the midpoint of the middle two.
+
+    Unlike :func:`statistics.median`, two finite middle values whose sum
+    overflows still give their finite midpoint.
+
+    Args:
+        values: The values, in any order; at least one.
+
+    Returns:
+        The median of ``values``.
+    """
     ordered = sorted(values)
     middle = len(ordered) // 2
     if len(ordered) % 2:
         return ordered[middle]
-    # Halve before adding: two finite readings near the float maximum would
-    # overflow to ``inf`` in ``(lo + hi) / 2``.
-    return ordered[middle - 1] / 2 + ordered[middle] / 2
+    low, high = ordered[middle - 1], ordered[middle]
+    total = low + high
+    if math.isinf(total):
+        # Halving first keeps a finite midpoint for two finite values near the
+        # float maximum; adding first stays exact for subnormal values, which
+        # halving would round away.
+        return low / 2 + high / 2
+    return total / 2
 
 
 def own_values(samples: Sequence[dict[str, float]], name: str) -> list[float]:

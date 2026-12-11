@@ -26,3 +26,9 @@ def test_compute_metric_stats_when_given_values_does_return_the_median_with_a_sp
 def test_compute_metric_stats_when_no_values_does_raise_naming_the_metric():
     with pytest.raises(GymratError, match=r"\bdecode/time\b"):
         compute_metric_stats("decode/time", [])
+
+
+def test_compute_metric_stats_when_values_near_float_max_does_return_a_finite_median():
+    stats = compute_metric_stats("x", [1.7e308, 1.7e308])
+
+    assert stats.median == 1.7e308

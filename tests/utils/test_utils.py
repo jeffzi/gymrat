@@ -52,6 +52,7 @@ from gymrat.utils import (
     is_tty,
     limit_output,
     loads_strict_json,
+    median,
     medians_by_name,
     os_error_reason,
     otlp_traces_url,
@@ -963,6 +964,26 @@ def test_loads_strict_json_when_numbers_finite_does_decode_them_unchanged():
     decoded = loads_strict_json('{"a":1.5}')
 
     assert decoded == {"a": 1.5}
+
+
+# ---------------------------------------------------------------------------
+# median
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        pytest.param([1.7e308, 1.7e308], 1.7e308, id="pair-near-float-max"),
+        pytest.param([-1.7e308, 1.7e308], 0.0, id="pair-spanning-float-range"),
+    ],
+)
+def test_median_when_middle_pair_sum_overflows_does_return_a_finite_midpoint(
+    values: list[float], expected: float
+):
+    result = median(values)
+
+    assert result == expected
 
 
 # ---------------------------------------------------------------------------
