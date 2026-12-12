@@ -351,6 +351,12 @@ def test_parse_when_result_yields_no_metric_does_still_list_its_runtime(status: 
     assert (parsed.metrics, parsed.runtimes) == (_VALID_METRICS, ("bun 1.3.0", "node 1.0.0"))
 
 
+def test_parse_when_version_holds_line_breaks_does_list_the_runtime_on_one_line():
+    stdout = build_repset_stdout([repset_result("case/a", version="26.12.1\u2028nightly\n")])
+
+    assert repset_adapter.parse(stdout).runtimes == ("node 26.12.1 nightly",)
+
+
 @pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
 def test_parse_when_runtime_has_no_string_version_does_list_no_runtime_keeping_metrics(
     runtime: dict[str, Any],

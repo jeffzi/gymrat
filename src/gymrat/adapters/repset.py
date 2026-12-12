@@ -130,7 +130,8 @@ def _named_runtimes(results: list[Any]) -> tuple[str, ...]:
     for entry in results:
         match entry:
             case {"runtime": {"name": str(name), "version": str(version)}}:
-                labels[f"{name} {version}"] = None
+                # A report shows a label on one line, so a line break in it becomes a space.
+                labels[" ".join(f"{name} {version}".split())] = None
     return tuple(labels)
 
 
