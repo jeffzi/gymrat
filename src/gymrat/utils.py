@@ -1165,7 +1165,8 @@ def _needs_quoting(part: str) -> bool:
 
     An empty part would vanish into a bare dot; a part carrying a dot, a quote,
     or whitespace would read as a deeper path (or a truncated one) than the
-    writer actually named.
+    writer actually named; a character that does not print, such as NUL or the
+    start of a terminal escape sequence, would not show at all.
 
     Args:
         part: One segment of an error location.
@@ -1173,15 +1174,17 @@ def _needs_quoting(part: str) -> bool:
     Returns:
         Whether the part needs quoting to survive a round-trip.
     """
-    return part == "" or any(char in '."' or char.isspace() for char in part)
+    return part == "" or any(
+        char in '."' or char.isspace() or not char.isprintable() for char in part
+    )
 
 
 def describe_key(loc: tuple[str | int, ...]) -> str:
     """Join an error location into a dotted key path.
 
     Parts that would be misread bare are quoted with :func:`json.dumps`, which
-    also escapes the quotes, backslashes, and line terminators a part may carry
-    so the rendered path stays on one line.
+    also escapes the quotes, backslashes, line terminators and control characters
+    a part may carry, so the rendered path stays on one line and prints as text.
 
     Args:
         loc: The error location parts to join; a list index is written as its
