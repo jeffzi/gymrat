@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-12
+
 ### Added
 
 - Report the smallest change each within-noise metric could have detected, in the text table, the
@@ -27,19 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** Refuse a sample count that cannot balance the run order before any bench or hook
   runs; pick a count `gymrat doctor` reports as balanced for your number of targets.
 - **Breaking:** Rename the `#heap` metric suffix to `#memory`; rename `#heap` to `#memory` in your
-  `METRIC` lines and `[metrics]` keys, since a name ending in `#heap` is now a plain number and the
-  `mitata` adapter emits `<alias>#memory`.
+  `METRIC` lines, `[metrics]` keys and `primary`, since a name ending in `#heap` is now a plain
+  number and the `mitata` adapter emits `<alias>#memory`.
 - **Breaking:** Exit `supervise` with 1 instead of 2 when a stop condition is already met at launch;
   update any script that checks for 2.
 - **Breaking:** Name a `mitata` metric whose args hold a float the way JavaScript prints the number;
-  rename any `[metrics]` key built on the old form, such as `1e-05` for `0.00001`.
+  rename any `[metrics]` key or `primary` built on the old form, such as `1e-05` for `0.00001`.
 - Give each target every run position, and every predecessor, equally often when a comparison has
   three or more targets.
 
 ### Fixed
 
-- Fail a bench run whose stdout overran the capture cap or whose stdin payload could not be written,
-  and mark any overrun stream as truncated.
+- Fail a bench run whose stdout overran the capture cap, fail a hook whose stdin payload could not be
+  written, and mark any overrun stream as truncated.
 - Stop the quantized-readings warning from firing on finely spaced readings that repeat, and correct
   the `resolution` it advises.
 - Trace commands and export spans when only `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, let
@@ -63,8 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Refuse `gymrat init` when a file sits where one of its directories belongs, keep a file that
   appears while it runs, accept a symlinked config, and write a `gymrat.toml` that loads back
   whatever characters the bench command holds.
-- Make the published log schemas reject every record gymrat's own readers reject, and drop the
-  `null` defaults their own property types reject.
+- Make the published log schemas reject every record gymrat's own readers reject, and stop them
+  declaring `null` defaults that fail their own validation.
 - Exit with git's own error from `measure`, `compare` and `probe` when git cannot resolve the
   repository, instead of silently dropping the budget trailer and over-budget warning.
 - Keep a failed `gymrat start`'s new workspace and session log, remove its session branch and
@@ -76,14 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep a metric name exact when a space or a line separator precedes `=` in a `METRIC` line.
 - Check the bench executable in `gymrat doctor` the way the shell runs it, quoted Windows paths
   included.
-- Keep medians and detectable changes finite for readings near the largest float.
+- Keep medians finite for readings near the largest float.
 - Record a command's real exit code in the session log when its stderr closes or it exits early
   with status 0.
 - Resolve a relative `--config` or `GYMRAT_CONFIG` path the same way for every command, including
   those the supervised agent runs.
 - Return the baseline worktree to the last kept commit when `discard` follows an interrupted `keep`.
-- Stop gymrat from hanging on Python 3.14 when a termination signal arrives just as it starts
-  holding signals back for a step that must finish.
+- Stop gymrat from occasionally hanging on Python 3.14 when it receives a termination signal.
 - Count an interrupted turn's cost in `supervise`'s spend, and stop `supervise` idling until the
   wall-clock cap when the agent answers a reply inside a background-task turn.
 
@@ -283,10 +284,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add the `[supervise]` table in `gymrat.toml` to pin a model and effort level for supervised
-  sessions.
-- Add `supervise --effort <level>` to set the agent's reasoning effort, overriding the configured
-  level.
+- Add a `[supervise]` table in `gymrat.toml` to pin the model and effort level for supervised
+  sessions, and a `supervise --effort <level>` flag that overrides the effort.
 - Report the time left on a supervised session's wall-clock cap from each measuring and session
   command, as a text line and a top-level `budget` object in JSON output.
 - Add elapsed duration to baseline and iteration records, and a fingerprint of the experiment
@@ -340,11 +339,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** Rename the distribution and import package to `gymrat`, replacing `gymrat-py` /
-  `gymrat_py`; install with `pip install gymrat` and `import gymrat`.
+  `gymrat_py`; install with `uv tool install git+https://github.com/jeffzi/gymrat` and use
+  `import gymrat`.
 - **Breaking:** Replace `gymrat.json` with `gymrat.toml` using snake_case keys; convert existing
   configs to TOML and re-key them.
-- Make `gymrat init` non-interactive, driven by `--bench`, `--no-runbook`, and `--no-skill`.
-- Validate the bench configuration in `gymrat doctor` without running a benchmark.
 - Switch significance verdicts to an exact sign-flip permutation test instead of Wilcoxon
   signed-rank, so results near the boundary may differ from earlier releases.
 - Reduce full measurements per supervised loop: probe edits with `gymrat measure` and run
@@ -375,11 +373,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Breaking:** Remove the interactive wizard prompts in `gymrat init` and the `--adapter`,
-  `--checks`, `--stop-target`, `--stop-max-iterations`, `--primary`, `--runbook PATH`, and `--yes`
-  flags; set those values in `gymrat.toml` instead, and drop `--yes`.
-- **Breaking:** Remove `gymrat doctor --no-bench` and the smoke benchmark run it used to skip; drop
-  the flag from scripts.
+- **Breaking:** Remove the interactive wizard prompts in `gymrat init`, now driven by `--bench`,
+  `--no-runbook`, and `--no-skill`, and the `--adapter`, `--checks`, `--stop-target`,
+  `--stop-max-iterations`, `--primary`, `--runbook PATH`, and `--yes` flags; set those values in
+  `gymrat.toml` instead, and drop `--yes`.
+- **Breaking:** Remove `gymrat doctor --no-bench` and the smoke benchmark run it used to skip, so
+  `doctor` validates the bench configuration without running it; drop the flag from scripts.
 
 ## [0.11.0] - 2026-08-25
 
@@ -432,12 +431,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Render a comparison report with a metric-by-metric table of verdicts and a geometric-mean row
-  per kind.
-- Render a single revision's report with each metric's median and spread, grouped by kind.
-- Include a verdict summary and a highlights block calling out the metrics that moved most.
-- Report the kind and threshold of a tripped gate, and show leftover worktrees in a closing footer.
-- Render each report as JSON for machine-readable output.
+- Render comparison and single-revision reports as text or JSON, with per-metric verdicts, geometric
+  means, and any tripped gate.
 - Honor `FORCE_COLOR` and `NO_COLOR` in reports.
 - Render each optimization-loop iteration's verdict and outcome.
 
@@ -494,7 +489,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add structured error reporting for every gymrat failure: a clear message and, where applicable, an
   actionable hint.
 
-[Unreleased]: https://github.com/jeffzi/gymrat/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/jeffzi/gymrat/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/jeffzi/gymrat/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/jeffzi/gymrat/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/jeffzi/gymrat/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/jeffzi/gymrat/compare/v0.19.0...v0.20.0
