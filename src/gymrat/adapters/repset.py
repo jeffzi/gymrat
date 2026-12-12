@@ -6,12 +6,14 @@ array with one entry per case and runtime. Each ok result becomes
 ``time.resolution`` as its step, and ``<runtime>/<id>#memory`` from
 ``memory.median``, in bytes, when repset measured memory. The runtime always leads
 the name, so a case keeps one metric name whatever runtimes a revision runs. The
-last object carrying a ``results`` list wins: repset writes its report once, when
+runtime's version stays out of the name, so a report measuring one case on two
+versions of a runtime is refused: both would land on the same metric. The last
+object carrying a ``results`` list wins: repset writes its report once, when
 the run ends, after anything a wrapper such as ``npm run`` prints.
 """
 
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field, StrictStr, ValidationError
 
@@ -33,7 +35,7 @@ _COLLISION_ADVICE = "give the cases distinct ids"
 
 
 class _Runtime(BaseModel):
-    """A result's ``runtime`` object; only ``name`` is read, other keys are ignored."""
+    """The part of a result's ``runtime`` object a metric name needs; other keys are ignored."""
 
     name: StrictStr
 
@@ -82,6 +84,22 @@ class _Memory(BaseModel):
     median: Number | None
 
 
+def _refuse_mixed_versions(results: list[Any]) -> None:
+    versions: dict[tuple[str, str], str] = {}
+    for entry in results:
+        # An entry without a string id, runtime name or version names no version to compare.
+        match entry:
+            case {"id": str(case_id), "runtime": {"name": str(runtime), "version": str(version)}}:
+                first = versions.setdefault((runtime, case_id), version)
+                if version != first:
+                    msg = (
+                        f"The repset report measures case {json.dumps(case_id)} on two versions "
+                        f"of runtime {json.dumps(runtime)}: {json.dumps(first)} and "
+                        f"{json.dumps(version)} (run one version per bench command)"
+                    )
+                    raise AdapterError(msg)
+
+
 def _check_report(payload: dict[str, object], warn: WarnSink) -> None:
     try:
         schema = payload["schema"]
@@ -95,6 +113,8 @@ def _check_report(payload: dict[str, object], warn: WarnSink) -> None:
             f"(the repset adapter reads schema {_SCHEMA})"
         )
         raise AdapterError(msg)
+    # The cast is sound: the adapter calls this only with a payload whose ``results`` is a list.
+    _refuse_mixed_versions(cast("list[Any]", payload["results"]))
     if payload.get("interrupted") is True:
         warn(
             "warning: the repset report was interrupted: it holds only the results that "
@@ -198,7 +218,8 @@ unreadable ``time.resolution`` drops only the step, and an unreadable or ``null`
 interrupted report and a collision between two results landing on one metric
 name; on a collision the last result wins.
 
-A report whose ``schema`` is not 1, or a metric prefix containing ``#`` (reserved
-as the metric-type separator), aborts the parse with
-:class:`~gymrat.adapters.contract.AdapterError`.
+A report whose ``schema`` is not 1, a report holding one case measured on two
+versions of one runtime (whatever the status of either result), or a metric
+prefix containing ``#`` (reserved as the metric-type separator) aborts the parse
+with :class:`~gymrat.adapters.contract.AdapterError`.
 """
