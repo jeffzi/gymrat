@@ -12,11 +12,15 @@ faked. Two flows are covered:
 POSIX-only: the flows lean on real subprocesses, worktrees, and file gating.
 """
 
+import json
+import shlex
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import tomli_w
 
 from gymrat.session.lock import read_holder
 from gymrat.session.paths import (
@@ -40,19 +44,105 @@ from tests._git import run_git as _git
 from tests._git import status_of
 from tests._platform import needs_posix_worktrees
 from tests._process_helpers import poll_until_blocking, reaped
-from tests.loop._bench import (
-    BASELINE_LATENCY,
-    LONG_RUN_TIMEOUT,
-    TUNING_FILE,
-    commit_project,
-    tune_experiment,
-)
 from tests.session.records._fixtures import (
     log_records,
     records_of_type,
 )
 
 pytestmark = needs_posix_worktrees
+
+
+#: Generous budget for a CLI run that creates real worktrees and spawns real benches.
+LONG_RUN_TIMEOUT = 180
+
+#: The bench script every worktree runs.
+BENCH_FILE = "bench.py"
+
+#: The file an iteration's edit tunes; the bench reports its contents as latency.
+TUNING_FILE = "tuning.txt"
+
+#: The latency the bench reports from a checkout with no tuning file.
+BASELINE_LATENCY = 100
+
+
+def bench_script(gate_file: str | None = None) -> str:
+    """Python source for a ``metric-lines`` bench that reports ``tuning.txt``.
+
+    The script reads ``tuning.txt`` relative to its working directory — the
+    worktree the bench runs in — and prints ``METRIC latency=<contents>``,
+    falling back to :data:`BASELINE_LATENCY` when the file is absent.
+
+    Args:
+        gate_file: When given, the script first spin-waits until that file
+            exists (polling every 25ms, up to a 60s deadline) before it
+            measures anything, so a caller can hold the run open by
+            withholding the file.
+
+    Returns:
+        The bench script's Python source.
+    """
+    lines = ["import sys"]
+    if gate_file is not None:
+        lines.append("import time")
+    lines.append("from pathlib import Path")
+    if gate_file is not None:
+        lines += [
+            f"gate = Path({json.dumps(gate_file)})",
+            "deadline = time.monotonic() + 60",
+            "while not gate.exists() and time.monotonic() < deadline:",
+            "    time.sleep(0.025)",
+        ]
+    lines += [
+        "try:",
+        f'    tuned = Path({json.dumps(TUNING_FILE)}).read_text(encoding="utf-8").strip()',
+        "except FileNotFoundError:",
+        f'    tuned = "{BASELINE_LATENCY}"',
+        'sys.stdout.write("METRIC latency=" + tuned + "\\n")',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def tune_experiment(repo: str, latency: int) -> None:
+    """Tune the experiment worktree to ``latency``, the edit an agent would make."""
+    (Path(experiment_worktree_dir(repo)) / TUNING_FILE).write_text(f"{latency}\n", encoding="utf-8")
+
+
+def commit_project(
+    repo_dir: str,
+    *,
+    samples: int = 5,
+    gate_file: str | None = None,
+) -> None:
+    """Commit the bench script, config, and gitignore into ``repo_dir``.
+
+    Every worktree the loop later checks out inherits the commit, so each one
+    carries a runnable bench. The config names the bench with the current
+    interpreter's absolute path, so it runs from any worktree's working
+    directory.
+
+    Args:
+        repo_dir: Repository the project is committed into.
+        samples: Paired samples per target the committed config asks for.
+        gate_file: Path the bench waits for before measuring, or None to
+            measure straight away.
+    """
+    files = {
+        ".gitignore": ".gymrat/\n",
+        BENCH_FILE: bench_script(gate_file),
+        "gymrat.toml": tomli_w.dumps(
+            {
+                "bench": f"{shlex.quote(sys.executable)} {BENCH_FILE}",
+                "adapter": "metric-lines",
+                "samples": samples,
+                "timeout_seconds": 120,
+            }
+        ),
+    }
+    for name, content in files.items():
+        (Path(repo_dir) / name).write_text(content, encoding="utf-8")
+    _git(["add", *files], repo_dir)
+    _git(["commit", "-m", "bench harness"], repo_dir)
+
 
 #: Paired samples per iteration — a real measurement, but few enough to stay quick.
 SAMPLES = 4
@@ -221,6 +311,7 @@ def test_loop_when_second_iterate_collides_with_the_lock_does_refuse_it(
         _wait_until_lock_held(first, lock_path)
 
         second = run_cli(["iterate"], repo, check=False, timeout=LONG_RUN_TIMEOUT)
+
         Path(gate_file).write_text("", encoding="utf-8")
         first_stdout, first_stderr = first.communicate(timeout=LONG_RUN_TIMEOUT)
 

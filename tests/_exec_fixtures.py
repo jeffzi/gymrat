@@ -1,30 +1,24 @@
-"""Helpers for tests of and around ``exec``: results, spawn recording, ways to end a run, both entry points, exec stand-ins."""
+"""Helpers for tests of and around ``exec``: results, waiting for spawned children, ways to end a run, both entry points, exec stand-ins."""
 
 import asyncio
 import contextlib
 import dataclasses
-import os
 import shlex
-import signal
-from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
 
-from gymrat import exec as exec_mod
 from gymrat.exec import ExecOptions, ExecResult, ExecTimeoutError
 from gymrat.exec import exec as run_exec
-from tests._process_helpers import capture_spawns, poll_until
+from tests._process_helpers import poll_until
 
 type ExecTask = asyncio.Task[ExecResult | ExecTimeoutError]
 
 #: How long :func:`wait_for_spawned` waits for the first child.
 _SPAWN_WAIT_S = 3.0
-
-#: How long the in-loop reap waits on each surviving child.
-_REAP_WAIT_S = 5
 
 
 def expected_result(stdout: str = "", stderr: str = "", exit_code: int = 0) -> ExecResult:
@@ -180,53 +174,6 @@ async def wait_for_spawned(
         lambda: TimeoutError(f"{spawner}() has spawned {len(processes)} of {count} children"),
     )
     return processes[-1]
-
-
-@contextlib.contextmanager
-def fresh_live_process_groups() -> Generator[None]:
-    """Swap the live process-group registry for an empty one, putting the original back after.
-
-    A private patcher rather than the ``monkeypatch`` fixture, so an autouse
-    fixture built on it does not pull every test's ``monkeypatch`` setup ahead of
-    the environment baseline.
-
-    Yields:
-        Nothing: the empty registry is in place while the block runs.
-    """
-    with pytest.MonkeyPatch.context() as patcher:
-        patcher.setattr(exec_mod, "_live_process_groups", set())
-        yield
-
-
-@contextlib.asynccontextmanager
-async def recorded_spawns(
-    monkeypatch: pytest.MonkeyPatch,
-) -> AsyncGenerator[list[asyncio.subprocess.Process]]:
-    """Record every child ``exec`` or ``exec_argv`` spawns, reaping survivors in-loop on exit.
-
-    Reaping with ``proc.wait()`` while the loop still runs lets asyncio finalize
-    each child's transport in-loop, so no orphaned transport lingers for a later
-    test's forced garbage collection to finalize against a closed loop (which
-    would surface as a warning about an exception that cannot propagate).
-
-    Args:
-        monkeypatch: Patches both asyncio spawners for the duration.
-
-    Yields:
-        The spawned processes, in spawn order.
-    """
-    processes: list[asyncio.subprocess.Process] = []
-    for spawner in ("create_subprocess_shell", "create_subprocess_exec"):
-        capture_spawns(monkeypatch, spawner, processes)
-    try:
-        yield processes
-    finally:
-        for proc in processes:
-            if proc.returncode is None and proc.pid:
-                with contextlib.suppress(OSError):
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            with contextlib.suppress(TimeoutError, ProcessLookupError):
-                await asyncio.wait_for(proc.wait(), _REAP_WAIT_S)
 
 
 # ---------------------------------------------------------------------------

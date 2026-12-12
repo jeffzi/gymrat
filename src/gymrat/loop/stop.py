@@ -63,7 +63,11 @@ def stop_session(root: str, message: str) -> StopResult:
     require_settled(state, _SETTLE_VERB)
 
     if state.ends_on_gating_block:
-        msg = f"Iteration {state.last_seq} is blocked by a gating regression"
+        # A nothing-measured refusal after the block claims a later number but leaves the
+        # block standing, so last_seq can point past the iteration the block refused.
+        blocked = state.last_iteration
+        blocked_seq = state.last_seq if blocked is None else blocked.seq
+        msg = f"Iteration {blocked_seq} is blocked by a gating regression"
         raise GymratError(
             msg,
             hint=settle_first_hint(_SETTLE_VERB),

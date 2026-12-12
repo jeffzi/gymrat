@@ -36,15 +36,6 @@ from pydantic import BaseModel, ConfigDict
 from gymrat.errors import GymratError
 from gymrat.utils import os_error_reason, read_sidecar, warn_to_stderr
 
-__all__ = [
-    "LockContentionError",
-    "LockHolder",
-    "acquire_lock",
-    "is_held",
-    "now_iso",
-    "read_holder",
-]
-
 type ReleaseLock = Callable[[], None]
 """Gives up an acquired lock. Calling it more than once is harmless."""
 

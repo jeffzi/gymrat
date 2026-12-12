@@ -345,11 +345,6 @@ class LiveDisplayMixin:
         self._uninstall_erase = mount_live(live)
         self._live = live
 
-    @property
-    def live(self) -> ErasableLive | None:
-        """The active live display, or ``None`` outside live mode or after ``stop()``."""
-        return self._live
-
     def _refresh_live(self) -> None:
         if self._live is not None:
             self._live.refresh()

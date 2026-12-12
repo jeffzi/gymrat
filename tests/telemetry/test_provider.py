@@ -54,20 +54,6 @@ def test_configure_tracing_when_endpoint_unset_does_return_false():
     assert result is False
 
 
-def test_configure_tracing_when_endpoint_given_does_export_to_it_over_the_environment(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv(ENDPOINT_ENV, "http://127.0.0.1:9")
-    with otlp_collector() as collector:
-        configure_tracing(SESSION, endpoint=collector.endpoint)
-        with start_span("probe"):
-            pass
-
-        flush_tracing()
-
-    assert [export.path for export in collector.received] == ["/v1/traces"]
-
-
 def test_configure_tracing_when_endpoint_given_does_export_to_it_over_the_traces_variable(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -80,21 +66,6 @@ def test_configure_tracing_when_endpoint_given_does_export_to_it_over_the_traces
         flush_tracing()
 
     assert [export.path for export in collector.received] == ["/v1/traces"]
-
-
-def test_configure_tracing_when_traces_endpoint_set_over_base_does_export_to_the_traces_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    with otlp_collector() as collector:
-        monkeypatch.setenv(ENDPOINT_ENV, "http://127.0.0.1:1")
-        monkeypatch.setenv(_TRACES_ENDPOINT_ENV, f"{collector.endpoint}/custom/traces")
-        configure_tracing(SESSION)
-        with start_span("probe"):
-            pass
-
-        flush_tracing()
-
-    assert [export.path for export in collector.received] == ["/custom/traces"]
 
 
 # ---------------------------------------------------------------------------

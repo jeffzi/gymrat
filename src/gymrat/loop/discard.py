@@ -19,6 +19,14 @@ Three states accept a discard:
 A worktree that already matches the last kept position, with nothing measured, is
 refused — there is genuinely nothing to throw away.
 
+A keep moves the baseline worktree onto the new commit before it appends its record,
+so a keep interrupted between the two leaves the baseline ahead of the last kept
+position with the iteration still unsettled. A measured discard therefore returns the
+baseline worktree to the last kept position before anything else, so the next
+iterate benches against what was actually kept. It does so before appending its
+record: a discard that fails to move the baseline leaves the iteration unsettled,
+and the next discard retries the move.
+
 Holding the repository lock across a discard is the caller's job, as it is for a
 keep.
 """
@@ -38,6 +46,7 @@ from gymrat.session.store import (
     require_open_session,
 )
 from gymrat.session.workspace import (
+    advance_baseline,
     changed_file_count,
     revert_workspace,
     worktree_head,
@@ -82,7 +91,8 @@ def discard_session(root: str, expected_session_id: str | None = None) -> Discar
             is not ``expected_session_id``, when neither a measured iteration
             nor a worktree that has changed since the last kept position gives
             something to throw away, or when git refuses to revert the
-            worktree.
+            experiment worktree or to move the baseline worktree back to the
+            last kept position.
     """
     required = require_open_session(root, "settling an edit")
     session, state, jsonl_path = required.session, required.state, required.jsonl_path
@@ -107,6 +117,9 @@ def discard_session(root: str, expected_session_id: str | None = None) -> Discar
         return _discard_unmeasured(session, state)
 
     target = last_kept_position(state, session.baseline.sha)
+    baseline_dir = session.worktrees.baseline
+    if worktree_head(baseline_dir) != target:
+        advance_baseline(baseline_dir, target)
     revert_workspace(session.worktrees.experiment, target=target)
 
     reverted_seq = state.last_iteration.seq if state.last_iteration is not None else state.last_seq

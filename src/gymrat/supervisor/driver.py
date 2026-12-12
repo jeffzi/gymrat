@@ -59,11 +59,17 @@ class DriverSession(Protocol):
         """Ask the session to stop; the outcome then settles as ``interrupted``."""
         ...
 
-    async def send(self, text: str) -> None:
+    async def send(self, text: str) -> str:
         """Inject a follow-up message into the running session.
 
         Args:
             text: The follow-up message to send.
+
+        Returns:
+            The id stamped on the message, which a later turn end lists in
+            ``user_message_ids`` once the agent has taken the message in. A
+            session that has already settled sends nothing, so its id never
+            appears.
         """
         ...
 

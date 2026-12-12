@@ -1,37 +1,33 @@
 """Tests for the ``gymrat doctor`` command wiring.
 
-These drive the assembled app through :class:`typer.testing.CliRunner` with the
-report builder replaced by a one-check report; both renderers run for real. They
-cover the exit-code contract and the JSON path. Color precedence is pinned on
-``status`` in ``test_app`` and in ``tests/cli/test_console.py``.
+These drive the assembled app through :class:`typer.testing.CliRunner`, so the
+report is built from the real config and rendered for real; doctor validates the
+bench without running it. The exit-zero and JSON tests run from a scratch
+directory whose ``gymrat.toml`` names a bench; the exit-one test runs from an
+empty one, where no bench is configured. They cover the exit-code contract and
+the JSON path. Color
+precedence is pinned by the ``stderr_console`` and ``apply_command_flags`` tests
+in ``tests/cli/test_console.py``.
 """
 
 import json
-from unittest.mock import create_autospec
+from pathlib import Path
 
 import pytest
 
 from gymrat.cli.app import app
-from gymrat.doctor import Check, build_doctor_report
-from tests._doctor_fixtures import single_check_report
 from tests.cli._runner import (
     runner,
 )
+from tests.config._toml import write_config
 
 
-def _patch_doctor(monkeypatch: pytest.MonkeyPatch, *, bench_fail: bool = False) -> None:
-    """Replace the report builder with a report holding one bench check."""
-    bench_check = (
-        Check("bench", "fail", "bench crashed")
-        if bench_fail
-        else Check("bench", "ok", "1 metric found")
-    )
-    monkeypatch.setattr(
-        "gymrat.cli.commands.doctor.build_doctor_report",
-        create_autospec(
-            build_doctor_report, return_value=single_check_report(bench_check, title="Bench")
-        ),
-    )
+@pytest.fixture
+def benched_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A non-repo directory, chdir'd into, whose ``gymrat.toml`` names a bench on PATH."""
+    write_config(tmp_path, {"bench": "sh bench.sh"})
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
 
 
 # ---------------------------------------------------------------------------
@@ -39,22 +35,18 @@ def _patch_doctor(monkeypatch: pytest.MonkeyPatch, *, bench_fail: bool = False) 
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("bench_fail", "exit_code"),
-    [
-        pytest.param(False, 0, id="no-failures-exit-zero"),
-        pytest.param(True, 1, id="failures-exit-one"),
-    ],
-)
-@pytest.mark.usefixtures("_in_non_repo")
-def test_doctor_when_report_written_does_exit_on_its_failures(
-    bench_fail: bool, exit_code: int, monkeypatch: pytest.MonkeyPatch
-):
-    _patch_doctor(monkeypatch, bench_fail=bench_fail)
-
+@pytest.mark.usefixtures("benched_dir")
+def test_doctor_when_no_check_fails_does_exit_zero():
     result = runner.invoke(app, ["doctor"])
 
-    assert result.exit_code == exit_code
+    assert result.exit_code == 0
+
+
+@pytest.mark.usefixtures("_in_non_repo")
+def test_doctor_when_a_check_fails_does_exit_one():
+    result = runner.invoke(app, ["doctor"])
+
+    assert result.exit_code == 1
 
 
 # ---------------------------------------------------------------------------
@@ -62,11 +54,8 @@ def test_doctor_when_report_written_does_exit_on_its_failures(
 # ---------------------------------------------------------------------------
 
 
-def test_doctor_when_format_json_does_write_the_json_document_once(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _patch_doctor(monkeypatch)
-
+@pytest.mark.usefixtures("benched_dir")
+def test_doctor_when_format_json_does_write_the_json_document_once():
     result = runner.invoke(app, ["doctor", "--format", "json"])
 
     assert result.exit_code == 0

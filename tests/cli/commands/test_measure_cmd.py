@@ -1,23 +1,21 @@
 """Tests for the ``gymrat measure`` command wiring.
 
-These drive the command through :class:`typer.testing.CliRunner` with the
-``measure`` and ``resolve_config`` seams replaced. They cover the optional
-target defaulting to ``.``, the ``--record`` flag that appends the run to an
-open session log as a baseline, and the command trace.
+These drive the command through :class:`typer.testing.CliRunner` on a real bench
+script: config resolution and the measurement engine run for real. They cover
+the optional target defaulting to ``.``, the ``--record`` flag that appends the
+run to an open session log as a baseline, and the command trace.
 The budget time-left line and the tight-budget warning come from the shared
 ``emit_report`` path, pinned in ``tests/cli/test_budget_report.py``.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 
 from gymrat.cli.app import app
-from gymrat.sampling import TargetSpec
 from gymrat.session.records import BaselineRecord, CommandRecord
-from tests.cli._command_stubs import (
-    capture_measure,
-    stub_measure,
-    stub_resolve,
-)
+from tests._git import EMIT_ONE_BENCH, write_committed_bench
 from tests.cli._runner import (
     runner,
 )
@@ -26,9 +24,7 @@ from tests.cli._session import (
     open_session,
     write_bench_config,
 )
-from tests.loop._probe import install_measure
 from tests.loop._settle import CHECKS
-from tests.report._measurements import create_measurement_result
 from tests.session.records._fixtures import (
     SESSION_ID,
     last_command_record,
@@ -42,15 +38,15 @@ from tests.session.records._fixtures import (
 
 
 @pytest.mark.usefixtures("_in_non_repo")
-def test_measure_when_no_target_given_does_measure_the_current_directory(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    captured = stub_measure(monkeypatch)
+def test_measure_when_no_target_given_does_measure_the_current_directory():
+    Path("bench.sh").write_text(EMIT_ONE_BENCH, encoding="utf-8")
 
-    result = runner.invoke(app, ["measure", "--bench", "sh bench.sh"])
+    result = runner.invoke(
+        app, ["measure", "--bench", "sh bench.sh", "--samples", "2", "--format", "json"]
+    )
 
     assert result.exit_code == 0
-    assert captured[0].target == TargetSpec(label=None, target=".")
+    assert json.loads(result.stdout)["label"] == Path.cwd().name
 
 
 # ---------------------------------------------------------------------------
@@ -59,47 +55,49 @@ def test_measure_when_no_target_given_does_measure_the_current_directory(
 
 
 @pytest.fixture
-def record_repo(repo: str, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A scratch git repo, chdir'd into, with ``resolve_config`` stubbed for ``--record`` tests."""
-    stub_resolve(monkeypatch)
+def record_repo(repo: str) -> str:
+    """A scratch git repo, chdir'd into, with a committed bench and an open session."""
+    write_committed_bench(repo, EMIT_ONE_BENCH)
+    open_session(repo)
     return repo
 
 
 def test_measure_when_record_and_open_session_does_record_the_run_as_a_baseline(
-    monkeypatch: pytest.MonkeyPatch,
     record_repo: str,
 ):
-    open_session(record_repo)
-    install_measure(monkeypatch, create_measurement_result(label="build"))
-
-    result = runner.invoke(app, ["measure", "build=main", "--bench", "sh bench.sh", "--record"])
+    result = runner.invoke(
+        app, ["measure", "build=main", "--bench", "sh bench.sh", "--samples", "2", "--record"]
+    )
 
     assert result.exit_code == 0
     assert len(records_of_type(record_repo, BaselineRecord)) == 1
 
 
-def test_measure_when_record_and_text_format_does_print_note_on_stdout(
-    monkeypatch: pytest.MonkeyPatch,
-    record_repo: str,
-):
-    open_session(record_repo)
-    install_measure(monkeypatch, create_measurement_result(label="build"))
-
-    result = runner.invoke(app, ["measure", "build=main", "--bench", "sh bench.sh", "--record"])
+@pytest.mark.usefixtures("record_repo")
+def test_measure_when_record_and_text_format_does_print_note_on_stdout():
+    result = runner.invoke(
+        app, ["measure", "build=main", "--bench", "sh bench.sh", "--samples", "2", "--record"]
+    )
 
     assert result.exit_code == 0
     assert SESSION_ID in result.stdout
 
 
-def test_measure_when_record_and_json_format_does_route_note_to_stderr(
-    monkeypatch: pytest.MonkeyPatch,
-    record_repo: str,
-):
-    open_session(record_repo)
-    capture_measure(monkeypatch, create_measurement_result(rounds=[{"latency": 42}]))
-
+@pytest.mark.usefixtures("record_repo")
+def test_measure_when_record_and_json_format_does_route_note_to_stderr():
     result = runner.invoke(
-        app, ["measure", "main", "--bench", "sh bench.sh", "--record", "--format", "json"]
+        app,
+        [
+            "measure",
+            "main",
+            "--bench",
+            "sh bench.sh",
+            "--samples",
+            "2",
+            "--record",
+            "--format",
+            "json",
+        ],
     )
 
     assert result.exit_code == 0
@@ -107,14 +105,8 @@ def test_measure_when_record_and_json_format_does_route_note_to_stderr(
     assert SESSION_ID in result.stderr
 
 
-def test_measure_when_no_record_flag_does_leave_open_session_untouched(
-    monkeypatch: pytest.MonkeyPatch,
-    record_repo: str,
-):
-    open_session(record_repo)
-    capture_measure(monkeypatch, create_measurement_result(rounds=[{"latency": 42}]))
-
-    result = runner.invoke(app, ["measure", "main", "--bench", "sh bench.sh"])
+def test_measure_when_no_record_flag_does_leave_open_session_untouched(record_repo: str):
+    result = runner.invoke(app, ["measure", "main", "--bench", "sh bench.sh", "--samples", "2"])
 
     assert result.exit_code == 0
     non_command = records_of_type(record_repo, CommandRecord, matching=False)
@@ -150,13 +142,11 @@ def test_measure_when_record_and_session_finalized_does_refuse_as_finalized(repo
 def test_measure_when_success_does_record_the_resolved_target_with_only_the_flags_given(
     argv: list[str],
     traced: dict[str, object],
-    monkeypatch: pytest.MonkeyPatch,
-    repo: str,
+    record_repo: str,
 ):
-    open_session(repo)
-    stub_measure(monkeypatch)
+    write_bench_config(record_repo, bench="sh bench.sh", samples=2)
 
     result = runner.invoke(app, ["measure", *argv])
 
     assert result.exit_code == 0
-    assert last_command_record(repo).args == traced
+    assert last_command_record(record_repo).args == traced

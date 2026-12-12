@@ -34,7 +34,7 @@ if TYPE_CHECKING:
         ),
     ],
 )
-def test_display_class_when_pair_count_below_minimum_does_read_inconclusive_only_if_non_exact(
+def test_display_class_when_pair_count_varies_does_read_inconclusive_below_the_minimum_unless_exact(
     verdict: MetricVerdict, expected: DisplayClass
 ):
     assert display_class(verdict) == expected

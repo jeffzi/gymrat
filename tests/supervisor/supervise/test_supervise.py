@@ -24,19 +24,25 @@ from gymrat.supervisor.events import (
 )
 from gymrat.supervisor.supervise import SupervisionResult
 from tests._clock import install_monotonic_clock
+from tests.session.records._fixtures import stop_record
 from tests.supervisor._fixtures import (
     ActionStep,
     CostStep,
     DelegatingSession,
+    EmitStep,
+    FollowUpWatch,
     MockStep,
     SlowEndSession,
     SupervisorClock,
     TurnEndStep,
     WrapDriver,
+    append_step,
     blocked_step,
     cap_actions,
     collecting_observer,
     create_mock_driver,
+    make_turn_end,
+    mock_reply_id,
     run_supervised,
 )
 
@@ -109,6 +115,92 @@ async def test_supervise_when_wall_clock_caps_a_long_session_does_interrupt_with
 
     assert result.ended_by == "wall-clock"
     assert cap_actions(probe.events) == [("wall-clock", "interrupting")]
+
+
+# ---------------------------------------------------------------------------
+# a reply answered inside an injected turn
+# ---------------------------------------------------------------------------
+
+
+async def test_supervise_when_injected_turn_end_carries_the_reply_id_does_treat_the_reply_as_answered(
+    root: str,
+):
+    watch = FollowUpWatch()
+    driver = create_mock_driver(
+        [
+            TurnEndStep(cost_usd=0.01),
+            append_step(root, stop_record()),
+            EmitStep(emit=make_turn_end(origin="injected", user_message_ids=(mock_reply_id(1),))),
+            ActionStep(action=lambda: watch.until(lambda seen: "ended" in seen)),
+        ]
+    )
+
+    result = await run_supervised(root, driver, observer=watch)
+
+    assert result.ended_by == "session"
+    assert watch.actions() == ["replied", "ended"]
+
+
+async def test_supervise_when_injected_turn_end_lacks_the_reply_id_does_leave_the_reply_outstanding(
+    root: str, supervisor_clock: SupervisorClock
+):
+    driver = create_mock_driver(
+        [
+            TurnEndStep(cost_usd=0.01),
+            append_step(root, stop_record()),
+            EmitStep(emit=make_turn_end(origin="injected", user_message_ids=("another-message",))),
+            supervisor_clock.jump_step(supervisor_clock.deadline_ms),
+            blocked_step(),
+        ]
+    )
+
+    result = await run_supervised(
+        root, driver, deadline_ms=supervisor_clock.deadline_ms, grace_ms=50
+    )
+
+    assert result.ended_by == "wall-clock"
+
+
+class _SecondSendHangsSession(DelegatingSession):
+    """Hands every reply to the agent, but never returns the second reply's id."""
+
+    def __init__(self, inner: DriverSession) -> None:
+        super().__init__(inner)
+        self._sends = 0
+
+    @override
+    async def send(self, text: str) -> str:
+        self._sends += 1
+        message_id = await super().send(text)
+        if self._sends == 2:
+            await asyncio.Event().wait()
+        return message_id
+
+
+async def test_supervise_when_injected_turn_end_names_the_previous_reply_does_leave_the_new_reply_outstanding(
+    root: str, supervisor_clock: SupervisorClock
+):
+    driver = WrapDriver(
+        create_mock_driver(
+            [
+                TurnEndStep(cost_usd=0.01),
+                TurnEndStep(cost_usd=0.02),
+                append_step(root, stop_record()),
+                EmitStep(
+                    emit=make_turn_end(origin="injected", user_message_ids=(mock_reply_id(1),))
+                ),
+                supervisor_clock.jump_step(supervisor_clock.deadline_ms),
+                blocked_step(),
+            ]
+        ),
+        lambda session, _abort: _SecondSendHangsSession(session),
+    )
+
+    result = await run_supervised(
+        root, driver, deadline_ms=supervisor_clock.deadline_ms, grace_ms=50
+    )
+
+    assert result.ended_by == "wall-clock"
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +377,8 @@ async def test_supervise_when_driver_settles_on_end_at_turn_boundary_does_leave_
     driver = WrapDriver(create_mock_driver(_SPEND_CAP_AT_SETTLE.script(root)))
 
     await _supervise_boundary_case(root, driver, _SPEND_CAP_AT_SETTLE, supervisor_clock)
-    # Outlast the grace period, so a grace timer left armed would still be running.
+    # Let the run's cancelled tasks finish unwinding, so only a task the run
+    # leaked is left.
     await asyncio.sleep(0.15)
 
     assert asyncio.all_tasks() == {asyncio.current_task()}

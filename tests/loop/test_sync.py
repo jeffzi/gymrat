@@ -24,6 +24,7 @@ from gymrat.errors import GymratError
 from gymrat.loop.sync import SyncResult, sync_to_experiment
 from gymrat.session.paths import experiment_worktree_dir
 from tests._git import commit_all, git_exclude_path, run_git
+from tests._platform import needs_symlinks
 from tests.loop._settle import start_with
 
 
@@ -154,11 +155,19 @@ def _rename_with_dirty_source(session_repo: str) -> str:
     return "README.md"
 
 
+def _experiment_renames_edited_source(session_repo: str) -> str:
+    """Stage a rename of README.md in the experiment while the main tree edits the source."""
+    run_git(["mv", "README.md", "GUIDE.md"], experiment_worktree_dir(session_repo))
+    (Path(session_repo) / "README.md").write_text("# Main change\n", encoding="utf-8")
+    return "README.md"
+
+
 @pytest.mark.parametrize(
     "arrange",
     [
         pytest.param(_both_modify_readme, id="modified-on-both-sides"),
         pytest.param(_rename_with_dirty_source, id="rename-source"),
+        pytest.param(_experiment_renames_edited_source, id="experiment-rename-source"),
     ],
 )
 def test_sync_to_experiment_when_experiment_has_conflicting_changes_does_refuse_leaving_worktree_intact(
@@ -227,6 +236,19 @@ def test_sync_to_experiment_when_file_renamed_does_mirror_the_main_tree_paths(
     assert _text_or_none(experiment / "GUIDE.md") == expected_guide
 
 
+def test_sync_to_experiment_when_experiment_rename_not_edited_in_main_does_sync_without_restoring_source(
+    session_repo: str,
+):
+    experiment = Path(experiment_worktree_dir(session_repo))
+    run_git(["mv", "README.md", "GUIDE.md"], str(experiment))
+    (Path(session_repo) / "extra.py").write_text("x = 1\n", encoding="utf-8")
+
+    result = sync_to_experiment(session_repo)
+
+    assert result.files == ("extra.py",)
+    assert _text_or_none(experiment / "README.md") is None
+
+
 # ---------------------------------------------------------------------------
 # copies
 # ---------------------------------------------------------------------------
@@ -274,6 +296,17 @@ def _rooted(victim: Path, experiment: Path) -> str:
     return f"/{victim.name}"
 
 
+def _drive_relative(victim: Path, experiment: Path) -> str:
+    """``victim``'s name behind its drive letter with no root, as ``C:victim.txt``.
+
+    Only the drive clause refuses it: it has no root and no ``..`` component.
+    """
+    return f"{victim.drive}{victim.name}"
+
+
+_NEEDS_WIN32_DRIVES = pytest.mark.skipif(sys.platform != "win32", reason="win32 drive letters")
+
+
 def _climbing(victim: Path, experiment: Path) -> str:
     """``victim`` as a path relative to ``experiment`` that climbs out through ``..``."""
     return os.path.relpath(victim, experiment)
@@ -282,9 +315,11 @@ def _climbing(victim: Path, experiment: Path) -> str:
 @pytest.mark.parametrize(
     ("spell_victim", "entry"),
     [
-        pytest.param(_absolute, " D {hostile}", id="absolute"),
         pytest.param(_rooted, " D {hostile}", id="rooted-without-a-drive"),
         pytest.param(_climbing, " D {hostile}", id="dot-dot"),
+        pytest.param(
+            _drive_relative, " D {hostile}", id="drive-relative", marks=_NEEDS_WIN32_DRIVES
+        ),
         pytest.param(_absolute, "R  README.md\0{hostile}", id="rename-source"),
     ],
 )
@@ -324,10 +359,7 @@ def test_sync_to_experiment_when_status_names_path_outside_worktree_does_refuse_
     assert _tree_snapshot(str(experiment)) == before
 
 
-_NEEDS_POSIX_SYMLINKS = pytest.mark.skipif(sys.platform == "win32", reason="POSIX symlinks")
-
-
-@_NEEDS_POSIX_SYMLINKS
+@needs_symlinks
 @pytest.mark.parametrize(
     "create_target",
     [
@@ -349,7 +381,7 @@ def test_sync_to_experiment_when_entry_is_symlink_does_sync_as_symlink(
     assert synced_link.readlink() == Path("target")
 
 
-@_NEEDS_POSIX_SYMLINKS
+@needs_symlinks
 def test_sync_to_experiment_when_experiment_path_is_symlink_does_replace_link_leaving_target_untouched(
     session_repo: str,
     tmp_path: Path,
@@ -447,16 +479,6 @@ def _write_below_notes(repo: str) -> str:
     return "notes/x.txt"
 
 
-def _remove_below_notes(repo: str) -> str:
-    """Commit ``notes/x.txt``, open a session, then delete it in the main tree."""
-    (Path(repo) / "notes").mkdir()
-    (Path(repo) / "notes" / "x.txt").write_text("nested\n", encoding="utf-8")
-    commit_all(repo, "add notes")
-    start_with(repo)
-    run_git(["rm", "-q", "notes/x.txt"], repo)
-    return "notes/x.txt"
-
-
 def _rename_from_below_notes(repo: str) -> str:
     """Commit ``notes/x.txt``, open a session, then rename it out of ``notes`` in the main tree."""
     (Path(repo) / "notes").mkdir()
@@ -489,19 +511,13 @@ def _notes_as_symlink_to_outside_directory(experiment: Path, outside: Path) -> N
             _write_below_notes,
             _notes_as_symlink_to_outside_directory,
             id="write-below-directory-symlink",
-            marks=_NEEDS_POSIX_SYMLINKS,
-        ),
-        pytest.param(
-            _remove_below_notes,
-            _notes_as_symlink_to_outside_directory,
-            id="remove-below-directory-symlink",
-            marks=_NEEDS_POSIX_SYMLINKS,
+            marks=needs_symlinks,
         ),
         pytest.param(
             _rename_from_below_notes,
             _notes_as_symlink_to_outside_directory,
             id="rename-from-below-directory-symlink",
-            marks=_NEEDS_POSIX_SYMLINKS,
+            marks=needs_symlinks,
         ),
     ],
 )

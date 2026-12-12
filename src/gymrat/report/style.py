@@ -22,7 +22,6 @@ import re
 from typing import TYPE_CHECKING, Literal
 
 from rich.console import Console
-from rich.markup import escape
 
 from gymrat.utils import color_from_env
 
@@ -79,12 +78,38 @@ SCOPE_SEPARATOR = "·"
 # A backtick-wrapped inline code span; the capture group is its content.
 _INLINE_CODE_PATTERN = re.compile(r"`([^`]+)`")
 
+# A run of backslashes (group 1) and what follows it (group 2): a bracket rich
+# reads as a tag, any other opening bracket, or the end of the text.
+_SPAN_ESCAPE_PATTERN = re.compile(r"(\\*)(\[[a-z#/@][^[]*?]|\[|\Z)")
+
+
+def _escape_span_text(match: re.Match[str]) -> str:
+    backslashes, rest = match.groups()
+    if rest == "":
+        # The span's closing tag follows: rich reads each backslash pair before
+        # a tag as one literal backslash.
+        return backslashes * 2
+    if rest == "[":
+        # Rich drops the one backslash right before a bracket that opens no tag.
+        return f"{backslashes}\\["
+    return f"{backslashes}{backslashes}\\{rest}"
+
+
+def _escape_exact(text: str) -> str:
+    # Valid only where a tag directly follows the text, as it does in every
+    # caller: the trailing backslash run is doubled for that tag.
+    return _SPAN_ESCAPE_PATTERN.sub(_escape_span_text, text)
+
 
 def markup(text: str, style: str) -> str:
-    """Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
+    r"""Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
 
     The single markup primitive the report package styles a run of plain text
     with; :func:`render_lines` resolves the span to ANSI (or strips it) once.
+
+    The text renders exactly as given, backslashes included: ``a\[b`` and a
+    trailing ``\\`` come out unchanged, as they do in a table column header.
+    :func:`rich.markup.escape` alone drops a backslash in both cases.
 
     Args:
         text: The plain text to wrap.
@@ -93,7 +118,7 @@ def markup(text: str, style: str) -> str:
     Returns:
         The text wrapped in rich-markup style tags.
     """
-    return f"[{style}]{escape(text)}[/]"
+    return f"[{style}]{_escape_exact(text)}[/]"
 
 
 def join_header_parts(parts: Sequence[str]) -> str:
@@ -109,9 +134,9 @@ def highlight_inline_code(text: str) -> str:
     :func:`render_lines` decide how to present them. Each span is styled
     independently, and text with no backtick pair comes back unchanged.
 
-    The code content is passed through :func:`rich.markup.escape` so that
-    markup-significant characters in a command or path render literally rather
-    than being parsed as further markup.
+    The code content renders exactly as written, as :func:`markup` renders its
+    text: markup-significant characters and backslashes in a command or path
+    come out literally rather than being parsed as further markup.
 
     Args:
         text: Prose that may contain backtick-wrapped inline code spans.
@@ -120,15 +145,11 @@ def highlight_inline_code(text: str) -> str:
         Rich markup with each ``` `...` ``` span replaced by its escaped content
         wrapped in a blue span.
     """
-
-    def style_span(match: re.Match[str]) -> str:
-        return _code_span(match.group(1))
-
-    return _INLINE_CODE_PATTERN.sub(style_span, text)
+    return _INLINE_CODE_PATTERN.sub(lambda match: _code_span(match.group(1)), text)
 
 
 def _code_span(code: str) -> str:
-    return f"[blue]{escape(code)}[/blue]"
+    return f"[blue]{_escape_exact(code)}[/blue]"
 
 
 def format_hint(text: str) -> str:
@@ -152,7 +173,7 @@ def format_hint(text: str) -> str:
     """
     # Splitting on a pattern with one capture group alternates prose and code.
     parts = [
-        _code_span(piece) if index % 2 else escape(piece)
+        _code_span(piece) if index % 2 else _escape_exact(piece)
         for index, piece in enumerate(_INLINE_CODE_PATTERN.split(text))
     ]
     return f"[dim]{''.join(parts)}[/dim]"

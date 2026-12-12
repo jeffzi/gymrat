@@ -18,13 +18,15 @@ SDK's own dataclasses.
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable, Mapping
+import uuid
+from collections.abc import AsyncIterable, AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from math import ceil, isfinite
 from typing import TYPE_CHECKING, Protocol
 
 from gymrat import utils
 from gymrat.agent_env import TRACEPARENT_ENV
+from gymrat.config import absolute_config_env
 from gymrat.supervisor.driver import (
     Driver,
     DriverSession,
@@ -300,11 +302,11 @@ class ClaudeClient(Protocol):
         """Establish the session with the agent backend."""
         ...
 
-    async def query(self, prompt: str) -> None:
-        """Send the kickoff prompt that starts the agent's work.
+    async def query(self, prompt: str | AsyncIterable[dict[str, object]]) -> None:
+        """Send a prompt to the agent.
 
         Args:
-            prompt: The initial prompt text to send.
+            prompt: The kickoff text, or a stream of SDK user-message dicts.
         """
         ...
 
@@ -369,10 +371,12 @@ def _build_options(prompt: SessionPrompt) -> dict[str, object]:
     # both the default and max tool-use timeout variables. Automatically moving
     # a command to the background is disabled (empty string) because it would
     # otherwise detach a long `gymrat` command into the background, where the
-    # agent can no longer observe its output or exit status.
+    # agent can no longer observe its output or exit status. The agent's shell
+    # runs in ``prompt.cwd``, so the gymrat it runs gets the config path absolute.
     timeout_ms = str(prompt.command_timeout_ms)
     options["env"] = {
         **_traceparent_env(prompt.traceparent),
+        **absolute_config_env(),
         "CLAUDE_CODE_DEFAULT_TOOL_USE_TIMEOUT_MS": timeout_ms,
         "CLAUDE_CODE_MAX_TOOL_USE_TIMEOUT_MS": timeout_ms,
         "CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS": "",
@@ -404,6 +408,40 @@ async def _disconnect_quietly(client: ClaudeClient, warn: utils.WarnSink) -> Non
 # ---------------------------------------------------------------------------
 
 
+def _user_message(text: str, message_id: str) -> dict[str, object]:
+    """An SDK user message carrying ``text``, stamped with ``message_id`` for result matching."""
+    return {
+        "type": "user",
+        "message": {"role": "user", "content": text},
+        "parent_tool_use_id": None,
+        "uuid": message_id,
+    }
+
+
+async def _single_message(message: dict[str, object]) -> AsyncIterator[dict[str, object]]:
+    yield message
+
+
+def _user_message_ids(message: "ResultMessage") -> tuple[str, ...]:
+    """The ids of the user messages a result's turn took in.
+
+    Older CLIs and some results report only the id of the message that
+    started the turn, so that one stands in when the full list is missing.
+
+    Args:
+        message: The result closing the turn.
+
+    Returns:
+        The ids in the order the turn took the messages in; empty when the
+        result names none.
+    """
+    if message.user_message_uuids is not None:
+        return tuple(message.user_message_uuids)
+    if message.user_message_uuid is not None:
+        return (message.user_message_uuid,)
+    return ()
+
+
 class _ClaudeSession:
     """Runs one SDK session as a task; ``outcome`` settles when the stream ends.
 
@@ -412,6 +450,11 @@ class _ClaudeSession:
     the running cost, and later stops leave that cost untouched. ``interrupt``
     is soft — it calls ``client.interrupt()`` without tearing down the
     connection — while ``abort`` disconnects the client to unblock the stream.
+
+    An ``interrupt`` that lands while a turn is running keeps drawing the
+    stream until that turn's result arrives, so the outcome carries the cost
+    the interrupted turn reports. Messages drawn while waiting emit nothing. An
+    ``abort`` ends the wait, leaving the cost at the last result's figure.
     """
 
     def __init__(
@@ -434,6 +477,8 @@ class _ClaudeSession:
         self._cost_usd = 0.0
         self._mapper = MessageMapper(observer, prompt.cwd)
         self._turn_end_count: int = 0
+        self._turn_open = False
+        self._awaiting_interrupted_result = False
         self._stopped: SessionOutcome | None = None
         self._result_outcome: SessionOutcome | None = None
         self._task: asyncio.Task[SessionOutcome] = asyncio.create_task(self._run())
@@ -451,18 +496,23 @@ class _ClaudeSession:
 
     async def interrupt(self) -> None:
         if self._claim_interrupted() and self._client is not None:
+            self._awaiting_interrupted_result = self._turn_open
             await self._client.interrupt()
 
-    async def send(self, text: str) -> None:
+    async def send(self, text: str) -> str:
+        # A fresh id per message: the CLI can skip a message whose id it has seen.
+        message_id = str(uuid.uuid4())
         if self._stopped is not None or self._result_outcome is not None or self._client is None:
-            return
+            return message_id
+        self._turn_open = True
         try:
-            await self._client.query(text)
+            await self._client.query(_single_message(_user_message(text, message_id)))
         except Exception as err:  # noqa: BLE001 - query failure settles the session as error
             self._stopped = SessionOutcome(
                 reason="error", cost_usd=self._cost_usd, message=str(err)
             )
             await self._disconnect()
+        return message_id
 
     async def end(self) -> None:
         if self._stopped is not None or self._result_outcome is not None:
@@ -524,7 +574,7 @@ class _ClaudeSession:
         finally:
             await self._teardown()
 
-    async def _stream(self, factory: ClientFactory) -> SessionOutcome:
+    def _client_options(self) -> dict[str, object]:
         options = _build_options(self._prompt)
         tools = self._tools
         if tools is not None:
@@ -533,14 +583,22 @@ class _ClaudeSession:
         hooks = self._hooks
         if hooks is not None:
             options["hooks"] = hooks()
-        client = factory(options)
+        return options
+
+    async def _stream(self, factory: ClientFactory) -> SessionOutcome:
+        client = factory(self._client_options())
         self._client = client
         self._abort_task = asyncio.create_task(self._watch_abort())
         await client.connect()
         if self._stopped is not None:
             return self._stopped
+        self._turn_open = True
         await client.query(self._prompt.kickoff)
         async for message in client.receive_messages():
+            if self._awaiting_interrupted_result:
+                if self._take_interrupted_turn_cost(message):
+                    break
+                continue
             if self._stopped is not None:
                 break
             turns_before = self._turn_end_count
@@ -555,7 +613,7 @@ class _ClaudeSession:
             # Yield so an observer-scheduled interrupt or a fired abort is
             # applied before the next message is drawn from the stream.
             await asyncio.sleep(0)
-            if self._stopped is not None:
+            if self._stopped is not None and not self._awaiting_interrupted_result:
                 break
         return self._settled_or(
             self._result_outcome
@@ -636,10 +694,33 @@ class _ClaudeSession:
                     else "injected"
                 ),
                 budget_exhausted=budget_exhausted,
+                user_message_ids=_user_message_ids(message),
             )
         )
         self._turn_end_count += 1
+        self._turn_open = False
         self._mapper.last_top_level_text = ""
+
+    def _take_interrupted_turn_cost(self, message: object) -> bool:
+        """Commit the interrupted turn's reported cost once its result arrives.
+
+        Args:
+            message: The message drawn from the stream while waiting.
+
+        Returns:
+            Whether ``message`` is the interrupted turn's result.
+        """
+        from claude_agent_sdk import (  # noqa: PLC0415 -- deferred to avoid import-time SDK load
+            ResultMessage,
+        )
+
+        if not isinstance(message, ResultMessage):
+            return False
+        cost = usable_cost(message.total_cost_usd)
+        if cost is not None:
+            self._commit_cost(cost)
+            self._stopped = SessionOutcome(reason="interrupted", cost_usd=cost)
+        return True
 
     def _commit_cost(self, cost: float) -> None:
         """Set the running cost and notify observers.

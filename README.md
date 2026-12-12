@@ -137,7 +137,7 @@ than parse output it cut short. Keep logging out of the code you measure.
 | `gymrat probe [names…]`                     | Spot-check the experiment worktree against the recorded baseline           |
 | `gymrat iterate`                            | Measure the experiment worktree against the baseline                       |
 | `gymrat keep [-m "<message>"]`              | Commit an improved iteration whose checks pass                             |
-| `gymrat discard`                            | Revert the experiment worktree to its last commit                          |
+| `gymrat discard`                            | Revert the experiment worktree to the last kept commit (baseline if none)  |
 | `gymrat status`                             | Print the session history                                                  |
 | `gymrat sync`                               | Copy uncommitted main-tree edits into the experiment worktree              |
 | `gymrat stop -m "<report>"`                 | Record a closing report in the session log (the session stays open)        |
@@ -172,7 +172,7 @@ direction = "lower" # per-metric overrides: direction, gating, exact, resolution
 resolution = 41.67 # one measurement step, in ns: a timer that ticks at 24 MHz
 
 [kinds.time]
-resolution = 41.67 # every time metric that sets no step of its own
+resolution = 41.67 # every time metric with no [metrics] resolution; overrides a step the adapter reads
 ```
 
 The file also accepts `runbook`, `unstable_noise_pct`, and per-kind `[kinds]` overrides of
@@ -232,12 +232,13 @@ values.
 
 ```console
 gymrat start --baseline main   # pin the baseline and open the session
+gymrat measure --record .gymrat/worktrees/baseline   # record the baseline to compare against
 # ...edit code in the experiment worktree...
 gymrat probe decode#time   # bench the edit alone and print its delta; records no iteration
 gymrat iterate             # measure the edit against the baseline
 gymrat keep -m "vectorize decode loop"   # commit it if it improved and checks pass
 gymrat keep --allow-unimproved           # ...or commit an unimproved iteration anyway
-gymrat discard             # ...or revert the worktree to its last commit
+gymrat discard             # ...or revert the worktree to the last kept commit (the baseline if none)
 gymrat status              # session history so far
 gymrat sync                # copy uncommitted main-tree edits into the worktree
 gymrat stop -m "done"      # record a closing report in the session log

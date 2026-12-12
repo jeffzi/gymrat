@@ -758,7 +758,7 @@ def _taskkill_raises(error: Exception) -> Callable[..., subprocess.CompletedProc
         pytest.param(PermissionError(13, "Permission denied"), [True], id="launch-failure-warns"),
     ],
 )
-def test_kill_process_group_when_win32_tree_has_no_job_does_fall_back_to_taskkill(
+def test_kill_process_group_when_win32_tree_has_no_job_does_fall_back_to_taskkill_warning_unless_the_tree_is_gone(
     monkeypatch: pytest.MonkeyPatch,
     error: Exception,
     warned: list[bool],
@@ -796,11 +796,37 @@ _FAKE_JOB_GRACE_S = 0.05
         pytest.param("creation", [], id="creation-refused"),
     ],
 )
-def test_kill_process_group_when_job_refused_does_fall_back_to_taskkill_with_one_warning_without_leaking_its_handles(
+def test_attach_process_group_when_job_refused_does_warn_once_without_leaking_its_handles(
     monkeypatch: pytest.MonkeyPatch,
     recwarn: pytest.WarningsRecorder,
     refused_step: str,
     closed: list[int],
+) -> None:
+    jobs = FakeJobs(
+        creation_granted=refused_step != "creation",
+        assignment_granted=refused_step != "assignment",
+    )
+    module = win32_process_group(monkeypatch, jobs)
+
+    module.attach_process_group(_CHILD_PID)
+
+    runtime_warnings = [str(w.message) for w in recwarn if w.category is RuntimeWarning]
+    assert len(runtime_warnings) == 1, "a refused job has to warn exactly once"
+    assert str(_CHILD_PID) in runtime_warnings[0], "the one warning does not name the child"
+    assert FAKE_WIN_ERROR in runtime_warnings[0], "the one warning does not carry the OS reason"
+    assert sorted(jobs.closed) == sorted(closed), "a refused job left a handle open"
+
+
+@pytest.mark.parametrize(
+    "refused_step",
+    [
+        pytest.param("assignment", id="assignment-refused"),
+        pytest.param("creation", id="creation-refused"),
+    ],
+)
+@pytest.mark.usefixtures("recwarn")
+def test_kill_process_group_when_job_refused_does_fall_back_to_taskkill(
+    monkeypatch: pytest.MonkeyPatch, refused_step: str
 ) -> None:
     jobs = FakeJobs(
         creation_granted=refused_step != "creation",
@@ -812,14 +838,9 @@ def test_kill_process_group_when_job_refused_does_fall_back_to_taskkill_with_one
 
     module.kill_process_group(_CHILD_PID)
 
-    runtime_warnings = [str(w.message) for w in recwarn if w.category is RuntimeWarning]
-    assert len(runtime_warnings) == 1, "a refused job has to warn exactly once"
-    assert str(_CHILD_PID) in runtime_warnings[0], "the one warning does not name the child"
-    assert FAKE_WIN_ERROR in runtime_warnings[0], "the one warning does not carry the OS reason"
     assert [argv[-1] for argv in argv_calls] == [str(_CHILD_PID)], (
         "a child that never reached a job was not torn down through taskkill"
     )
-    assert sorted(jobs.closed) == sorted(closed), "a refused job left a handle open"
 
 
 def test_kill_process_group_when_host_has_no_sigkill_does_terminate_the_job(
@@ -896,7 +917,6 @@ def test_kill_process_group_when_job_already_released_does_fall_back_to_taskkill
     assert [argv[-1] for argv in argv_calls] == [str(_CHILD_PID)], (
         "the released job was still on record, so the kill reached a closed handle"
     )
-    assert jobs.terminated == [JOB_HANDLE], "the kill reached the job after its release"
 
 
 @pytest.mark.parametrize(

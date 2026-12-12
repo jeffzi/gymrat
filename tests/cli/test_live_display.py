@@ -32,7 +32,7 @@ from rich.text import Text
 
 from gymrat.cli.live_display import ErasableLive, format_timestamp, mount_live
 from gymrat.signals import install_termination_cleanup, write_on_exit
-from tests._process_helpers import InterruptedTerminal, ProcessExit, track_cleanups
+from tests._process_helpers import InterruptedTerminal, ProcessExit
 from tests._rich import (
     KEPT_LINE,
     TERMINATION_SIGNAL,
@@ -330,14 +330,18 @@ def test_mount_live_when_mounting_raises_does_roll_back_the_mount(
     error: type[Exception],
     message: str,
     monkeypatch: pytest.MonkeyPatch,
+    raise_signal: Callable[[int], int],
 ):
-    registry = track_cleanups(monkeypatch, "gymrat.cli.live_display")
     live = build_live()
-
     with pytest.raises(error, match=message):
         mount_live(live)
+    install_termination_cleanup(lambda: None)
+    stderr = StringIO()
+    monkeypatch.setattr(sys, "stderr", stderr)
 
-    assert (live.is_started, registry.live(), registry.uninstall_counts()) == (False, [], [1])
+    raise_signal(TERMINATION_SIGNAL)
+
+    assert (live.is_started, stderr.getvalue()) == (False, "")
 
 
 def test_mount_live_when_rollback_stop_raises_does_raise_the_mount_failure_with_a_note():

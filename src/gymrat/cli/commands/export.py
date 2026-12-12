@@ -56,8 +56,9 @@ def export_command(
         session_log: Path to the session's ``session.jsonl``, or ``None`` for
             the current repository's session log.
         endpoint: OTLP HTTP endpoint URL from ``--endpoint``, or ``None`` to
-            read ``OTEL_EXPORTER_OTLP_ENDPOINT``; surrounding whitespace is
-            trimmed, and no endpoint or a blank one is an error.
+            read ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT``, then
+            ``OTEL_EXPORTER_OTLP_ENDPOINT``; surrounding whitespace is trimmed,
+            and no endpoint or a blank one is an error.
         color: The ``--color``/``--no-color`` flag, or ``None`` when neither
             was given.
         debug: The ``--debug`` flag; shows stack traces on errors.
@@ -102,7 +103,7 @@ def _export(session_log: str | None, endpoint: str | None) -> None:
 
     session_dir = Path(session_log).parent
     supervisor_logs = [str(path) for path in sorted(session_dir.glob(supervisor_log_name("*")))]
-    count = replay_session(session_log, supervisor_logs)
+    count = replay_session(header, session_log, supervisor_logs)
     if session_span_dropped():
         msg = f"No spans recorded for session {session_id}: the tracer drops them."
         raise GymratError(

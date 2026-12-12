@@ -68,7 +68,7 @@ from gymrat.session.paths import repo_root
 from gymrat.session.progress_file import SidecarWriter, clear_progress
 from gymrat.session.store import require_open_session
 from gymrat.signals import install_termination_cleanup
-from gymrat.utils import MS_PER_SECOND, fan_out, is_tty, write_and_flush
+from gymrat.utils import MS_PER_SECOND, fan_out, is_tty, os_error_reason, write_and_flush
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -98,15 +98,18 @@ _KeepMessageOption = Annotated[
 
 def _subscriber_failure_sink(warn: WarnSink) -> Callable[[Exception], None]:
     # fan_out hands over only the exception, never the subscriber that raised
-    # it, so a failure recurring on every event is recognized by its text.
-    reported: set[str] = set()
+    # it, so a failure recurring on every event is recognized by its text. An
+    # OSError's text names the file it hit, and each atomic write targets a
+    # fresh temporary file, so its reason stands in for the text.
+    reported: set[tuple[type[Exception], str]] = set()
 
     def report(error: Exception) -> None:
-        text = str(error)
-        if text in reported:
+        reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
+        key = (type(error), reason)
+        if key in reported:
             return
-        reported.add(text)
-        message = f"warning: {text}"
+        reported.add(key)
+        message = f"warning: {error}"
         if is_debug_mode():
             message += "\n" + "".join(traceback.format_exception(error)).rstrip()
         warn(message)

@@ -84,11 +84,6 @@ class CompareFlags(SharedFlags):
     fail_on: tuple[FailOnCondition, ...] = ()
 
 
-def _serialize_fail_on(conditions: tuple[FailOnCondition, ...]) -> str:
-    """Serialize fail-on conditions to the CLI grammar for trace args."""
-    return ",".join(str(condition) for condition in conditions)
-
-
 def should_fail_gate(conditions: tuple[FailOnCondition, ...], result: ComparisonResult) -> bool:
     """Decide whether the ``--fail-on`` gate fails this run, so the process exits non-zero.
 
@@ -215,7 +210,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             flags,
             baseline=baseline_spec.display_label,
             candidates=[spec.display_label for spec in candidate_specs],
-            fail_on=_serialize_fail_on(flags.fail_on) or None,
+            fail_on=",".join(str(condition) for condition in flags.fail_on) or None,
         )
 
         async def body(trace: CommandTrace) -> tuple[ComparisonResult, bool]:

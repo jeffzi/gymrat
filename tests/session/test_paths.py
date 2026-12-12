@@ -21,7 +21,6 @@ from gymrat.session.paths import (
     lockfile_path,
     repo_root,
     repository_lookup_error,
-    session_dir,
     supervisor_log_name,
 )
 from tests._git import add_worktree, run_git
@@ -214,10 +213,9 @@ def test_repo_root_when_foreign_worktree_sits_in_gymrat_dir_does_return_that_wor
 # ---------------------------------------------------------------------------
 
 
-def test_archived_session_path_when_given_session_id_does_name_it_in_the_session_dir():
+def test_archived_session_path_when_given_session_id_does_name_the_file_after_it():
     result = Path(archived_session_path(ROOT, SESSION_ID))
 
-    assert result.parent == Path(session_dir(ROOT))
     assert SESSION_ID in result.name
 
 

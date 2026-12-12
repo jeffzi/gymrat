@@ -1,255 +1,170 @@
-"""The seam kit the ``gymrat supervise`` command tests share.
+"""The kit the ``gymrat supervise`` command tests share: a ready repository and a scripted driver.
 
-``install_seams`` replaces every seam ``commands.supervise`` composes over —
-the doctor gate, config resolution, pre-flight, kickoff, the Claude driver, the
-supervisor run, the run-end exit sequence, the progress reporter, and the signal
-cleanup — at the names the command imports them under, and returns the
-recorders a test asserts on. The git-exclude write stays real.
+``ready_session`` commits a bench, a runbook and a ``gymrat.toml`` to the scratch
+repository and opens a session on a recorded baseline, so the doctor gate,
+config resolution, pre-flight, kickoff, supervisor run, exit sequence and
+reporter all run for real.
+
+One seam is replaced: ``install_driver`` swaps ``create_claude_driver`` for a
+scripted mock driver, the one part of a run no test can reach. The command's
+termination cleanups install for real; the autouse signal fixture in
+``tests/conftest.py`` restores the dispositions after each test.
 """
 
-from collections.abc import Callable, Coroutine
+import asyncio
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from types import SimpleNamespace
-from typing import Any
-from unittest.mock import Mock, create_autospec
+from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 from typer.testing import Result
 
 from gymrat.cli.app import app
-from gymrat.cli.supervise.preflight import PreflightFlags, doctor_gate, run_preflight
-from gymrat.cli.supervise.progress import SuperviseReporter, create_supervise_reporter
-from gymrat.config import ResolvedConfig, StopConfig, SuperviseConfig
-from gymrat.loop.start import StartResult
-from gymrat.session.store import ReadSessionResult
-from gymrat.signals import install_termination_cleanup
+from gymrat.session.paths import session_dir
+from gymrat.session.records import SessionLogRecord
 from gymrat.supervisor.claude import create_claude_driver
-from gymrat.supervisor.events import SessionObserver
-from gymrat.supervisor.exit_sequence import ExitReport, ExitStep, run_exit_sequence
-from gymrat.supervisor.kickoff import compose_kickoff
-from gymrat.supervisor.supervise import SupervisionResult, supervise
-from tests._config import resolved_config
-from tests.cli._command_stubs import (
-    stub_config,
+from gymrat.supervisor.driver import DriverSession, SessionPrompt
+from gymrat.supervisor.events import SessionObserver, event_from_wire
+from gymrat.utils import loads_strict_json
+from tests._git import EMIT_ONE_BENCH, run_git
+from tests.cli._runner import runner
+from tests.config._toml import write_config
+from tests.loop._settle import start_with
+from tests.session.records._fixtures import append_records, baseline_record, stop_record
+from tests.supervisor._fixtures import (
+    ActionStep,
+    MockStep,
+    TurnEndStep,
+    create_mock_driver,
 )
-from tests.cli._runner import (
-    runner,
-)
-from tests.cli.supervise._fixtures import make_supervision_result
-from tests.session.records._fixtures import empty_session_state, session_record, worktrees_at
 
 #: The wall-clock cap the ``--max-minutes``-driven tests assert against.
 CAP_MINUTES = 10
 CAP_MS = CAP_MINUTES * 60_000
 
+_BASELINE_LABEL = ".gymrat/worktrees/baseline"
+_BASELINE_DURATION_MS = 1_000
+
 
 # ---------------------------------------------------------------------------
-# seam installation
+# the repository and session a run starts from
 # ---------------------------------------------------------------------------
 
 
-def _uninstall_cleanup() -> None:
-    """Stand for the zero-argument handle ``install_termination_cleanup`` returns."""
+def ready_config(repo: str, **config: object) -> None:
+    """Commit a bench, a runbook and a ``gymrat.toml`` the doctor gate and pre-flight pass quietly.
+
+    A checks command is configured so the pre-flight has no gate-off warning to
+    print.
+
+    Args:
+        repo: The scratch repository, already chdir'd into.
+        **config: ``gymrat.toml`` entries beside the bench, adapter and runbook.
+    """
+    (Path(repo) / "runbook.md").write_text("# runbook\n", encoding="utf-8")
+    (Path(repo) / "bench.sh").write_text(EMIT_ONE_BENCH, encoding="utf-8")
+    write_config(
+        Path(repo),
+        {
+            "bench": "sh bench.sh",
+            "adapter": "metric-lines",
+            "runbook": "runbook.md",
+            "checks": "true",
+            **config,
+        },
+    )
+    run_git(["add", "-A"], repo)
+    run_git(["commit", "-m", "ready the bench"], repo)
+
+
+def ready_session(repo: str, history: Sequence[SessionLogRecord] = (), **config: object) -> None:
+    """Commit a runnable config, then open a session on a recorded, timed baseline.
+
+    The baseline's duration lets the pre-flight estimate one iterate, so it has
+    no estimate-missing note to print.
+
+    Args:
+        repo: The scratch repository, already chdir'd into.
+        history: Records logged after the baseline record.
+        **config: ``gymrat.toml`` entries beside the bench, adapter and runbook.
+    """
+    ready_config(repo, **config)
+    baseline = baseline_record(label=_BASELINE_LABEL, duration_ms=_BASELINE_DURATION_MS)
+    start_with(repo, (baseline, *history))
+
+
+def stop_step(repo: str) -> ActionStep:
+    """A step that has the agent log ``gymrat stop``, so the next turn end finishes the run."""
+
+    async def log_stop() -> None:
+        append_records(repo, stop_record())
+
+    return ActionStep(action=log_stop)
+
+
+def finishing_script(repo: str) -> list[MockStep]:
+    """One turn that logs a stop and ends, so the supervisor finishes the session."""
+    return [stop_step(repo), TurnEndStep(cost_usd=0.01)]
+
+
+# ---------------------------------------------------------------------------
+# the driver
+# ---------------------------------------------------------------------------
 
 
 @dataclass(slots=True)
-class Seams:
-    """The recorders and doubles a single command run wires up.
+class Driven:
+    """What the scripted driver was handed: each session's prompt, in start order.
 
-    ``supervise_calls`` / ``reporter_calls`` / ``exit_calls`` capture the keyword
-    payloads their seams received; ``install_cleanup`` keeps the run from
-    installing a real signal handler. The reporter's observer and warn sinks
-    append to ``observed_events`` and ``warnings``. The fake supervisor run calls ``supervise_hook`` (when set) with
-    its recorded call before returning, and the fake exit sequence returns
-    ``exit_report`` after calling ``exit_hook`` (when set) with its recorded call,
-    so a test can act from inside either.
-    ``session_result`` is what the reporter's session reader returns right now:
-    the reporter shows it at construction and again only after
-    ``refresh_session``, so a change made later reaches the summary only
-    through a refresh.
+    A ``start_error`` makes every start raise it instead of playing ``steps``.
     """
 
-    observed_events: list[object] = field(default_factory=list)
-    observer: SessionObserver = field(init=False)
-    warnings: list[str] = field(default_factory=list)
-    exit_report: ExitReport = field(
-        default_factory=lambda: ExitReport(
-            steps=(ExitStep(kind="nothing", text="nothing to settle"),)
-        )
-    )
-    supervise_hook: Callable[[dict[str, Any]], None] | None = None
-    exit_hook: Callable[[dict[str, Any]], None] | None = None
-    exit_calls: list[dict[str, Any]] = field(default_factory=list)
-    session_result: ReadSessionResult | None = None
-    install_cleanup: Mock = field(
-        default_factory=lambda: create_autospec(
-            install_termination_cleanup,
-            name="install_termination_cleanup",
-            return_value=create_autospec(_uninstall_cleanup),
-        )
-    )
-    doctor_gate: Mock = field(
-        default_factory=lambda: create_autospec(doctor_gate, name="doctor_gate")
-    )
-    supervise_calls: list[dict[str, Any]] = field(default_factory=list)
-    reporter_calls: list[dict[str, object]] = field(default_factory=list)
+    steps: Sequence[MockStep]
+    start_error: Exception | None = None
+    prompts: list[SessionPrompt] = field(default_factory=list)
 
-    def __post_init__(self) -> None:
-        self.observer = self.observed_events.append
+    def start(
+        self,
+        prompt: SessionPrompt,
+        observer: SessionObserver,
+        abort: asyncio.Event | None = None,
+    ) -> DriverSession:
+        """Record ``prompt``, then start the scripted session."""
+        self.prompts.append(prompt)
+        if self.start_error is not None:
+            raise self.start_error
+        return create_mock_driver(self.steps).start(prompt, observer, abort)
 
 
-def command_config(
-    *, stop: StopConfig | None = None, supervise: SuperviseConfig | None = None
-) -> ResolvedConfig:
-    """A resolved config the pre-flight returns and the kickoff/reporter read fields off of."""
-    return resolved_config(runbook="runbook.md", stop=stop, supervise=supervise)
-
-
-def make_start_result(root: str = "/repo") -> StartResult:
-    """Build a ``StartResult`` carrying sensible defaults."""
-    rec = session_record(worktrees=worktrees_at(root))
-    return StartResult(
-        session=rec,
-        state=empty_session_state(),
-        resumed=False,
-    )
-
-
-def _patch_supervise(
+def install_driver(
     monkeypatch: pytest.MonkeyPatch,
-    fake: Callable[..., Coroutine[object, object, SupervisionResult]],
-) -> None:
-    """Replace the command's supervisor run with ``fake``, called against the real signature.
-
-    The replacement is an autospec of :func:`gymrat.supervisor.supervise.supervise`
-    whose side effect is ``fake``, so a call the real function would reject fails
-    the test instead of reaching ``fake``.
-
-    Args:
-        monkeypatch: The fixture the replacement is installed through.
-        fake: The coroutine function that stands in for the supervisor run.
-    """
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.supervise",
-        create_autospec(supervise, side_effect=fake),
-    )
-
-
-def _install_fake_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
-    def fake_preflight(*, root: str, config: object, flags: PreflightFlags) -> StartResult:
-        return make_start_result(root)
-
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.run_preflight",
-        create_autospec(run_preflight, side_effect=fake_preflight),
-    )
-
-
-def _install_fake_exit_sequence(monkeypatch: pytest.MonkeyPatch, seams: Seams) -> None:
-    """Replace the exit sequence with a fake that records each call and returns ``exit_report``."""
-
-    async def fake_run_exit_sequence(context: object, **kwargs: object) -> ExitReport:
-        call = {"context": context, **kwargs}
-        seams.exit_calls.append(call)
-        if seams.exit_hook is not None:
-            seams.exit_hook(call)
-        return seams.exit_report
-
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.run_exit_sequence",
-        create_autospec(run_exit_sequence, side_effect=fake_run_exit_sequence),
-    )
-
-
-def _install_fake_reporter(monkeypatch: pytest.MonkeyPatch, seams: Seams) -> None:
-    """Replace the dashboard reporter with one whose sinks feed ``seams``' recorders."""
-
-    def fake_reporter(**kwargs: object) -> SuperviseReporter:
-        seams.reporter_calls.append(kwargs)
-        shown = SimpleNamespace(session=seams.session_result)
-
-        def refresh_session() -> None:
-            shown.session = seams.session_result
-
-        return SuperviseReporter(
-            observer=seams.observer,
-            stop=lambda: None,
-            frame=lambda: "",
-            exit_phase=lambda _phase: None,
-            warn=seams.warnings.append,
-            refresh_session=refresh_session,
-            session_result=lambda: shown.session,
-            final_text=lambda: None,
-        )
-
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.create_supervise_reporter",
-        create_autospec(create_supervise_reporter, side_effect=fake_reporter),
-    )
-
-
-def install_seams(
-    monkeypatch: pytest.MonkeyPatch,
+    steps: Sequence[MockStep],
     *,
-    config: ResolvedConfig | None = None,
-    result: SupervisionResult | None = None,
-    raises: Exception | None = None,
-    real_reporter: bool = False,
-) -> Seams:
-    """Replace every seam ``commands.supervise`` composes over, returning the recorders.
+    start_error: Exception | None = None,
+) -> Driven:
+    """Replace the Claude driver with one playing ``steps``.
 
     Args:
         monkeypatch: The fixture the replacements are installed through.
-        config: The config the resolve seam returns; a default command config when omitted.
-        result: The supervision result the supervisor seam hands back.
-        raises: An error the supervisor seam raises instead of returning ``result``.
-        real_reporter: Keep the real dashboard reporter instead of the recording
-            fake. ``reporter_calls``, ``observed_events`` and ``warnings`` stay
-            empty.
+        steps: The script every started session plays.
+        start_error: An error every session start raises instead of playing
+            ``steps``.
 
     Returns:
-        The recorders and doubles the run is wired to.
+        The driver, recording what each session was started with.
     """
-    seams = Seams()
-    resolved = config if config is not None else command_config()
-    handed_back = result if result is not None else make_supervision_result()
-
-    def fake_compose(
-        cfg: object,
-        prompt: object = None,
-        *,
-        experiment_worktree: object,
-    ) -> SimpleNamespace:
-        return SimpleNamespace(kickoff="begin optimization", system_prompt_append="system prompt")
-
-    async def fake_supervise(**kwargs: object) -> SupervisionResult:
-        seams.supervise_calls.append(kwargs)
-        if seams.supervise_hook is not None:
-            seams.supervise_hook(seams.supervise_calls[-1])
-        if raises is not None:
-            raise raises
-        return handed_back
-
-    monkeypatch.setattr("gymrat.cli.commands.supervise.doctor_gate", seams.doctor_gate)
-    stub_config(monkeypatch, "supervise", resolved)
-    _install_fake_preflight(monkeypatch)
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.compose_kickoff",
-        create_autospec(compose_kickoff, side_effect=fake_compose),
-    )
+    driven = Driven(steps=steps, start_error=start_error)
     monkeypatch.setattr(
         "gymrat.cli.commands.supervise.create_claude_driver",
-        create_autospec(create_claude_driver, return_value=object()),
+        create_autospec(create_claude_driver, return_value=driven),
     )
-    _patch_supervise(monkeypatch, fake_supervise)
-    _install_fake_exit_sequence(monkeypatch, seams)
-    if not real_reporter:
-        _install_fake_reporter(monkeypatch, seams)
-    monkeypatch.setattr(
-        "gymrat.cli.commands.supervise.install_termination_cleanup", seams.install_cleanup
-    )
-    monkeypatch.setattr("gymrat.session.budget.install_termination_cleanup", seams.install_cleanup)
-    return seams
+    return driven
+
+
+# ---------------------------------------------------------------------------
+# running the command and reading what it left
+# ---------------------------------------------------------------------------
 
 
 def run(*extra: str, prompt: str = "optimize it", max_minutes: str = str(CAP_MINUTES)) -> Result:
@@ -264,3 +179,15 @@ def run(*extra: str, prompt: str = "optimize it", max_minutes: str = str(CAP_MIN
         The runner's result.
     """
     return runner.invoke(app, ["supervise", prompt, "--max-minutes", max_minutes, *extra])
+
+
+def default_log_path(repo: str) -> Path:
+    """The one supervisor log a run wrote under the session directory."""
+    (log,) = Path(session_dir(repo)).glob("supervisor-*.jsonl")
+    return log
+
+
+def logged_events(log_path: Path) -> list[object]:
+    """Every event a supervisor log holds, in write order."""
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    return [event_from_wire(loads_strict_json(line)) for line in lines]

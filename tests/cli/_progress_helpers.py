@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING, Protocol
 
+from gymrat.cli import live_display
 from gymrat.cli.iterate.progress import IterateRenderer
 from gymrat.cli.iterate.state import IterationFacts
 from gymrat.cli.progress import ProgressReporter, RunShape
@@ -12,11 +13,34 @@ from gymrat.progress_events import PassFinished, PassStarted
 from tests._rich import Clock, sealed_console, track
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Literal
 
+    import pytest
     from rich.console import Console
 
+    from gymrat.cli.live_display import ErasableLive
     from gymrat.progress_events import ProgressEvent
+
+
+def record_mounted_lives(monkeypatch: pytest.MonkeyPatch) -> list[ErasableLive]:
+    """Keep the real ``mount_live``, collecting each live display a renderer mounts.
+
+    Args:
+        monkeypatch: Replaces ``mount_live`` for the test's duration.
+
+    Returns:
+        The live displays mounted so far, in mount order; it grows as renderers mount.
+    """
+    mounted: list[ErasableLive] = []
+    real_mount: Callable[[ErasableLive], Callable[[], None]] = live_display.mount_live
+
+    def recording_mount(live: ErasableLive) -> Callable[[], None]:
+        mounted.append(live)
+        return real_mount(live)
+
+    monkeypatch.setattr(live_display, "mount_live", recording_mount)
+    return mounted
 
 
 class _Reporting(Protocol):

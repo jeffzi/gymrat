@@ -29,7 +29,7 @@ from gymrat.session.paths import budget_path
 from gymrat.session.records import SessionLogRecord
 from tests._clock import freeze_now_ms
 from tests._process_helpers import track_cleanups
-from tests.session._budget import LIVE_BUDGET
+from tests.session._budget import LIVE_BUDGET, block_supervise_lock, install_budget
 from tests.session.records._fixtures import baseline_record, iteration_record
 
 
@@ -123,6 +123,13 @@ def test_read_held_budget_when_file_written_does_return_it_while_held_whatever_t
     result = read_held_budget(root)
 
     assert result == expected
+
+
+def test_read_held_budget_when_no_budget_file_does_return_none_without_probing_the_lock(root: str):
+    with block_supervise_lock(root):
+        result = read_held_budget(root)
+
+    assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +226,7 @@ def test_arm_budget_when_removal_refused_does_warn_through_the_given_sink(
         ),
     ],
 )
-def test_estimate_iterate_duration_when_records_vary_does_prefer_an_iteration_duration_over_a_baseline_one(
+def test_estimate_iterate_duration_when_records_vary_does_use_the_newest_timed_iteration_else_double_the_newest_timed_baseline(
     records: list[SessionLogRecord], expected: DurationEstimate | None
 ):
     result = estimate_iterate_duration(records)
@@ -236,22 +243,30 @@ _TIMED_RECORDS: list[SessionLogRecord] = [baseline_record(duration_ms=420_000)]
 
 
 @pytest.mark.parametrize(
-    ("supervise_lock", "budget_written", "records"),
+    ("supervise_lock", "records"),
     [
-        pytest.param(True, False, _TIMED_RECORDS, id="no-budget-file"),
-        pytest.param(False, True, _TIMED_RECORDS, id="supervise-lock-free"),
-        pytest.param(True, True, None, id="records-unreadable"),
-        pytest.param(True, True, [baseline_record(), iteration_record()], id="no-record-timed"),
+        pytest.param(False, _TIMED_RECORDS, id="supervise-lock-free"),
+        pytest.param(True, None, id="records-unreadable"),
+        pytest.param(True, [baseline_record(), iteration_record()], id="no-record-timed"),
     ],
     indirect=["supervise_lock"],
 )
 @pytest.mark.usefixtures("supervise_lock")
 def test_iterate_headroom_when_an_input_is_missing_does_return_none(
-    root: str, budget_written: bool, records: Sequence[SessionLogRecord] | None
+    root: str, records: Sequence[SessionLogRecord] | None
 ):
-    if budget_written:
-        write_budget(root, LIVE_BUDGET)
+    write_budget(root, LIVE_BUDGET)
 
     result = iterate_headroom(root, lambda: records)
 
     assert result is None
+
+
+def test_iterate_headroom_when_deadline_passed_does_return_zero_time_left_with_the_estimate(
+    root: str, monkeypatch: pytest.MonkeyPatch
+):
+    install_budget(root, monkeypatch, deadline_ms=90_000.0, frozen_now_ms=100_000)
+
+    result = iterate_headroom(root, lambda: _TIMED_RECORDS)
+
+    assert result == (0.0, estimate_iterate_duration(_TIMED_RECORDS))

@@ -268,21 +268,24 @@ def test_advance_when_untracked_tool_ends_does_log_it_without_summary_or_livenes
 
 
 def test_advance_when_more_tools_finish_than_the_finished_tool_bound_does_keep_only_the_most_recent():
-    state = make_state()
+    before = make_state()
     for index in range(1, 5):
         at_ms = 1000 + index * 1000
-        state = advance(
-            state,
+        before = advance(
+            before,
             tool_start_event("Read", f"t-{index}", at_ms, input_summary=f"src/{index}.ts"),
             None,
         )
-        state = advance(
-            state,
-            tool_end_event("Read", f"t-{index}", at_ms + 500, started_at_ms=at_ms),
-            None,
-        )
+        if index < 4:
+            before = advance(
+                before,
+                tool_end_event("Read", f"t-{index}", at_ms + 500, started_at_ms=at_ms),
+                None,
+            )
 
-    assert [tool.input_summary for tool in state.finished_tools] == [
+    after = advance(before, tool_end_event("Read", "t-4", 5500, started_at_ms=5000), None)
+
+    assert [tool.input_summary for tool in after.finished_tools] == [
         "src/2.ts",
         "src/3.ts",
         "src/4.ts",
@@ -327,18 +330,6 @@ def two_nested_tools_state() -> ReporterState:
     return advance(
         state, tool_start_event("Grep", "grep-1", 2100, parent_tool_use_id="bash-1"), None
     )
-
-
-def test_advance_when_one_of_two_nested_tools_ends_does_show_the_one_still_running():
-    before = two_nested_tools_state()
-
-    after = advance(
-        before, tool_end_event("Grep", "grep-1", 2500, parent_tool_use_id="bash-1"), None
-    )
-
-    assert dict(after.nested) == {
-        "bash-1": RunningTool(tool_name="Read", input_summary="...", since=2000)
-    }
 
 
 def test_advance_when_parent_tool_ends_does_drop_only_its_own_nested_tools():

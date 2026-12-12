@@ -16,8 +16,8 @@ from tests.report._measurements import create_measurement_result, measured_metri
 if TYPE_CHECKING:
     import pytest
 
-    from gymrat.loop.baseline import MeasureOptions
     from gymrat.report.types import MeasurementResult
+    from gymrat.sampling import RunOptions, TargetSpec
 
 #: The rounds the recorded baseline reports, whose ``total_ms`` median is 100.
 BASELINE_SAMPLES: tuple[dict[str, float], ...] = ({"total_ms": 98.0}, {"total_ms": 102.0})
@@ -36,10 +36,8 @@ class MeasureRecorder:
     """A stand-in for the measurement engine that records every call it answers.
 
     The engine is the one boundary a probe crosses into the consumer's bench
-    script, so it is replaced wholesale. The recorder keeps the options each call
-    passed in ``calls``, which is how a test reads the target, bench command, and
-    sample count a probe asked for, and what the caller wired its progress
-    callback to.
+    script, so it is replaced wholesale. The recorder keeps the target each call
+    asked for in ``targets``.
 
     Args:
         result: The measurement every call hands back.
@@ -47,10 +45,11 @@ class MeasureRecorder:
 
     def __init__(self, result: MeasurementResult) -> None:
         self.result = result
-        self.calls: list[MeasureOptions] = []
+        self.targets: list[TargetSpec] = []
 
-    async def __call__(self, options: MeasureOptions) -> MeasurementResult:
-        self.calls.append(options)
+    async def __call__(self, *, run: RunOptions, target: TargetSpec) -> MeasurementResult:
+        del run
+        self.targets.append(target)
         return self.result
 
 

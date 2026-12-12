@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, override
 
 from gymrat import utils
@@ -195,14 +195,6 @@ class _DashboardShell(LiveDisplayMixin):
         if line is not None:
             self._write_plain_line(line, event.at // utils.NS_PER_MS)
 
-    def refresh_session(self) -> None:
-        """Re-read the session, keeping the previous result when the read fails."""
-        session = self._read_session()
-        if session is None:
-            return
-        self.state = replace(self.state, session_result=session)
-        self._refresh_live()
-
     def exit_phase(self, phase: ExitPhase) -> None:
         """Show the run-end exit sequence's phase, once per phase change.
 
@@ -233,8 +225,7 @@ class SuperviseReporter:
             does nothing.
         frame: Renders the current dashboard frame.
         warn: Reports a warning as plain text without tearing the display; only
-            the first failed session read, event-driven or refreshed, is
-            reported here.
+            the first failed session read is reported here.
         session_result: The session state as of the last re-read, which is what
             the closing summary reports once the display has stopped.
         final_text: The text of the agent's last finished turn, or ``None`` before
@@ -242,10 +233,6 @@ class SuperviseReporter:
         exit_phase: Shows the run-end exit sequence's current phase: live mode
             repaints the frame, plain mode writes the phase line once per phase
             change.
-        refresh_session: Re-reads the session so ``session_result`` reflects
-            writes no event announced, such as an exit-sequence step that failed
-            after writing to the session log. A successful re-read writes no
-            plain line; a failed read keeps the previous result.
     """
 
     observer: SessionObserver
@@ -255,7 +242,6 @@ class SuperviseReporter:
     session_result: Callable[[], ReadSessionResult | None]
     final_text: Callable[[], str | None]
     exit_phase: Callable[[ExitPhase], None]
-    refresh_session: Callable[[], None]
 
 
 # ---------------------------------------------------------------------------
@@ -366,5 +352,4 @@ def create_supervise_reporter(  # noqa: PLR0913 - one parameter per reporter kno
         session_result=lambda: shell.state.session_result,
         final_text=lambda: shell.state.last_agent_text,
         exit_phase=shell.exit_phase,
-        refresh_session=shell.refresh_session,
     )

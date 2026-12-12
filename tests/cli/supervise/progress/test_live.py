@@ -1,8 +1,8 @@
 """Live-wiring, repaint, session-refresh and render-failure tests.
 
 Tests for the single repaint an event or exit phase that changes state
-triggers, the session refresh that re-reads the session and repaints only when
-the re-read succeeds, and a frame that fails to render: the last good frame
+triggers, the session re-read a tool end triggers, which keeps the session
+shown before it when the read fails, and a frame that fails to render: the last good frame
 holds with one warning, a fresh frame returns once the failures stop, and a
 setup frame that fails warns through the dashboard.
 
@@ -34,6 +34,7 @@ from tests.cli.supervise._fixtures import (
     fire_launch_and_iterate_start,
     launched,
     make_reporter,
+    orphan_tool_end_event,
     render_frame,
 )
 from tests.supervisor._fixtures import (
@@ -98,26 +99,23 @@ def test_exit_phase_when_live_mode_and_phase_changes_does_repaint_once(mock_live
 
 
 @pytest.mark.parametrize(
-    ("reread", "expected_session", "expected_repaints"),
+    ("reread", "expected_session"),
     [
-        pytest.param(KEPT_READ, KEPT_READ, 1, id="reread"),
+        pytest.param(KEPT_READ, KEPT_READ, id="reread"),
         pytest.param(
-            RuntimeError("session file unreadable"), EMPTY_READ, 0, id="reread-fails-keeps-previous"
+            RuntimeError("session file unreadable"), EMPTY_READ, id="reread-fails-keeps-previous"
         ),
     ],
 )
-def test_refresh_session_when_live_does_show_only_a_successful_reread(
-    mock_live_cls: MagicMock,
-    reread: ReadSessionResult | Exception,
-    expected_session: ReadSessionResult,
-    expected_repaints: int,
+@pytest.mark.usefixtures("mock_live_cls")
+def test_observer_when_live_and_a_tool_end_rereads_does_show_only_a_successful_reread(
+    reread: ReadSessionResult | Exception, expected_session: ReadSessionResult
 ):
     kit = launched(make_reporter(read_session=Mock(side_effect=[EMPTY_READ, reread])))
-    repaints = _repaints_from_now(mock_live_cls)
 
-    kit.reporter.refresh_session()
+    kit.reporter.observer(orphan_tool_end_event())
 
-    assert (kit.reporter.session_result(), repaints()) == (expected_session, expected_repaints)
+    assert kit.reporter.session_result() == expected_session
 
 
 # ---------------------------------------------------------------------------

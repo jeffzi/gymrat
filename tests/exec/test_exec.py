@@ -463,6 +463,7 @@ def _fail_sweep_step(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
 
         monkeypatch.setattr(os, "kill", kill_failing_first_probe)
         return
+
     failing_signal = signal.SIGTERM if step == "terminate" else signal.SIGKILL
 
     def killpg_failing_step(group_pid: int, signal_number: int) -> None:
@@ -473,18 +474,15 @@ def _fail_sweep_step(monkeypatch: pytest.MonkeyPatch, step: str) -> None:
     monkeypatch.setattr(os, "killpg", killpg_failing_step)
 
 
-@pytest.mark.parametrize("step", ["terminate", "kill"])
-async def test_kill_live_process_groups_when_a_group_step_raises_does_warn_once_per_group_naming_step_and_error(
+async def test_kill_live_process_groups_when_the_kill_step_raises_does_warn_once_per_group_naming_step_and_error(
     spawned_processes: list[asyncio.subprocess.Process],
     make_opts: Callable[..., ExecOptions],
     monkeypatch: pytest.MonkeyPatch,
     recwarn: pytest.WarningsRecorder,
     background_runs: list[ExecTask],
-    *,
-    step: str,
 ) -> None:
     await _start_term_ignoring_runs(spawned_processes, make_opts, background_runs)
-    _fail_sweep_step(monkeypatch, step)
+    _fail_sweep_step(monkeypatch, "kill")
 
     exec_mod.kill_live_process_groups()
     # The runs settle after the test, and a settling run kills its group: the
@@ -493,7 +491,7 @@ async def test_kill_live_process_groups_when_a_group_step_raises_does_warn_once_
 
     for proc in spawned_processes:
         [message] = killpg_warnings(recwarn, proc.pid)
-        assert re.search(rf"\b{step}\b", message)
+        assert re.search(r"\bkill\b", message)
         assert _STEP_ERROR in message
 
 

@@ -38,7 +38,7 @@ import subprocess
 import sys
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Sequence
 from ctypes import wintypes
 from pathlib import Path
 
@@ -465,7 +465,7 @@ def kill_process_group(pid: int, *, defer_refusal: bool = False) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def wait_for_process_group_exit(leaders: Iterable[int], timeout_s: float) -> None:
+def wait_for_process_group_exit(leaders: Sequence[int], timeout_s: float) -> None:
     """Block until no member of any group led by ``leaders`` is running, or ``timeout_s`` elapses.
 
     This is the signal path's grace, where there is no event loop to await on: a
@@ -484,9 +484,8 @@ def wait_for_process_group_exit(leaders: Iterable[int], timeout_s: float) -> Non
     """
     if sys.platform == "win32":
         return
-    waited = list(leaders)
     deadline = monotonic() + timeout_s
-    while any(_group_running(pid) for pid in waited):
+    while any(_group_running(pid) for pid in leaders):
         if monotonic() >= deadline:
             return
         sleep(EXIT_POLL_S)
@@ -671,28 +670,13 @@ def _handle_refusal(pid: int, error: OSError, *, defer_refusal: bool) -> bool:
     if error.errno == errno.EPERM:
         if defer_refusal:
             return True
-        if _group_settled(pid):
+        # Only macOS refuses a group holding nothing but zombies. Linux delivers
+        # a group signal to zombies, so a refusal there always comes from a live
+        # member and its member listing has nothing to rule out.
+        if sys.platform == "darwin" and _darwin_group_settled(pid):
             return False
     _warn(f"killpg failed for pid {pid}: {error}")
     return False
-
-
-def _group_settled(group_id: int) -> bool:
-    """Whether the group ``group_id`` has nothing left to stop after an ``EPERM`` refusal.
-
-    Only macOS lists a group's members with their state, and only macOS refuses
-    a group holding nothing but zombies. Linux delivers a group signal to
-    zombies, so a refusal there always comes from a live member.
-
-    Args:
-        group_id: The process group that refused the signal.
-
-    Returns:
-        ``True`` when every member is a zombie or exiting, or the group is
-        confirmed gone; ``False`` whenever a live member cannot be ruled out,
-        including when the listing fails.
-    """
-    return sys.platform == "darwin" and _darwin_group_settled(group_id)
 
 
 def _darwin_group_settled(group_id: int) -> bool:
@@ -703,8 +687,8 @@ def _darwin_group_settled(group_id: int) -> bool:
     at all. A probe tells them apart: the kernel answers ``ESRCH`` for a group
     that is really gone.
 
-    Kept apart from ``_group_settled`` so type checkers running for another
-    platform still analyze this body instead of treating it as unreachable.
+    Kept apart from its caller's platform check so type checkers running for
+    another platform still analyze this body instead of treating it as unreachable.
 
     Args:
         group_id: The process group that refused the signal.

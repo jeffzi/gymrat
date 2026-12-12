@@ -27,7 +27,7 @@ from gymrat.session.paths import (
     experiment_worktree_dir,
     session_jsonl_path,
 )
-from gymrat.session.records import SessionConfig, SessionHooks, SessionLogRecord
+from gymrat.session.records import SessionConfig, SessionHooks
 from gymrat.session.store import fold_session, read_records
 from gymrat.session.workspace import BaselineRef, remove_worktrees
 from gymrat.utils import now_ns
@@ -369,6 +369,35 @@ def test_start_session_when_putting_the_closed_log_back_fails_does_warn_naming_b
     assert str(jsonl) in warning
 
 
+@needs_mode_bits
+def test_start_session_when_finalized_failing_and_the_new_log_unreadable_does_keep_the_archive(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    start_session(repo, "main", CONFIG)
+    closed = _close_session_with_one_keep(repo)
+    closed_log = log_records(repo)
+    archived = archived_session_path(repo, closed)
+    log = Path(session_jsonl_path(repo))
+    real_fsync = os.fsync
+
+    def fail_and_lock_the_new_log(descriptor: int) -> None:
+        if Path(archived).exists():
+            log.chmod(0o000)
+            raise OSError(5, "sync failed")
+        real_fsync(descriptor)
+
+    monkeypatch.setattr(
+        os, "fsync", create_autospec(os.fsync, side_effect=fail_and_lock_the_new_log)
+    )
+    warnings: list[str] = []
+
+    with pytest.raises(OSError, match="sync failed"):
+        start_session(repo, "main", CONFIG, warn=warnings.append)
+
+    assert read_records(archived) == closed_log
+    assert any(archived in warning for warning in warnings), warnings
+
+
 # ---------------------------------------------------------------------------
 # when the baseline worktree went missing
 # ---------------------------------------------------------------------------
@@ -485,38 +514,3 @@ def test_start_session_when_baseline_ref_is_a_directory_does_raise_naming_the_re
         start_session(repo, target_dir, CONFIG)
 
     assert target_dir in str(excinfo.value)
-
-
-def test_start_session_when_finalized_failing_and_the_new_log_unreadable_does_keep_the_archive(
-    repo: str, monkeypatch: pytest.MonkeyPatch
-):
-    start_session(repo, "main", CONFIG)
-    closed = _close_session_with_one_keep(repo)
-    closed_log = log_records(repo)
-    archived = archived_session_path(repo, closed)
-    real_fsync = os.fsync
-    real_read_records = read_records
-
-    def fail_once_archived(descriptor: int) -> None:
-        if Path(archived).exists():
-            raise OSError(5, "sync failed")
-        real_fsync(descriptor)
-
-    def unreadable_once_archived(path: str) -> list[SessionLogRecord]:
-        if Path(archived).exists() and path == session_jsonl_path(repo):
-            msg = "log unreadable"
-            raise GymratError(msg)
-        return real_read_records(path)
-
-    monkeypatch.setattr(os, "fsync", create_autospec(os.fsync, side_effect=fail_once_archived))
-    monkeypatch.setattr(
-        "gymrat.loop.start.read_records",
-        create_autospec(read_records, side_effect=unreadable_once_archived),
-    )
-    warnings: list[str] = []
-
-    with pytest.raises(OSError, match="sync failed"):
-        start_session(repo, "main", CONFIG, warn=warnings.append)
-
-    assert read_records(archived) == closed_log
-    assert any(archived in warning for warning in warnings), warnings

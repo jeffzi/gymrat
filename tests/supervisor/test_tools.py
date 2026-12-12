@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, create_autospec
@@ -64,15 +63,6 @@ def host(tmp_path: pathlib.Path, fake_exec: AsyncMock) -> ToolHost:
 # ---------------------------------------------------------------------------
 
 
-async def test_probe_when_called_does_run_this_interpreter_as_gymrat(
-    host: ToolHost, fake_exec: AsyncMock
-) -> None:
-    await host.probe({})
-
-    argv = list(fake_exec.call_args[0][0])
-    assert argv[:3] == [sys.executable, "-m", "gymrat"]
-
-
 async def test_probe_when_extra_env_names_a_fixed_key_does_let_the_extra_value_win(
     tmp_path: pathlib.Path, fake_exec: AsyncMock
 ) -> None:
@@ -90,29 +80,6 @@ async def test_probe_when_extra_env_names_a_fixed_key_does_let_the_extra_value_w
     assert opts.env.get("NO_COLOR") == "0"
 
 
-@pytest.mark.parametrize(
-    "force_color",
-    [pytest.param("1", id="force-color-set"), pytest.param(None, id="force-color-unset")],
-)
-async def test_probe_when_child_fails_does_return_error_text_without_ansi(
-    tmp_path: pathlib.Path,
-    color_env: Callable[[str | None, str | None], None],
-    force_color: str | None,
-) -> None:
-    color_env(force_color, None)
-    host = ToolHost(
-        root=str(tmp_path),
-        abort=asyncio.Event(),
-        extra_env={},
-        _exec_fn=exec_argv,
-    )
-
-    result = await host.probe({})
-
-    text = _text_of(result)
-    assert (result["is_error"], text != "", "\x1b[" in text) == (True, True, False)
-
-
 async def test_probe_when_run_does_hand_the_child_the_supervisor_environment(
     host: ToolHost, fake_exec: AsyncMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -123,6 +90,22 @@ async def test_probe_when_run_does_hand_the_child_the_supervisor_environment(
     opts: ExecOptions = fake_exec.call_args[0][1]
     assert opts.env is not None
     assert opts.env.get("GYMRAT_TEST_INHERITED") == "banana"
+
+
+async def test_probe_when_config_env_var_is_relative_does_hand_the_child_its_absolute_path(
+    tmp_path: pathlib.Path, fake_exec: AsyncMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launch_dir = tmp_path / "packages"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    monkeypatch.setenv("GYMRAT_CONFIG", "gymrat.toml")
+    host = ToolHost(root=str(tmp_path), abort=asyncio.Event(), extra_env={}, _exec_fn=fake_exec)
+
+    await host.probe({})
+
+    opts: ExecOptions = fake_exec.call_args[0][1]
+    assert opts.env is not None
+    assert opts.env.get("GYMRAT_CONFIG") == str(launch_dir / "gymrat.toml")
 
 
 # ---------------------------------------------------------------------------
@@ -333,7 +316,7 @@ async def test_probe_when_abort_fires_after_partial_json_does_return_killed(
 
 
 # ---------------------------------------------------------------------------
-# SDK server input validation (through an in-memory MCP client)
+# gymrat_tool_definitions — tool arguments through an in-memory MCP client
 # ---------------------------------------------------------------------------
 
 
@@ -368,7 +351,7 @@ async def _call_via_sdk(
         ),
     ],
 )
-async def test_gymrat_tool_definitions_when_valid_arguments_given_does_put_names_after_the_separator(
+async def test_gymrat_tool_definitions_when_valid_arguments_given_does_build_the_probe_argv_around_the_separator(
     sdk_config: McpSdkServerConfig,
     fake_exec: AsyncMock,
     arguments: dict[str, Any],

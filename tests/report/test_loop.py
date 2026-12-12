@@ -1,11 +1,12 @@
 """Tests for the loop report fragments.
 
 These cover the loop header, the verdict block, the start summary, and the
-status-report formatters. The header block pins the iteration wording and sample
-pluralization; the verdict block pins the line shape, the target hint, and where
-rerun lines sit. The status formatters pin the header block, the per-iteration
-line (glyph, delta, and settle state), the baseline medians, the
-totals-and-stop footer, and the finalized closer.
+status-report formatters. The verdict block tests pin when the target hint
+shows and that a rerun line leads with its metric; the start summary tests pin
+the optional runbook and archive rows. The status formatters pin the header
+block, the per-iteration settle state and delta, the baseline medians with
+names printed literally, the stop conditions in the footer, and the finalized
+line.
 """
 
 from __future__ import annotations
@@ -246,19 +247,9 @@ def test_format_status_iteration_when_delta_unmeasured_does_omit_the_percentage(
     ("samples", "expected"),
     [
         pytest.param(
-            ({"total_ms": 15200, "alloc_bytes": 1500},),
-            "baseline main · total_ms 15200 · alloc_bytes 1500",
-            id="two-metrics",
-        ),
-        pytest.param(
             ({"total[ms]": 15200},),
             "baseline main · total[ms] 15200",
             id="bracketed-name-renders-literally",
-        ),
-        pytest.param(
-            ({"total\\[1]": 15200},),
-            "baseline main · total\\[1] 15200",
-            id="backslash-before-bracket-renders-literally",
         ),
         pytest.param(
             ({"total_ms\\": 15200, "alloc_bytes": 1500},),

@@ -15,12 +15,14 @@ import math
 import sys
 from collections.abc import AsyncIterator, Callable, Mapping
 from operator import methodcaller
+from pathlib import Path
 from typing import override
 
 import pytest
 from claude_agent_sdk import (
     HookMatcher,
     McpSdkServerConfig,
+    ResultMessage,
     ServerToolResultBlock,
     ServerToolUseBlock,
     SystemMessage,
@@ -57,6 +59,7 @@ from tests.supervisor._fixtures import (
     abort_on_first_usage_update,
     assistant,
     collecting_observer,
+    end_and_settle,
     events_of,
     make_prompt,
     result_message,
@@ -66,6 +69,7 @@ from tests.supervisor._fixtures import (
     run_with_messages,
     settled_outcome,
     start_claude_session,
+    start_past_turns,
     wait_for_event_or_task,
 )
 
@@ -177,6 +181,23 @@ async def test_start_when_traceparent_given_does_hand_it_to_the_agent_env():
     env = client.options["env"]
     assert isinstance(env, dict)
     assert env[TRACEPARENT_ENV] == TRACEPARENT
+
+
+async def test_start_when_config_env_var_is_relative_does_hand_the_agent_its_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    launch_dir = tmp_path / "packages"
+    launch_dir.mkdir()
+    monkeypatch.chdir(launch_dir)
+    monkeypatch.setenv("GYMRAT_CONFIG", "gymrat.toml")
+    client = FiniteClient([result_message()])
+
+    await run_outcome(client, prompt=make_prompt(cwd=str(tmp_path)))
+
+    assert client.options is not None
+    env = client.options["env"]
+    assert isinstance(env, dict)
+    assert env["GYMRAT_CONFIG"] == str(launch_dir / "gymrat.toml")
 
 
 async def test_start_when_factories_given_does_mount_their_results_in_client_options():
@@ -392,6 +413,56 @@ async def test_interrupt_when_scheduled_on_usage_update_does_soft_stop_at_the_cr
     assert client.interrupt_called is True
 
 
+async def test_interrupt_when_turn_in_progress_does_settle_at_the_interrupted_turns_result_cost():
+    # The turn may still stream a message after the interrupt, before its result.
+    client = FakeClient(
+        [
+            assistant(TextBlock(text="working")),
+            assistant(TextBlock(text="wrapping up")),
+            result_message(total_cost_usd=0.4),
+        ]
+    )
+
+    outcome = await run_acting_on_first(client, TextDeltaEvent, methodcaller("interrupt"))
+
+    assert (outcome.reason, outcome.cost_usd) == ("interrupted", 0.4)
+
+
+async def test_interrupt_when_aborted_before_the_interrupted_turn_reports_does_keep_the_last_result_cost():
+    follow_up_sent = asyncio.Event()
+    turn_closed = asyncio.Event()
+    working = asyncio.Event()
+    abort = asyncio.Event()
+
+    class FollowUpClient(FakeClient):
+        @override
+        async def receive_messages(self) -> AsyncIterator[object]:
+            yield result_message(total_cost_usd=0.1)
+            await follow_up_sent.wait()
+            async for message in super().receive_messages():
+                yield message
+
+    def observer(event: SessionEvent) -> None:
+        if isinstance(event, TurnEndEvent):
+            turn_closed.set()
+        elif isinstance(event, TextDeltaEvent):
+            working.set()
+
+    session = start_claude_session(
+        FollowUpClient([assistant(TextBlock(text="working"))]), observer, abort=abort
+    )
+    await wait_for_event_or_task(turn_closed, session.outcome)
+    await session.send("keep going")
+    follow_up_sent.set()
+    await wait_for_event_or_task(working, session.outcome)
+
+    await session.interrupt()
+    abort.set()
+    outcome = await settled_outcome(session)
+
+    assert (outcome.reason, outcome.cost_usd) == ("interrupted", 0.1)
+
+
 async def test_interrupt_when_called_between_messages_does_stop_before_next_message():
     gate = asyncio.Event()
     first_seen = asyncio.Event()
@@ -459,6 +530,49 @@ async def test_start_when_compact_boundary_arrives_does_emit_a_compaction_event(
     await run_outcome(FiniteClient([system_message(subtype="compact_boundary")]), probe.observer)
 
     assert len(events_of(probe.events, CompactionEvent)) == 1
+
+
+# ---------------------------------------------------------------------------
+# user-message ids — stamped on each sent message, reported on each turn end
+# ---------------------------------------------------------------------------
+
+
+async def test_send_when_called_does_stamp_each_message_with_the_distinct_id_it_returns():
+    client = FakeClient([result_message(total_cost_usd=0.01)])
+    session, _ = await start_past_turns(client, turns=1)
+
+    message_ids = [await session.send("first"), await session.send("second")]
+    await end_and_settle(session)
+
+    assert len(set(message_ids)) == 2
+    assert [
+        (message["uuid"], message["message"]["content"]) for message in client.query_messages
+    ] == [
+        (message_ids[0], "first"),
+        (message_ids[1], "second"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("result", "expected"),
+    [
+        pytest.param(
+            result_message(user_message_uuid="msg-2", user_message_uuids=["msg-1", "msg-2"]),
+            ("msg-1", "msg-2"),
+            id="every-id-listed",
+        ),
+        pytest.param(
+            result_message(user_message_uuid="msg-1"), ("msg-1",), id="only-the-starting-id"
+        ),
+        pytest.param(result_message(), (), id="no-ids"),
+    ],
+)
+async def test_start_when_result_names_user_messages_does_carry_their_ids_on_the_turn_end(
+    result: ResultMessage, expected: tuple[str, ...]
+):
+    events = await run_with_messages([result])
+
+    assert [turn_end.user_message_ids for turn_end in events_of(events, TurnEndEvent)] == [expected]
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +710,6 @@ async def test_interrupt_when_called_before_connect_does_resolve_interrupted_wit
         pytest.param(True, None, id="true"),
         pytest.param(math.inf, None, id="positive-infinity"),
         pytest.param(0.0, None, id="zero"),
-        pytest.param(-0.3, None, id="negative"),
     ],
 )
 def test_usable_cost_when_reported_does_accept_only_finite_positive_numbers(

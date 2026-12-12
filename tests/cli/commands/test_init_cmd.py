@@ -12,11 +12,11 @@ from pathlib import Path
 
 import pytest
 
+from gymrat.agent_env import COMMAND_ORIGIN_ENV
 from gymrat.cli.app import app
 from gymrat.config import CONFIG_FILENAME
 from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
 from tests._ansi import strip_ansi
-from tests.cli._origin import set_origin
 from tests.cli._runner import (
     runner,
 )
@@ -110,7 +110,7 @@ def test_init_when_run_in_a_git_repo_subdirectory_does_print_summary_paths_relat
 
 def test_init_when_supervised_run_live_does_refuse(live_repo: str, monkeypatch: pytest.MonkeyPatch):
     # Run from the tool with a bench: only the live check can stop the scaffold.
-    set_origin(monkeypatch, "tool")
+    monkeypatch.setenv(COMMAND_ORIGIN_ENV, "tool")
 
     result = runner.invoke(app, ["init", "--bench", "npm run bench"])
 

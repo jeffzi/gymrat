@@ -463,9 +463,7 @@ async def _read_stream(reader: asyncio.StreamReader, buffer: OutputBuffer) -> No
     while True:
         chunk = await reader.read(_READ_CHUNK)
         if not chunk:
-            tail = decoder.decode(b"", final=True)
-            if tail:
-                buffer.append(tail, 0)
+            buffer.append(decoder.decode(b"", final=True), 0)
             return
         buffer.append(decoder.decode(chunk), len(chunk))
 
@@ -518,13 +516,6 @@ async def _await_normal(
     """
     await asyncio.gather(stdout_task, stderr_task)
     await proc.wait()
-
-
-async def _cancel_all(tasks: list[asyncio.Task[object]]) -> None:
-    """Cancel every task and await their settling, discarding their outcomes."""
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _build_result(stdout_buf: OutputBuffer, stderr_buf: OutputBuffer, exit_code: int) -> ExecResult:
@@ -791,7 +782,11 @@ async def _settle(
             stderr_truncated=stderr_buf.truncated,
         )
     finally:
-        await _cancel_all([stdout_task, stderr_task, stdin_task, *waiters])
+        # Cancel every task and await their settling, discarding their outcomes.
+        tasks = [stdout_task, stderr_task, stdin_task, *waiters]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def _run(

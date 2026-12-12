@@ -33,6 +33,7 @@ import platform
 import re
 import shlex
 import shutil
+import stat
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -213,10 +214,28 @@ def _skipped_section(title: str, check_name: str) -> CheckSection:
     )
 
 
+def _skill_file_check(*, present: bool | OSError) -> Check:
+    """WARN naming the error when the skill file could not be checked, else its presence check."""
+    if isinstance(present, OSError):
+        return Check(
+            name="skill file", status="warn", detail=f"Could not check the skill file: {present}"
+        )
+    return _presence_check(
+        Check(
+            name="skill file",
+            status="warn",
+            detail="No skill file — Claude Code agents won't have gymrat's workflow instructions",
+            hint="Run `gymrat init` to scaffold the project.",
+        ),
+        present=present,
+        ok_detail="Skill file is installed",
+    )
+
+
 def build_workflow_section(
     config: BenchlessConfig | None,
     *,
-    skill_file_exists: bool,
+    skill_file_exists: bool | OSError,
     config_file_exists: bool,
     config_path: str | None = None,
     init_reaches_config: bool = True,
@@ -232,7 +251,10 @@ def build_workflow_section(
     Args:
         config: The settled benchless configuration to check against, or
             ``None`` when config inspection found problems.
-        skill_file_exists: Whether the project's skill file is installed.
+        skill_file_exists: Whether the project's skill file is installed, or
+            the error that kept its path from being checked; the skill file
+            check then warns naming that error instead of reporting the file
+            missing.
         config_file_exists: Whether a config file was found. It picks the runbook
             fix: ``gymrat init`` leaves an existing config file as it is, so the
             stub comes from ``gymrat init`` and the key has to be added to that
@@ -264,18 +286,7 @@ def build_workflow_section(
             f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to it.'
         )
     checks = [
-        _presence_check(
-            Check(
-                name="skill file",
-                status="warn",
-                detail=(
-                    "No skill file — Claude Code agents won't have gymrat's workflow instructions"
-                ),
-                hint="Run `gymrat init` to scaffold the project.",
-            ),
-            present=skill_file_exists,
-            ok_detail="Skill file is installed",
-        ),
+        _skill_file_check(present=skill_file_exists),
         _presence_check(
             Check(
                 name="checks",
@@ -472,7 +483,7 @@ def render_doctor_json(report: DoctorReport) -> str:
 
 
 _BENCH_TITLE = "Bench"
-_SHELL_OPERATOR_RE = re.compile(r"[;&|(){}<>]")
+_SHELL_OPERATOR_RE = re.compile(r"[;&|(){}<>\n]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -513,9 +524,10 @@ def _first_command_word(bench: str) -> str | None:
     """Extract the first real executable from a shell command string.
 
     Skips env-var assignments (``VAR=val``). The executable check is
-    meaningless for compound shell expressions and for a word only the shell
-    can resolve (``~``, a variable, a command substitution), so those yield no
-    word.
+    meaningless for compound shell expressions (operators or several lines)
+    and for a word only the shell can resolve (``~``, a variable, a command
+    substitution), so those yield no word. On win32 a backslash is a path
+    separator, not an escape, so the bench is split without POSIX escaping.
 
     Args:
         bench: The shell command string to extract the first token from.
@@ -527,15 +539,17 @@ def _first_command_word(bench: str) -> str | None:
     if _SHELL_OPERATOR_RE.search(bench):
         return None
 
+    posix = sys.platform != "win32"
     try:
-        tokens = shlex.split(bench)
+        tokens = shlex.split(bench, posix=posix)
     except ValueError:
         return None
 
     word = next((token for token in tokens if "=" not in token), None)
     if word is None or word.startswith("~") or "$" in word or "`" in word:
         return None
-    return word
+    # Non-POSIX splitting keeps a token's quotes; the executable is what they enclose.
+    return word if posix else word.strip('"')
 
 
 def _executable_check(executable: str, base_dir: str) -> Check:
@@ -612,6 +626,16 @@ def _environment_info() -> EnvironmentInfo:
     )
 
 
+def _is_regular_file(path: Path) -> bool | OSError:
+    """Whether ``path`` is a regular file, or the error that kept it from being checked."""
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as error:
+        return error
+
+
 def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
     """Coordinate the git probe, config inspection, and section builders into a single report.
 
@@ -637,7 +661,7 @@ def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
     settled = inspection.config
     workflow_section = build_workflow_section(
         settled,
-        skill_file_exists=(Path(base_dir) / SKILL_RELATIVE_PATH).is_file(),
+        skill_file_exists=_is_regular_file(Path(base_dir) / SKILL_RELATIVE_PATH),
         config_file_exists=inspection.config_path is not None,
         config_path=inspection.config_path,
         # init writes its stub into base_dir, beside the implicit gymrat.toml only.

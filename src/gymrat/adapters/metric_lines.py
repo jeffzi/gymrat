@@ -149,12 +149,16 @@ class _MetricLinesAdapter:
                 warn(parse_failure)
                 continue
 
-            metric_name = after[:last_eq]
+            raw_name = after[:last_eq]
             # CR and LF never reach a name (the input is split on them above), so this
-            # rejects the other boundaries str.splitlines breaks on.
-            if LINE_TERMINATORS.search(metric_name):
+            # rejects the other boundaries str.splitlines breaks on. It runs before the
+            # strip below, which would otherwise drop a terminator right before the `=`.
+            if LINE_TERMINATORS.search(raw_name):
                 warn(parse_failure)
                 continue
+            # `name = value` names the same metric as `name=value`; a trailing space
+            # left in would also turn `#time` into an unknown `time ` kind.
+            metric_name = raw_name.rstrip()
 
             if not _follows_grammar(metric_name, warn):
                 continue

@@ -128,11 +128,6 @@ def _shape(decision: Decision) -> Decision | type[Reply]:
             id="budget-exhausted-but-ends-on-stop",
         ),
         pytest.param(
-            {"turn": make_turn_end(cost_usd=4.0), "max_usd": 4.0},
-            End(reason="spend-cap"),
-            id="cost-equal-to-max-usd",
-        ),
-        pytest.param(
             {"state": session_state(finalized=finalize_record()), "lock_held": True},
             End(reason="finished"),
             id="finished-before-lock",
@@ -166,6 +161,12 @@ def test_classify_when_conditions_vary_does_decide_in_evaluation_order(
     result = classify_with_defaults(**arguments)
 
     assert _shape(result) == expected
+
+
+def test_classify_when_cost_equals_the_spend_cap_does_end_on_the_spend_cap():
+    result = classify_with_defaults(turn=make_turn_end(cost_usd=4.0), max_usd=4.0)
+
+    assert result == End(reason="spend-cap")
 
 
 def test_classify_when_lock_held_does_wait_without_touching_guard_counters():
@@ -274,8 +275,9 @@ def _discards(first_seq: int, count: int) -> list[SessionLogRecord]:
     return [discard_record(seq=seq) for seq in range(first_seq, first_seq + count)]
 
 
-# Three outcome records at launch (two of them discards) leave one discard short
-# of the limit counted, unless the launch skip wrongly counts the commands too.
+# A launch count of three outcome records skips the first three discards, leaving
+# one discard short of the limit. A skip that counted the two commands as well
+# would pass only the first discard and reach the limit.
 _DISCARDS_AFTER_COMMANDS: list[SessionLogRecord] = [
     command_record(),
     discard_record(seq=1),

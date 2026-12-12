@@ -32,22 +32,6 @@ from gymrat.utils import own_values
 from gymrat.worktree_sweep import CleanupResult, run_with_worktrees
 
 
-@dataclass(frozen=True, slots=True, kw_only=True)
-class MeasureOptions:
-    """Caller-facing configuration for a single measurement run.
-
-    One target, no baseline: nothing is judged, so there is no noise band to set
-    and no verdict to gate on.
-
-    Attributes:
-        run: The bench, sampling, adapter, and config-override settings of the run.
-        target: The revision or directory to measure.
-    """
-
-    run: RunOptions
-    target: TargetSpec
-
-
 @dataclass(frozen=True, slots=True)
 class _Measurement:
     """Everything the measurement phase produced that the result is built from.
@@ -62,17 +46,17 @@ class _Measurement:
 
 
 async def _measure_phase(
-    options: MeasureOptions,
+    run: RunOptions,
+    spec: TargetSpec,
     repo_dir: str,
     worktrees: list[WorktreeInfo],
     abort: asyncio.Event,
 ) -> _Measurement:
     """Resolve the target, sample it, and resolve its metric metadata."""
-    run = options.run
     adapter = get_adapter(run.adapter)
-    target = resolve_target(options.target.target, repo_dir)
+    target = resolve_target(spec.target, repo_dir)
 
-    ctx = to_context(options.target, target, repo_dir, worktrees)
+    ctx = to_context(spec, target, repo_dir, worktrees)
 
     (collected,) = await collect_samples(adapter, [ctx], run.sampling, abort)
 
@@ -92,10 +76,9 @@ def _build_measurement_result(
     measurement: _Measurement,
     cleanup: CleanupResult,
     *,
-    options: MeasureOptions,
+    run: RunOptions,
 ) -> MeasurementResult:
     """Assemble the rendered result from the measurement and the cleanup outcome."""
-    run = options.run
     metrics: dict[str, MetricMeasurement] = {}
     for metric_name, meta in measurement.metric_meta.items():
         stats = compute_metric_stats(metric_name, own_values(measurement.samples, metric_name))
@@ -114,16 +97,19 @@ def _build_measurement_result(
     )
 
 
-async def measure(options: MeasureOptions) -> MeasurementResult:
+async def measure(*, run: RunOptions, target: TargetSpec) -> MeasurementResult:
     """Measure one revision or directory.
 
     Resolves the target's directory or ref, runs the bench ``samples`` times,
     and parses each run with the configured adapter. No verdicts are computed and
     nothing is recorded — that is the caller's job.
 
+    One target, no baseline: nothing is judged, so there is no noise band to set
+    and no verdict to gate on.
+
     Args:
-        options: The target, bench/prepare commands, adapter, and config
-            overrides for the run.
+        run: The bench, sampling, adapter, and config-override settings of the run.
+        target: The revision or directory to measure.
 
     Returns:
         The assembled measurement, ready for a renderer.
@@ -136,8 +122,8 @@ async def measure(options: MeasureOptions) -> MeasurementResult:
             non-zero, or a bench run's stdout overran the capture cap.
     """
     return await run_with_worktrees(
-        partial(_measure_phase, options),
-        partial(_build_measurement_result, options=options),
+        partial(_measure_phase, run, target),
+        partial(_build_measurement_result, run=run),
     )
 
 
@@ -163,10 +149,8 @@ async def measure_baseline(
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
     """
-    options = MeasureOptions(run=run_options, target=target)
-
     start = utils.monotonic_ms()
-    result = await measure(options)
+    result = await measure(run=run_options, target=target)
     duration_ms = int(utils.monotonic_ms() - start)
 
     record = BaselineRecord(

@@ -144,7 +144,7 @@ def test_render_report_when_unstable_around_zero_candidate_median_does_state_noi
 
     highlights = [line.strip() for line in highlight_lines(render_report(result))]
 
-    assert "0B candidate median" in highlights[0]
+    assert re.search(r"(?<![\d.])0B", highlights[0])
 
 
 def test_render_report_when_metric_name_has_colon_word_does_align_deltas_with_other_highlights():
@@ -259,12 +259,12 @@ def _gate_lines(report: str) -> list[str]:
         ),
         pytest.param(
             _tripping_result(5, 1),
-            ReportOptions(fail_on=(GeomeanFailOn(pct=2),)),
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),)),
             id="overall-trips-gated-does-not",
         ),
     ],
 )
-def test_render_report_when_no_gate_condition_trips_does_list_no_gate(
+def test_render_report_when_the_gate_adds_nothing_not_already_shown_does_print_no_gate_line(
     result: ComparisonResult, options: ReportOptions
 ):
     report = render_report(result, options)
@@ -302,8 +302,8 @@ def test_render_report_when_no_gate_condition_trips_does_list_no_gate(
         ),
         pytest.param(
             _tripping_result(1, 5),
-            ReportOptions(fail_on=(GeomeanFailOn(pct=2),)),
-            ["time", "+5.0%", "geomean:2"],
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2.1234567, text="geomean:2.1234567"),)),
+            ["time", "+5.0%", "geomean:2.1234567"],
             id="gated-trips-overall-does-not",
         ),
     ],
@@ -335,7 +335,10 @@ def test_render_report_when_multi_kind_name_holds_backslash_does_print_it_exactl
 
 def test_render_report_when_gating_multi_candidate_does_flag_only_those_that_exceeded():
     highlights = highlight_lines(
-        render_report(grouped_comparison(), ReportOptions(fail_on=(GeomeanFailOn(pct=2),)))
+        render_report(
+            grouped_comparison(),
+            ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),)),
+        )
     )
 
     lines = [line.strip() for line in highlights if line.strip().startswith(("candidate", "⚑"))]
@@ -412,7 +415,7 @@ def _band_lines_for(metrics: MetricComparisons) -> list[str]:
         ),
     ],
 )
-def test_footer_lines_when_verbose_does_name_the_band_cause_per_metric(
+def test_footer_lines_when_verbose_does_give_one_band_line_per_cause(
     metrics: MetricComparisons, expected: list[str]
 ):
     lines = _band_lines_for(metrics)

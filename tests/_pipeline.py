@@ -19,6 +19,7 @@ from gymrat import sampling, worktree_sweep
 from gymrat.exec import ExecOptions, ExecResult
 from gymrat.exec import exec as run_exec
 from gymrat.sampling import RunOptions, SamplingOptions
+from gymrat.signals import install_termination_cleanup
 from gymrat.utils import warn_to_stderr
 from gymrat.worktree_sweep import CleanupResult
 from tests._exec_fixtures import expected_result
@@ -122,4 +123,8 @@ def install_pipeline(
         return expected_result("".join(f"METRIC {key}={value}\n" for key, value in metrics.items()))
 
     monkeypatch.setattr(sampling, "exec", create_autospec(run_exec, side_effect=run))
-    monkeypatch.setattr(worktree_sweep, "install_termination_cleanup", fake_install([]))
+    monkeypatch.setattr(
+        worktree_sweep,
+        "install_termination_cleanup",
+        create_autospec(install_termination_cleanup, side_effect=fake_install([])),
+    )

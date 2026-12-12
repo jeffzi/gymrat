@@ -5,9 +5,9 @@ change to how the table is drawn cannot shift a padding space or a rule dash
 unnoticed. Footer and worktree lines are pinned in ``test_verdicts``.
 
 Color is pinned per element with ``styles_at`` rather than as escape bytes, so
-a change in how rich encodes a style does not read as a regression. Geomean
-aggregate rows are styled here; verdict-cell colors live in ``test_verdicts``
-and multi-candidate cell colors in ``test_multi``.
+a change in how rich encodes a style does not read as a regression. An
+improving geomean row is styled here; verdict-cell colors live in
+``test_verdicts``.
 
 The comparison table's run header override and label truncation, and the
 measurement report's golden output, are pinned here too.
@@ -25,6 +25,7 @@ from gymrat.config import KindEntry
 from gymrat.model import Exclusion
 from gymrat.report.labels import truncate_labels
 from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
+from gymrat.report.table_cells import METRIC_COLUMN_HEADER
 from gymrat.report.text_report import render_measure_report, render_report
 from gymrat.report.types import CandidateMetric, MetricComparison, ReportOptions
 from tests.report._assertions import (
@@ -326,7 +327,7 @@ def test_render_report_when_rendered_does_match_its_golden(
         ),
     ],
 )
-def test_render_report_when_colored_does_style_each_element(
+def test_render_report_when_colored_does_style_an_improving_geomean_as_improved(
     make_result: Callable[[], ComparisonResult], needle: str, marker: str, expected: list[str]
 ):
     line = line_containing(render_report(make_result(), ReportOptions(color=True)), needle)
@@ -344,7 +345,10 @@ def test_render_report_when_header_override_given_does_replace_the_compare_heade
 
     report = render_report(result, ReportOptions(header="iteration 3 · experiment vs baseline"))
 
-    assert table_region(report)[:2] == ["iteration 3 · experiment vs baseline", "metric"]
+    assert table_region(report)[:2] == [
+        "iteration 3 · experiment vs baseline",
+        METRIC_COLUMN_HEADER,
+    ]
 
 
 def test_render_report_when_variant_label_overflows_does_truncate_it():
@@ -358,12 +362,7 @@ def test_render_report_when_variant_label_overflows_does_truncate_it():
 
     header = output.split("\n")[0]
     assert shown in header
-    assert stripped_cells(line_starting_with(output, "metric")) == [
-        "metric",
-        "main",
-        shown,
-        "vs main",
-    ]
+    assert shown in stripped_cells(line_starting_with(output, METRIC_COLUMN_HEADER))
 
 
 # ---------------------------------------------------------------------------

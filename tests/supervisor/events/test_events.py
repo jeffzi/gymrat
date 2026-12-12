@@ -40,7 +40,6 @@ from gymrat.supervisor.events import (
 from gymrat.utils import loads_strict_json
 from tests.supervisor._fixtures import (
     make_launch,
-    make_turn_end,
     raising_observer,
     read_log_lines,
 )
@@ -69,16 +68,7 @@ def test_to_json_line_when_text_holds_a_line_separator_does_escape_it():
     assert json.loads(line)["chunk"] == "a\u2028b"
 
 
-def test_to_json_line_when_event_holds_lone_surrogate_does_escape_all_non_ascii():
-    event = make_turn_end(at=12_000_000_000, text=_SURROGATE_TEXT, cost_usd=1e-07)
-
-    line = to_json_line(event)
-
-    assert line.isascii()
-    assert json.loads(line)["text"] == _SURROGATE_TEXT
-
-
-def test_to_json_line_when_lone_surrogate_and_nested_non_finite_float_does_write_null():
+def test_to_json_line_when_lone_surrogate_beside_nested_non_finite_floats_does_write_ascii_with_null_numbers():
     event = ToolStartEvent(
         at=2_000_000_000,
         tool_use_id="t1",

@@ -92,15 +92,29 @@ def _resolve_exit(  # noqa: PLR0911 -- flat branch per exception type, each an e
     if isinstance(caught, typer.Exit):
         if caught.exit_code == 0:
             return 0, trace.reason
-        if caught.exit_code == GATE_EXIT_CODE:
-            return GATE_EXIT_CODE, trace.reason
-        return TOOL_FAILURE_EXIT_CODE, trace.reason or "error"
+        return _failed_exit(trace, caught.exit_code)
+
+    if isinstance(caught, SystemExit):
+        # Python exits 0 for a missing code and 1 for a non-integer one (it
+        # prints that one instead), so the record follows the process status.
+        code = caught.code
+        if code is None or code == 0:
+            return 0, None
+        return _failed_exit(trace, code if isinstance(code, int) else 1)
 
     if isinstance(caught, GymratError):
         gym_reason: CommandReason = caught.reason or "error"
         return TOOL_FAILURE_EXIT_CODE, gym_reason
 
     return TOOL_FAILURE_EXIT_CODE, "error"
+
+
+def _failed_exit(trace: CommandTrace, code: int) -> tuple[Literal[1, 2], CommandReason]:
+    """Map a non-zero process exit code to its record pair, which always carries a reason."""
+    reason: CommandReason = trace.reason or "error"
+    if code == GATE_EXIT_CODE:
+        return GATE_EXIT_CODE, reason
+    return TOOL_FAILURE_EXIT_CODE, reason
 
 
 async def with_repo_lock[T](
@@ -133,9 +147,10 @@ async def with_repo_lock[T](
 
     With an OTLP endpoint set, the appended record is also exported as a
     command span. Tracing is configured only then, for the session whose log
-    holds the record, so a body that opens a new session is traced under it.
-    A session log that cannot be read before the body, or read and parsed
-    after it, warns to stderr and emits no span.
+    holds the record, so a body that opens a new session is traced under it;
+    a ``start`` that opens one also exports the session's root span. A session
+    log that cannot be read before the body, or read and parsed after it,
+    warns to stderr and emits no span.
 
     Args:
         command: The command name recorded in the :class:`CommandRecord`.
@@ -270,6 +285,9 @@ def _try_append_command_record(  # noqa: PLR0913 -- one parameter per distinct c
 # Telemetry tracing
 # ---------------------------------------------------------------------------
 
+#: The command whose newly opened session gets its root span exported with the command span.
+_SESSION_OPENING_COMMAND = "start"
+
 
 def _pre_body_log(root: str, jsonl: str) -> tuple[str, int | None]:
     """Read what the command span needs from the session log before the body runs.
@@ -372,6 +390,10 @@ def _emit_command_span(
     body ran: a body such as ``start`` may have replaced the log it found. The
     records the body appended to that log become the span's events.
 
+    A ``start`` that opened a new session also exports the session's root
+    span, from the header's timestamp to now, so the command spans and the run
+    spans of a later ``supervise`` hang under a span the collector holds.
+
     Args:
         cmd_record: The command record just appended to ``jsonl``.
         jsonl: The session log holding ``cmd_record``.
@@ -391,15 +413,25 @@ def _emit_command_span(
         flush_tracing,
         parse_traceparent,
     )
+    from gymrat.telemetry.run_spans import (  # noqa: PLC0415 -- deferred: the telemetry stack and the optional otel extra stay off the CLI import path
+        start_session_span,
+    )
     from gymrat.telemetry.session_span import (  # noqa: PLC0415 -- deferred: the telemetry stack and the optional otel extra stay off the CLI import path
         existing_session_span,
     )
 
     records = read_records(jsonl)
-    if not records or not isinstance(records[0], SessionRecord):
+    header = records[0] if records else None
+    if not isinstance(header, SessionRecord):
         return
-    session_id = records[0].session_id
-    first_body_record = pre_body_records if session_id == pre_body_session_id else 0
+    session_id = header.session_id
+    opened_session = session_id != pre_body_session_id
+    first_body_record = 0 if opened_session else pre_body_records
+
+    # Only ``start`` exports the root span here: ``supervise`` opens and holds its
+    # own session span for its run, so it would export a second root span.
+    if opened_session and cmd_record.name == _SESSION_OPENING_COMMAND:
+        start_session_span(session_id, branch=header.branch, start_time=header.at).end()
 
     gymrat_tp = os.environ.get(TRACEPARENT_ENV)
     parent_span_ctx = parse_traceparent(gymrat_tp) if gymrat_tp else None

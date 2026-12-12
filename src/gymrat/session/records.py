@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, get_args
 from pydantic import (
     BaseModel,
     BeforeValidator,
+    ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
     Strict,
@@ -158,7 +159,9 @@ class _RecordEnvelope(BaseModel):
 
     model_config = RECORD_CONFIG
 
-    at: int = Field(description="Nanoseconds since the Unix epoch when the record was created.")
+    at: Annotated[int, BeforeValidator(coerce_integer)] = Field(
+        description="Nanoseconds since the Unix epoch when the record was created."
+    )
 
 
 class _SequencedEnvelope(_RecordEnvelope):
@@ -481,6 +484,15 @@ class CommandRecord(_SequencedEnvelope):
     The ``exit_code`` / ``reason`` pairing is constrained: a zero exit has no
     reason, and a non-zero exit always carries one.
     """
+
+    # The published schema states the pairing ``_validate_exit_reason_consistency`` enforces.
+    model_config = RECORD_CONFIG | ConfigDict(
+        json_schema_extra={
+            "if": {"properties": {"exit_code": {"const": 0}}, "required": ["exit_code"]},
+            "then": {"not": {"required": ["reason"]}},
+            "else": {"required": ["reason"]},
+        }
+    )
 
     type: Literal["command"] = Field(description="Record type discriminator.")
     name: Annotated[_NonEmptyStr, Field(description="CLI command name.")]

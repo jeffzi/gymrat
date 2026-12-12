@@ -215,4 +215,4 @@ def test_summarize_input_when_no_known_field_to_extract_does_fall_back_to_json(
 ):
     result = summarize_input(tool_input, tool_name=tool_name)
 
-    assert result == json.dumps(tool_input, separators=(",", ":"))
+    assert json.loads(result) == tool_input

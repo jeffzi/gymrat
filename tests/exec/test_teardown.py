@@ -3,9 +3,9 @@
 A run that times out, is aborted, hits a stream error, or is cancelled is torn
 down the same way whichever entry point started it: a graceful stop request,
 then a kill of the whole process group, then the reap. These tests pin that
-teardown both while the child is running and once the shell has exited but
-asyncio has not reaped it yet, including the warnings it must not raise and
-the registry entry it must keep until the group is killed.
+teardown while the child is running, once the shell has exited but asyncio has
+not reaped it yet, and once the shell is reaped while a descendant still runs,
+including the registry entry it must keep until the group is killed.
 
 Python children (``exec_argv`` running ``python -c``) stand in wherever a test
 needs a child that installs its own signal handler as the group leader.
@@ -31,7 +31,6 @@ from typing import ClassVar
 import pytest
 
 from gymrat import exec as exec_mod
-from gymrat import process_group
 from gymrat.exec import ExecOptions, ExecTimeoutError, exec_argv
 from gymrat.exec import exec as run_exec
 from tests._exec_fixtures import (
@@ -51,7 +50,6 @@ from tests._exec_fixtures import (
 )
 from tests._process_helpers import (
     is_zombie,
-    killpg_warnings,
     poll_until,
     wait_for_file,
     wait_for_pid_file,
@@ -512,16 +510,24 @@ async def test_exec_when_cancelled_and_shell_never_reaped_does_settle_promptly(
 # ---------------------------------------------------------------------------
 
 
-async def test_exec_when_cancelled_after_shell_is_reaped_does_kill_the_descendant_holding_its_pipes(
+async def test_exec_when_cancelled_after_shell_is_reaped_does_ask_the_descendant_to_stop_before_the_kill(
     tmp_path: Path,
     spawned_processes: list[asyncio.subprocess.Process],
     stray_process_ids: list[int],
     make_opts: Callable[..., ExecOptions],
 ) -> None:
     # The descendant holds stderr open, so the run is still reading when the
-    # shell exits and asyncio's own child watcher collects its exit status.
+    # shell exits and asyncio's own child watcher collects its exit status. It
+    # traps the stop request, marking it, so only the kill that follows ends it.
     pid_file = tmp_path / "descendant.pid"
-    task = asyncio.create_task(run_exec(shell_leaving_a_descendant(pid_file), make_opts()))
+    asked_file = tmp_path / "asked.marker"
+    descendant_script = (
+        f"trap 'touch {shlex.quote(str(asked_file))}' TERM; "
+        f"echo $$ > {shlex.quote(str(pid_file))}; "
+        "while :; do sleep 0.1; done"
+    )
+    command = f"sh -c {shlex.quote(descendant_script)} >/dev/null & exit 0"
+    task = asyncio.create_task(run_exec(command, make_opts()))
     proc = await wait_for_spawned(spawned_processes)
     descendant = await wait_for_pid_file(pid_file)
     stray_process_ids.append(descendant)
@@ -535,7 +541,12 @@ async def test_exec_when_cancelled_after_shell_is_reaped_does_kill_the_descendan
 
     # Blocking, so the loop runs nothing more: the kill must already be sent.
     wait_until_dead_blocking(descendant, timeout_s=3.0)
+    assert asked_file.exists()
 
+
+# Long enough that a run waiting out the grace cannot settle within a test, so
+# only a kill sent without the grace, or the live-group sweep, ends a child.
+_LONG_GRACE_S = 30.0
 
 # Far below the patched graces, so a settle that waited one out fails the bound.
 # The wall clock is read as well as the loop's timeout: a wait that blocks the
@@ -554,7 +565,6 @@ async def test_exec_when_completed_with_a_detached_descendant_does_kill_it_witho
     # It ignores the stop request, so a run that asked first and waited out the
     # grace would not settle within the bound.
     monkeypatch.setattr(exec_mod, "TERMINATE_GRACE_S", _LONG_GRACE_S)
-    monkeypatch.setattr(process_group, "TERMINATE_GRACE_S", _LONG_GRACE_S)
     pid_file = tmp_path / "descendant.pid"
     command = f"trap '' TERM; {shell_leaving_a_descendant(pid_file, detached=True)}"
 
@@ -565,25 +575,6 @@ async def test_exec_when_completed_with_a_detached_descendant_does_kill_it_witho
     descendant = await wait_for_pid_file(pid_file)
     stray_process_ids.append(descendant)
     wait_until_dead_blocking(descendant, timeout_s=3.0)
-    assert elapsed < _SETTLE_BOUND_S
-
-
-async def test_exec_when_completed_with_an_empty_group_does_settle_without_warning(
-    spawned_processes: list[asyncio.subprocess.Process],
-    make_opts: Callable[..., ExecOptions],
-    monkeypatch: pytest.MonkeyPatch,
-    recwarn: pytest.WarningsRecorder,
-) -> None:
-    monkeypatch.setattr(exec_mod, "TERMINATE_GRACE_S", _LONG_GRACE_S)
-    monkeypatch.setattr(process_group, "TERMINATE_GRACE_S", _LONG_GRACE_S)
-
-    started = time.monotonic()
-    result = await asyncio.wait_for(run_exec("exit 0", make_opts()), _SETTLE_BOUND_S)
-    elapsed = time.monotonic() - started
-
-    [proc] = spawned_processes
-    assert result == expected_result()
-    assert killpg_warnings(recwarn, proc.pid) == []
     assert elapsed < _SETTLE_BOUND_S
 
 
@@ -615,11 +606,6 @@ async def test_exec_argv_when_aborted_child_writes_stderr_on_request_does_settle
 # ---------------------------------------------------------------------------
 # cancellation keeps the pid registered until its group is killed
 # ---------------------------------------------------------------------------
-
-
-# Long enough that only the live-group sweep, never the run's own teardown, can
-# end a child within the test.
-_LONG_GRACE_S = 30.0
 
 
 async def test_kill_live_process_groups_when_cancelled_exec_argv_run_is_mid_grace_does_kill_its_child(

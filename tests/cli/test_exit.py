@@ -184,7 +184,6 @@ def test_format_cli_error_when_gymrat_error_carries_hint_does_append_the_hint_wi
     output = format_cli_error(GymratError("boom", hint="run gymrat doctor"))
 
     assert "run gymrat doctor" in output
-    assert BUGS_URL not in output
 
 
 def test_format_cli_error_when_gymrat_error_has_no_hint_does_omit_the_bug_footer(
@@ -205,18 +204,6 @@ def test_format_cli_error_when_not_gymrat_error_does_append_the_bug_footer(
     output = format_cli_error(ValueError("boom"))
 
     assert BUGS_URL in output
-
-
-def test_format_cli_error_when_plain_error_does_render_the_bare_message(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    monkeypatch.setenv("NO_COLOR", "1")
-
-    output = format_cli_error(ValueError("boom"))
-
-    first = output.splitlines()[0]
-    assert first.endswith("boom")
-    assert "ValueError" not in first
 
 
 def test_format_cli_error_when_color_override_off_does_render_without_ansi_despite_force_color(

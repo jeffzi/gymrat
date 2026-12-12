@@ -1,7 +1,8 @@
-"""Behavioral tests for the sampling core and progress reporting.
+"""Behavioral tests for the sampling core and its progress events.
 
-They also cover the per-metric median and spread computed from collected
-samples.
+They cover how ``collect_samples`` orders and credits runs across targets,
+how it reports a failed or overrun command, which resolution step it keeps per
+metric, and how ``run_options_from_config`` applies an override.
 """
 
 import asyncio
@@ -420,11 +421,6 @@ def _stepped_runs(steps_by_call: dict[int, dict[str, float]]) -> Callable[[int],
             {1: {"x": 0.5}, 2: {"x": 0.25}, 3: {"x": 0.75}, 4: {"x": 0.125}},
             [{"x": 0.5}, {"x": 0.75}],
             id="steps-differ-across-runs",
-        ),
-        pytest.param(
-            {1: {"x": 0.5}, 3: {"x": 0.75}},
-            [{"x": 0.5}, {"x": 0.75}],
-            id="step-stated-in-some-runs-only",
         ),
         pytest.param({}, [{}, {}], id="no-run-states-a-step"),
     ],

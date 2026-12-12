@@ -18,6 +18,7 @@ from gymrat.adapters.payload_entry import (
     named_subject,
     record_metric,
 )
+from gymrat.metric_name import EmptyPathSegmentError
 from gymrat.utils import WarnSink, expected_got, phrase_for_error
 from tests._validation import validation_error
 from tests.adapters._inputs import STEPPED_ADAPTER
@@ -96,7 +97,7 @@ def test_error_tail_when_error_carries_no_detail_does_add_nothing(error: object)
         pytest.param("alloc_bytes", False, id="name-new"),
     ],
 )
-def test_record_metric_when_storing_a_reading_does_keep_it_warning_only_on_a_collision(
+def test_record_metric_when_name_new_or_already_recorded_does_keep_the_reading_warning_only_on_a_collision(
     recorded: str, warned: bool
 ):
     metrics = {recorded: 1.0}
@@ -142,7 +143,7 @@ def test_named_subject_when_entry_varies_does_name_it_only_by_a_string_field(
         pytest.param(10**400, False, id="integer-overflows-float"),
     ],
 )
-def test_is_finite_or_warn_when_checking_a_reading_does_warn_only_when_not_finite(
+def test_is_finite_or_warn_when_reading_finite_or_not_does_warn_only_when_not_finite(
     value: float, finite: bool
 ):
     warnings: list[str] = []
@@ -196,12 +197,6 @@ def test_first_problem_when_validation_fails_does_phrase_the_first_error_as_a_ta
 # ---------------------------------------------------------------------------
 
 _PAYLOAD = _payload({"a": 1})
-
-
-def test_parse_when_payload_surrounded_by_text_does_extract_metrics():
-    stdout = f"cpu: {{model}}\n{_PAYLOAD}\nfooter: {{info}}"
-
-    assert _FIRST.parse(stdout).metrics == {"a": 1}
 
 
 def test_parse_when_key_holds_no_list_does_skip_that_object():
@@ -362,18 +357,18 @@ def test_accepts_metric_prefix_when_prefix_contains_hash_does_raise_on_one_line(
 
 
 @pytest.mark.parametrize(
-    ("prefix", "named"),
+    ("prefix", "inserted"),
     [
-        pytest.param("a\u2028b", '"origin" (terminator note)', id="line-terminator"),
-        pytest.param("a//b", '"a//b"', id="empty-path-segment"),
+        pytest.param("a\u2028b", ('"origin" (terminator note)',), id="line-terminator"),
+        pytest.param("a//b", ('"a//b"', EmptyPathSegmentError.flaw), id="empty-path-segment"),
     ],
 )
 def test_accepts_metric_prefix_when_prefix_unusable_does_reject_with_one_warning(
-    prefix: str, named: str
+    prefix: str, inserted: tuple[str, ...]
 ):
     warnings: list[str] = []
 
     accepted = accepts_metric_prefix(prefix, warnings.append, _WORDING)
 
     assert (accepted, len(warnings)) == (False, 1)
-    assert named in warnings[0]
+    assert all(part in warnings[0] for part in inserted)

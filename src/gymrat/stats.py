@@ -29,22 +29,12 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from gymrat.model import Direction
+from gymrat.utils import median
 
 if TYPE_CHECKING:
     import numpy as np
     from numpy.typing import NDArray
 
-__all__ = [
-    "RESAMPLE_BUDGET",
-    "SignFlipResult",
-    "combine_geomean",
-    "compute_half_range",
-    "count_nonzero_pairs",
-    "detectable_shift",
-    "normalize_ratio",
-    "percent_delta",
-    "sign_flip_permutation_test",
-]
 
 # ---------------------------------------------------------------------------
 # Descriptive statistics
@@ -282,7 +272,9 @@ _MAX_SHIFT_CHECKS = 3
 
 
 def _walsh_averages(values: Sequence[float]) -> list[float]:
-    return [(values[i] + values[j]) / 2 for i in range(len(values)) for j in range(i, len(values))]
+    return [
+        median((values[i], values[j])) for i in range(len(values)) for j in range(i, len(values))
+    ]
 
 
 def _critical_rank_sum(pairs: int) -> int:
@@ -358,7 +350,7 @@ def detectable_shift(x: Sequence[float], y: Sequence[float]) -> float:
     if len(differences) < _MIN_DETECTABLE_PAIRS:
         return math.inf
 
-    center = statistics.median(_walsh_averages(differences))
+    center = median(_walsh_averages(differences))
     centered = [d - center for d in differences]
     averages = sorted(_walsh_averages(centered))
     widest = max(abs(c) for c in centered)

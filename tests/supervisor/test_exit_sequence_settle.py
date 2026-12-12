@@ -320,10 +320,11 @@ async def test_run_exit_sequence_when_unsettled_and_not_improved_does_revert_it_
 ):
     start_with(repo)
     measured(repo, unimproved(1, "regressed"))
-    checks_pass(monkeypatch)
+    checks = checks_pass(monkeypatch)
 
     run = await run_sequence(session_context(repo, checks=CHECKS))
 
+    assert checks.calls == []
     (settled,) = run.report.steps
     assert (settled.kind, "iteration 1" in settled.text, "regressed" in settled.text) == (
         "settled",

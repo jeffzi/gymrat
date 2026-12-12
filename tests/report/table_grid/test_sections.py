@@ -2,8 +2,9 @@
 
 The ``plan_sections`` function groups metrics into kind sections.  Group
 membership derives from ``gymrat.metric_name.parse`` applied to the full metric
-name (the dict key), not from the ``short_name`` field. ``plan_body`` turns those
-sections into body lines, tagging a non-gating kind from the run's config.
+name (the dict key), not from the ``short_name`` field. ``plan_table_skeleton``
+turns those sections into a table's body, tagging a non-gating kind from the
+run's config, and names each row by its label once the table is grouped.
 """
 
 from __future__ import annotations
@@ -12,13 +13,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from gymrat.config import KindEntry
+from gymrat.report.format import MetricCellParts
 from gymrat.report.table_grid import (
     GroupBlock,
     MetricBlock,
     TitleLine,
-    is_grouped,
-    plan_body,
     plan_sections,
+    plan_table_skeleton,
 )
 from tests.report._verdicts import metric_meta
 
@@ -37,6 +38,11 @@ class _Row:
     name: str
     group: str | None
 
+    @property
+    def label(self) -> str:
+        """The row's name indented under its group."""
+        return f"  {self.name}"
+
 
 @dataclass(frozen=True, slots=True)
 class _FakeMetric:
@@ -51,6 +57,10 @@ def _measure(name: str, group: str | None, metric: _FakeMetric) -> _Row:
 
 def _metric(*, kind: str = "time") -> _FakeMetric:
     return _FakeMetric(meta=metric_meta("x", kind=kind))
+
+
+def _value_of(_row: _Row) -> MetricCellParts:
+    return MetricCellParts(magnitude="1ms", spread="1%")
 
 
 def test_plan_sections_when_group_members_interleave_does_gather_them_in_the_first_block():
@@ -96,37 +106,36 @@ def test_plan_sections_when_group_spans_kinds_does_open_one_block_per_section():
 
 
 # ---------------------------------------------------------------------------
-# plan_body — a single kind's informational tag
+# plan_table_skeleton — a single kind's informational tag
 # ---------------------------------------------------------------------------
 
 
-def test_plan_body_when_sole_kind_switched_off_in_config_does_tag_it_from_that_config():
+def test_plan_table_skeleton_when_sole_kind_switched_off_in_config_does_tag_it_from_that_config():
     layout = plan_sections(
         {"decode#time": _FakeMetric(meta=metric_meta("decode", kind="time", gating=False))},
         _measure,
     )
     config_kinds = {"time": KindEntry(gating=False)}
 
-    body = plan_body(layout, None, config_kinds)
+    skeleton = plan_table_skeleton(layout, None, config_kinds, _value_of, "main")
 
-    title = body[0]
+    title = skeleton.body[0]
     assert isinstance(title, TitleLine)
-    assert title.text is not None
     assert "(config: kinds.time.gating = false)" in title.text
 
 
 # ---------------------------------------------------------------------------
-# is_grouped — how a table names its rows
+# plan_table_skeleton — how a table names its rows
 # ---------------------------------------------------------------------------
 
 
-def test_is_grouped_when_kinds_differ_without_groups_does_name_rows_as_grouped():
+def test_plan_table_skeleton_when_kinds_differ_without_groups_does_name_rows_by_their_label():
     layout = plan_sections(
         {"decode#time": _metric(kind="time"), "encode#memory": _metric(kind="memory")},
         _measure,
     )
-    body = plan_body(layout, None, None)
+    (row, _) = layout.ordered
 
-    grouped = is_grouped(layout, body)
+    skeleton = plan_table_skeleton(layout, None, None, _value_of, "main")
 
-    assert grouped is True
+    assert skeleton.name_cell(row) == row.label

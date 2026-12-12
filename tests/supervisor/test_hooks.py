@@ -461,7 +461,7 @@ def test_check_file_edit_when_examining_path_raises_other_error_does_deny_as_unr
         pytest.param("src/x.py", id="input-is-a-string"),
     ],
 )
-def test_check_file_edit_when_path_missing_or_empty_does_deny_naming_the_rule(
+def test_check_file_edit_when_path_missing_or_not_a_non_empty_string_does_deny_it_as_missing(
     root: Path, tool_input: object
 ):
     hook_input = {"tool_name": "Edit", "tool_input": tool_input, "cwd": str(root)}
@@ -472,7 +472,7 @@ def test_check_file_edit_when_path_missing_or_empty_does_deny_naming_the_rule(
     assert "missing" in reason
 
 
-def test_check_file_edit_when_path_has_nul_does_deny_naming_the_rule(
+def test_check_file_edit_when_path_has_nul_does_deny_it_as_unresolvable(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     # Windows' non-strict realpath hands a NUL-bearing path back as-is instead
@@ -492,7 +492,7 @@ def test_check_file_edit_when_path_has_nul_does_deny_naming_the_rule(
     assert _verdict(reason, "src/x\\x00.py") == "unresolvable"
 
 
-def test_check_file_edit_when_realpath_raises_does_deny_naming_the_rule(
+def test_check_file_edit_when_realpath_raises_does_deny_it_as_unresolvable(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(

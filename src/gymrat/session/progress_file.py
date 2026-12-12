@@ -16,7 +16,6 @@ from gymrat.progress_events import PassFinished, PassStarted, ProgressEvent
 from gymrat.session.paths import progress_path
 from gymrat.utils import (
     MS_PER_SECOND,
-    WarnSink,
     read_sidecar,
     remove_sidecar,
     warn_to_stderr,
@@ -90,7 +89,7 @@ def read_progress(root: str) -> ProgressSnapshot | None:
     return read_sidecar(path, ProgressSnapshot)
 
 
-def clear_progress(root: str, warn: WarnSink = warn_to_stderr) -> None:
+def clear_progress(root: str) -> None:
     """Remove the progress sidecar, best-effort.
 
     A missing sidecar is a silent success. A removal the OS refuses is never
@@ -98,13 +97,12 @@ def clear_progress(root: str, warn: WarnSink = warn_to_stderr) -> None:
     error here would replace the iteration's own outcome. On win32 a reader
     holding the sidecar open makes the removal fail with a sharing violation.
     A sidecar left behind is discarded by readers once it is older than
-    ``STALENESS_BOUND_SECONDS``.
+    ``STALENESS_BOUND_SECONDS``. The failure is warned on stderr instead.
 
     Args:
         root: Repository root under which the progress sidecar lives.
-        warn: Sink that receives the message when the removal fails.
     """
-    remove_sidecar(Path(progress_path(root)), "progress sidecar", warn)
+    remove_sidecar(Path(progress_path(root)), "progress sidecar", warn_to_stderr)
 
 
 @dataclass(slots=True)

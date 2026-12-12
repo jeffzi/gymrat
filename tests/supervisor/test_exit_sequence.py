@@ -29,10 +29,12 @@ from gymrat.session.records import (
     FinalizeRecord,
 )
 from gymrat.session.store import append_record, read_records
+from gymrat.supervisor.events import FollowUpEvent
 from gymrat.supervisor.exit_sequence import (
     ExitPhase,
     ExitReport,
     ExitStep,
+    run_exit_sequence,
 )
 from gymrat.utils import SHORT_SHA_LENGTH
 from tests._clock import install_monotonic_clock
@@ -254,7 +256,49 @@ async def test_run_exit_sequence_when_the_lock_is_taken_after_the_probe_does_ski
 
     (step,) = run.report.steps
     assert (step.kind, str(os.getpid()) in step.text) == ("skipped", True)
-    assert run.phases == []
+
+
+def _lock_taken_after_the_probe(repo: str, hold: Callable[[str], str]) -> Callable[[], bool]:
+    hold(repo)
+    return lambda: False
+
+
+def _probe_raises(repo: str, hold: Callable[[str], str]) -> Callable[[], bool]:
+    del repo, hold
+    return _raising_probe
+
+
+@pytest.mark.parametrize(
+    "arrange",
+    [
+        pytest.param(_lock_taken_after_the_probe, id="lock-race"),
+        pytest.param(_probe_raises, id="probe-error"),
+    ],
+)
+async def test_run_exit_sequence_when_ending_before_the_first_wait_does_report_a_phase_first(
+    repo: str,
+    hold_repo_lock: Callable[[str], str],
+    arrange: Callable[[str, Callable[[str], str]], Callable[[], bool]],
+):
+    start_with(repo)
+    probe = arrange(repo, hold_repo_lock)
+    timeline: list[ExitPhase | SessionEvent] = []
+
+    await run_exit_sequence(
+        session_context(repo),
+        ended_by="session",
+        finalize=False,
+        progress=timeline.append,
+        log=timeline.append,
+        warn=lambda _: None,
+        lock_poll_ms=1,
+        lock_wait_ms=0,
+        is_lock_held=probe,
+    )
+
+    follow_ups = [i for i, item in enumerate(timeline) if isinstance(item, FollowUpEvent)]
+    assert follow_ups != []
+    assert any(isinstance(item, ExitPhase) for item in timeline[: follow_ups[0]])
 
 
 # ---------------------------------------------------------------------------

@@ -161,21 +161,12 @@ async def test_spawn_contained_when_containment_and_teardown_both_fail_does_rais
     )
 
 
-@pytest.mark.parametrize(
-    "install_teardown_failure",
-    [
-        pytest.param(_fail_group_kill, id="group-kill-raises"),
-        pytest.param(_fail_release, id="release-raises"),
-    ],
-)
 @pytest.mark.usefixtures("spawned_processes")
 async def test_kill_live_process_groups_when_spawn_contained_failed_does_not_target_the_child(
-    monkeypatch: pytest.MonkeyPatch,
-    record_killpg: Callable[[], list[int]],
-    install_teardown_failure: Callable[[pytest.MonkeyPatch], None],
+    monkeypatch: pytest.MonkeyPatch, record_killpg: Callable[[], list[int]]
 ) -> None:
     monkeypatch.setattr(process_group, "_resume_child_impl", refuse_resume)
-    install_teardown_failure(monkeypatch)
+    _fail_group_kill(monkeypatch)
     with contextlib.suppress(exec_mod.SpawnError):
         await _spawn_contained_sleeper()
     attempted = record_killpg()

@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from collections.abc import Collection
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Annotated
 
@@ -23,6 +24,11 @@ from gymrat.session.paths import (
     baseline_worktree_dir,
     experiment_worktree_dir,
     git_common_dir,
+)
+from gymrat.signals import (
+    deferring_termination_signals,
+    install_termination_cleanup,
+    write_on_exit,
 )
 from gymrat.utils import SHORT_SHA_LENGTH, WarnSink, os_error_reason, warn_to_stderr
 
@@ -95,6 +101,11 @@ def create_workspace(
     Each leftover the unwind cannot take back is warned about; the git step that
     broke the attempt is still the error raised.
 
+    A termination signal that lands while the branch is being created or the
+    worktrees checked out unwinds the same way before the process exits with
+    ``128 + signal_number``; the leftovers it cannot take back are written to
+    stderr on the way out.
+
     Args:
         root: Repository root to create the branch and worktrees in.
         session_id: Unique session identifier used to name the branch.
@@ -114,12 +125,6 @@ def create_workspace(
     ensure_git_exclude(root)
     _prune_stale_worktrees(root, warn)
 
-    run_git_step(
-        ["branch", branch, baseline.sha],
-        root,
-        f"Cannot create the session branch '{branch}'",
-        f"A crashed session may have left it behind. Delete it with: git branch -D {branch}",
-    )
     experiment, baseline_dir = _session_worktrees(root)
     # Read before the first add, so the unwind can tell a directory this attempt
     # checked out from one that was already there.
@@ -128,6 +133,21 @@ def create_workspace(
     workspace = WorkspaceResult(
         branch=branch, worktrees=Worktrees(experiment=experiment, baseline=baseline_dir)
     )
+    # The signal handler exits without unwinding the stack, so the except below
+    # never sees a signal: the handler has to take the leftovers back itself.
+    # A signal that lands during `git branch` is held until this block exits, so
+    # it replays with the cleanup registered when the branch exists, and with
+    # none when git refused it: a branch this call did not create is never deleted.
+    with deferring_termination_signals():
+        run_git_step(
+            ["branch", branch, baseline.sha],
+            root,
+            f"Cannot create the session branch '{branch}'",
+            f"A crashed session may have left it behind. Delete it with: git branch -D {branch}",
+        )
+        uninstall = install_termination_cleanup(
+            partial(_unwind_on_signal, root, workspace, standing)
+        )
     try:
         _add_experiment_worktree(root, branch)
         _add_baseline_worktree(root, baseline.sha)
@@ -135,8 +155,15 @@ def create_workspace(
         for warning in unwind_workspace(root, workspace, standing):
             warn(warning)
         raise
+    finally:
+        uninstall()
 
     return workspace
+
+
+def _unwind_on_signal(root: str, workspace: WorkspaceResult, standing: Collection[str]) -> None:
+    for warning in unwind_workspace(root, workspace, standing):
+        write_on_exit(f"{warning}\n")
 
 
 def ensure_git_exclude(root: str) -> None:

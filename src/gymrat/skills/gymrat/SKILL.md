@@ -194,10 +194,10 @@ and `discard` reverts the edit.
   appends only its own `command` record, so the session stays settled. With no names it benches the
   whole configured `bench`.
 
-  - **Name the metrics the edit targets.** An unscoped probe runs the full suite and costs a whole
-    measurement side. Read the primary metric only when the scoped run emits it under its
-    full-bench name. With a `geomean` primary, a scoped geomean is a different number: read the
-    individual metrics the edit targets instead.
+  - **Name the metrics the edit targets.** An unscoped probe runs the full suite 6 times. Read
+    the primary metric only when the scoped run emits it under its full-bench name. With a
+    `geomean` primary, a scoped geomean is a different number: read the individual metrics the
+    edit targets instead.
   - **A probe answers "did the number move?"**, not "is it significant?" — that is what the
     final `iterate` is for.
   - **A rejected edit** is reworked in place or reverted with `gymrat discard`. On an unmeasured
@@ -298,17 +298,17 @@ further measurement and report what the probes measured.
 
 ## Rationalizations
 
-| Excuse                                                           | Reality                                                                                                                             |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| "The full suite is a safer probe"                                | It costs a whole measurement side to answer what `gymrat probe <names>` answers.                                                    |
-| "This probe is close enough; `iterate` is faster than reprobing" | `iterate` costs 2 × a probe, spends a `max_iterations` slot, and leaves the session unsettled. Reprobe with tighter names.          |
-| "`--samples 3` is enough to see the direction"                   | Below 6 the verdict is a noise band; a NO-SIGNAL at 3 means nothing.                                                                |
-| "The cap is close, but `iterate` might just make it"             | A measurement the cap kills records nothing. Report what the probes measured.                                                       |
-| "Two NO-SIGNALs; the target is unreachable"                      | Report only after sustained NO-SIGNAL, and only when no configured stop condition is still unfired.                                 |
-| "NO-SIGNAL, but the code is cleaner, so keep it"                 | `keep` refuses it. `--allow-unimproved` is for a stepping stone the runbook names, never for taste.                                 |
-| "A quick `cd` into the worktree to look around"                  | The cwd sticks, and a relative `measure` or `compare` target then reads the worktree. Use `git -C`.                                 |
-| "I'll rework the edit on top of the failed one"                  | Discard first; reworking without discarding conflates the changes.                                                                  |
-| "I'll ask before touching an unmeasured edit"                    | In supervised mode, nobody answers. Measure the edit with `iterate` or revert it with `gymrat discard`; never leave it for a human. |
+| Excuse                                                           | Reality                                                                                                                                                                                            |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "The full suite is a safer probe"                                | It runs the full suite 6 times to answer what `gymrat probe <names>` answers.                                                                                                                      |
+| "This probe is close enough; `iterate` is faster than reprobing" | `iterate` benches both worktrees at `samples` runs each (24 at the default 12, against a probe's 6), spends a `max_iterations` slot, and leaves the session unsettled. Reprobe with tighter names. |
+| "`--samples 3` is enough to see the direction"                   | Below 6 the verdict is a noise band; a NO-SIGNAL at 3 means nothing.                                                                                                                               |
+| "The cap is close, but `iterate` might just make it"             | A measurement the cap kills records nothing. Report what the probes measured.                                                                                                                      |
+| "Two NO-SIGNALs; the target is unreachable"                      | Report only after sustained NO-SIGNAL, and only when no configured stop condition is still unfired.                                                                                                |
+| "NO-SIGNAL, but the code is cleaner, so keep it"                 | `keep` refuses it. `--allow-unimproved` is for a stepping stone the runbook names, never for taste.                                                                                                |
+| "A quick `cd` into the worktree to look around"                  | The cwd sticks, and a relative `measure` or `compare` target then reads the worktree. Use `git -C`.                                                                                                |
+| "I'll rework the edit on top of the failed one"                  | Discard first; reworking without discarding conflates the changes.                                                                                                                                 |
+| "I'll ask before touching an unmeasured edit"                    | In supervised mode, nobody answers. Measure the edit with `iterate` or revert it with `gymrat discard`; never leave it for a human.                                                                |
 
 ## Red flags — stop and re-read the rule
 

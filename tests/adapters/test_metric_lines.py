@@ -36,6 +36,10 @@ def test_parse_when_name_contains_equals_does_split_at_last_equals():
     assert metric_lines_adapter.parse("METRIC k=v=3.14").metrics == {"k=v": 3.14}
 
 
+def test_parse_when_spaces_surround_equals_does_keep_name_exact():
+    assert metric_lines_adapter.parse("METRIC decode#time = 5").metrics == {"decode#time": 5.0}
+
+
 # ---------------------------------------------------------------------------
 # number grammar
 # ---------------------------------------------------------------------------
@@ -80,7 +84,6 @@ def test_parse_when_non_metric_lines_present_does_ignore_them_silently():
         pytest.param("METRICfoo=42", id="no-space"),
         pytest.param("METRIC 42", id="no-value"),
         pytest.param("METRIC =5", id="empty-name"),
-        pytest.param("METRIC foo=bar", id="non-numeric"),
         pytest.param("METRIC foo=Infinity", id="infinity"),
         pytest.param("METRIC u=1_0", id="underscore-separator"),
         pytest.param("METRIC h=0x10z", id="radix-trailing-junk"),
@@ -96,6 +99,9 @@ def test_parse_when_non_metric_lines_present_does_ignore_them_silently():
         # the name; which characters count as terminators is pinned in
         # tests/utils/test_utils.py (LINE_TERMINATORS).
         pytest.param("METRIC na\u2028me=42", id="name-holds-line-separator"),
+        # A terminator right before the `=` is still caught, though the name's
+        # trailing whitespace strip would remove it.
+        pytest.param("METRIC name\u2028=42", id="line-separator-before-equals"),
     ],
 )
 def test_parse_when_metric_line_malformed_does_skip_line_with_warning(

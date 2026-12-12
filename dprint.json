@@ -8,9 +8,6 @@
     "docs/event-reference.md"
   ],
   "lineWidth": 100,
-  "markdown": {
-    "textWrap": "maintain"
-  },
   "plugins": [
     "npm:@dprint/json@0.23.0",
     "npm:dprint-plugin-yaml@0.6.0",

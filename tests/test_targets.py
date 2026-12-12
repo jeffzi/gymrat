@@ -65,7 +65,9 @@ def test_resolve_target_when_input_is_existing_dir_matching_a_ref_does_prefer_di
         pytest.param("myfile/typo", id="path-under-file"),
     ],
 )
-def test_resolve_target_when_input_is_existing_file_does_fall_through_to_ref(repo: str, ref: str):
+def test_resolve_target_when_input_names_a_file_or_a_path_under_one_does_resolve_it_as_a_ref(
+    repo: str, ref: str
+):
     # The input names an existing regular file relative to the process cwd (the
     # repo), or a path underneath one; neither is a directory, so both must fall
     # through to ref resolution, not resolve in place and not raise.
@@ -96,7 +98,7 @@ def stat_failing_target(tmp_path: Path) -> Path:
 
 
 @needs_symlinks
-def test_resolve_target_when_path_stat_fails_does_raise_resolve_error(
+def test_resolve_target_when_path_stat_fails_does_raise_naming_the_os_error(
     repo: str, stat_failing_target: Path
 ):
     with pytest.raises(GymratError) as exc_info:

@@ -105,7 +105,7 @@ def test_compute_verdicts_when_byte_side_median_zero_does_judge_against_the_base
 _TIMER_STEP_FLOOR_PCT = 1.25 * TIMER_TICK_NS / 333 * 100
 
 
-def test_compute_verdicts_when_resolution_set_does_floor_band_at_one_and_a_quarter_steps():
+def test_compute_verdicts_when_medians_sit_inside_the_step_floor_does_withhold_the_signal_for_resolution():
     result = run(create_samples(3, 333.0), create_samples(3, 375.0), METRIC_TIMER_LOWER)
 
     verdict = get_band(result)

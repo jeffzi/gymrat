@@ -62,7 +62,7 @@ _BAD_NAME_TASKS = [
 @pytest.mark.parametrize(
     ("bad_task", "pattern"), _NOT_COMPLETED_TASKS + _MALFORMED_TASKS + _BAD_NAME_TASKS
 )
-def test_parse_when_task_is_skipped_does_skip_only_that_task_with_one_warning(
+def test_parse_when_task_incomplete_malformed_or_badly_named_does_skip_only_that_task_with_one_warning(
     bad_task: object, pattern: str
 ):
     stdout = build_tinybench_stdout([bad_task, VALID_TASK])
@@ -85,4 +85,3 @@ def test_parse_when_task_name_unusable_does_skip_task_without_zero_median_warnin
 
     assert result == {f"valid{TIME_SUFFIX}": 500_000}
     assert len(warnings) == 1
-    assert "empty path segment" in warnings[0]

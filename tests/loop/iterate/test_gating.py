@@ -261,7 +261,7 @@ async def test_iterate_session_when_a_non_exact_gating_metric_regresses_does_rer
 # ---------------------------------------------------------------------------
 
 
-async def test_iterate_session_when_delta_undefined_does_null_only_that_metrics_delta(
+async def test_iterate_session_when_primary_delta_undefined_does_record_no_signal_with_only_that_delta_null(
     open_repo: str, samples_mock: CollectSamplesRecorder
 ):
     zero_total_ms_baseline = rounds([0.0 for _ in BASELINE_MS], BASELINE_BYTES)
@@ -271,6 +271,8 @@ async def test_iterate_session_when_delta_undefined_does_null_only_that_metrics_
 
     assert result.record.metrics["total_ms"].delta_pct is None
     assert result.record.metrics["alloc_bytes"].delta_pct == pytest.approx(-20, abs=1e-6)
+    assert result.record.primary == IterationPrimary(kind="metric", name="total_ms", delta_pct=None)
+    assert result.record.outcome == "no-signal"
 
 
 # ---------------------------------------------------------------------------
@@ -304,15 +306,9 @@ async def test_iterate_session_when_delta_undefined_does_null_only_that_metrics_
             IterationPrimary(kind="metric", name="total_ms", delta_pct=0),
             id="named-primary-flat-reads-zero",
         ),
-        pytest.param(
-            PairedRun(improved_rounds(), rounds([0.0 for _ in BASELINE_MS], BASELINE_BYTES)),
-            resolved_config(primary="total_ms"),
-            IterationPrimary(kind="metric", name="total_ms", delta_pct=None),
-            id="named-primary-delta-undefined",
-        ),
     ],
 )
-async def test_iterate_session_when_primary_has_no_change_to_read_does_report_the_primary_without_one(
+async def test_iterate_session_when_primary_has_no_change_to_read_does_record_no_signal(
     open_repo: str,
     samples_mock: CollectSamplesRecorder,
     run: PairedRun,
