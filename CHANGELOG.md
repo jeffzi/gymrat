@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
+  with the baseline; update any script that reads 0 as a pass for such a run.
+
+### Fixed
+
+- Refuse a `repset` report that holds two versions of one runtime for the same case, instead of
+  keeping only the last one's results.
+
 ## [0.23.0] - 2026-12-12
 
 ### Added

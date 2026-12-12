@@ -161,6 +161,8 @@ _NAMED = repset_result("case/a", memory=128)
 _MALFORMED_NAMED_RESULTS = [
     pytest.param(_without(_NAMED, "runtime"), id="runtime-missing"),
     pytest.param({**_NAMED, "runtime": {"version": "1.0.0"}}, id="runtime-name-missing"),
+    pytest.param({**_NAMED, "runtime": "node"}, id="runtime-string"),
+    pytest.param({**_NAMED, "runtime": {"name": ["node"], "version": "1.0.0"}}, id="name-list"),
     pytest.param({**_NAMED, "status": "skipped"}, id="status-unknown"),
     pytest.param(_without(_NAMED, "time"), id="time-key-missing"),
     pytest.param(_without(_NAMED, "memory"), id="memory-key-missing"),
@@ -189,12 +191,11 @@ def test_parse_when_result_malformed_does_skip_it_with_one_warning_naming_id(
     "bad_result",
     [
         pytest.param(_without(_NAMED, "id"), id="id-missing"),
-        pytest.param({**_NAMED, "id": 42}, id="id-number"),
+        pytest.param({**_NAMED, "id": ["case/a"]}, id="id-list"),
+        pytest.param("case/a", id="not-an-object"),
     ],
 )
-def test_parse_when_result_has_no_string_id_does_skip_it_with_one_warning(
-    bad_result: dict[str, Any],
-):
+def test_parse_when_result_has_no_string_id_does_skip_it_with_one_warning(bad_result: object):
     stdout = build_repset_stdout([bad_result, VALID_RESULT])
     warnings: list[str] = []
 
@@ -242,4 +243,71 @@ def test_parse_when_report_interrupted_does_warn_once_keeping_results():
     result = repset_adapter.parse(stdout, warnings.append).metrics
 
     assert result == _VALID_METRICS
+    assert len(warnings) == 1
+
+
+# ---------------------------------------------------------------------------
+# runtime versions
+# ---------------------------------------------------------------------------
+
+
+_OLDER = repset_result("case/a", median=10, version="22.11.0")
+_NEWER = repset_result("case/a", median=20, version="24.1.0")
+
+
+def test_parse_when_one_result_failed_on_two_versions_of_runtime_does_raise_naming_both():
+    failed_newer = {**_NEWER, "status": "failed", "error": {"message": "boom"}}
+    stdout = build_repset_stdout([_OLDER, failed_newer])
+
+    with pytest.raises(AdapterError) as exc_info:
+        repset_adapter.parse(stdout)
+
+    message = str(exc_info.value)
+    assert "node" in message
+    assert "22.11.0" in message
+    assert "24.1.0" in message
+
+
+@pytest.mark.parametrize(
+    ("other", "other_metric"),
+    [
+        pytest.param(
+            repset_result("case/b", median=20, version="24.1.0"), "node/case/b", id="other-case"
+        ),
+        pytest.param(
+            repset_result("case/a", runtime="bun", median=20, version="24.1.0"),
+            "bun/case/a",
+            id="other-runtime",
+        ),
+    ],
+)
+def test_parse_when_versions_differ_across_cases_or_runtimes_does_emit_both_metrics(
+    other: dict[str, Any], other_metric: str
+):
+    stdout = build_repset_stdout([_OLDER, other])
+
+    result = repset_adapter.parse(stdout).metrics
+
+    assert result == {
+        f"node/case/a{TIME_SUFFIX}": 10,
+        f"{other_metric}{TIME_SUFFIX}": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    "runtime",
+    [
+        pytest.param({"name": "node"}, id="absent"),
+        pytest.param({"name": "node", "version": 24}, id="number"),
+    ],
+)
+def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_warning(
+    runtime: dict[str, Any],
+):
+    stdout = build_repset_stdout([_OLDER, {**_NEWER, "runtime": runtime}])
+    warnings: list[str] = []
+
+    result = repset_adapter.parse(stdout, warnings.append).metrics
+
+    assert result == {f"node/case/a{TIME_SUFFIX}": 20}
     assert len(warnings) == 1

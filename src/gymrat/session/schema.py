@@ -107,6 +107,7 @@ CommandReason = Literal[
     "bad-branch",
     "branch-exists",
     "fail-on",
+    "nothing-compared",
     "no-filter",
     "no-baseline",
     "supervised-use-tool",
@@ -115,33 +116,34 @@ CommandReason = Literal[
 ]
 """Why a command exited non-zero.
 
-Each value is produced by the command named after the dash-prefix:
+The commands that record each value follow the dash:
 
-- ``stop-condition``    — iterate (the stop condition fired) / supervise (one was
+- ``stop-condition``    — iterate (a configured stop condition is met) / supervise (one was
   already met at launch)
-- ``budget-exceeded``   — iterate (the iteration budget ran out)
-- ``unsettled``         — iterate (unsettled iterations remain)
-- ``gating-block``      — iterate (a gating metric regressed and blocked)
-- ``already-stopped``   — iterate (a stop record already exists)
+- ``budget-exceeded``   — iterate (the time left on the budget cannot fit another iteration)
+- ``unsettled``         — iterate / stop / finalize (an iteration is neither kept nor discarded)
+- ``gating-block``      — stop (a keep blocked by a gating regression still stands)
+- ``already-stopped``   — stop (the session is already stopped)
 - ``no-session``        — any command requiring a session
-- ``finalized``         — iterate / keep / discard (session already finalized)
-- ``nothing-measured``  — keep (no iteration was measured)
-- ``gating-regression`` — keep (gating regression blocked the keep)
-- ``nothing-to-commit`` — keep (nothing to commit)
-- ``checks-failed``     — keep (configured checks failed)
+- ``finalized``         — any command requiring an open session (the session is finalized)
+- ``nothing-measured``  — keep (no iteration was measured since the last keep or discard)
+- ``gating-regression`` — keep (a gating metric regressed)
+- ``nothing-to-commit`` — keep (the experiment worktree has no change to commit)
+- ``checks-failed``     — keep / supervise (the configured checks failed)
 - ``not-improved``      — keep (the iteration was not improved)
-- ``nothing-to-discard`` — discard (nothing to discard)
-- ``stale-session``     — discard / keep (the session is stale)
+- ``nothing-to-discard`` — discard (nothing changed since the last keep or discard)
+- ``stale-session``     — discard (another session replaced the one the prompt named)
 - ``nothing-kept``      — finalize (no kept iterations)
-- ``dirty-worktree``    — start (the worktree has uncommitted changes)
-- ``unkept-commits``    — finalize (unkept commits remain)
-- ``bad-branch``        — start (the branch is invalid)
-- ``branch-exists``     — start (the branch already exists)
-- ``fail-on``           — iterate (the fail-on condition fired)
+- ``dirty-worktree``    — sync / finalize (uncommitted changes in the experiment worktree)
+- ``unkept-commits``    — finalize (the experiment worktree has commits never kept)
+- ``bad-branch``        — finalize (the branch name starts with a dash)
+- ``branch-exists``     — finalize (the branch already exists)
+- ``fail-on``           — compare (a fail-on condition tripped)
+- ``nothing-compared``  — compare (a candidate had no gating metric for fail-on to judge)
 - ``no-filter``         — probe (names given with no filter template configured)
 - ``no-baseline``       — probe (the session has no baseline record)
-- ``supervised-use-tool`` — any command typed outside the supervisor during a live supervised run
-- ``unbalanced-samples`` — any command that benches several targets (the sample count cannot
-  balance their run order)
-- ``error``             — any command (an unexpected error)
+- ``supervised-use-tool`` — iterate / probe (typed as a command during a live supervised run)
+- ``unbalanced-samples`` — compare / start / iterate / supervise (the sample count cannot
+  balance the run order of the targets)
+- ``error``             — any command (a failure with no reason of its own)
 """

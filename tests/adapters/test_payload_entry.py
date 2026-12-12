@@ -241,11 +241,11 @@ def test_parse_when_extractor_states_steps_does_return_them_for_those_metrics_on
 # ---------------------------------------------------------------------------
 
 
-def test_parse_when_check_given_does_hand_it_the_winning_payload():
-    checked: list[dict[str, object]] = []
+def test_parse_when_check_given_does_hand_it_the_winning_payload_and_array():
+    checked: list[tuple[dict[str, object], list[object]]] = []
 
-    def check(payload: dict[str, object], _warn: WarnSink) -> None:
-        checked.append(payload)
+    def check(payload: dict[str, object], array: list[object], _warn: WarnSink) -> None:
+        checked.append((payload, array))
 
     adapter = JsonArrayAdapter(
         name="items",
@@ -259,7 +259,7 @@ def test_parse_when_check_given_does_hand_it_the_winning_payload():
 
     adapter.parse(stdout)
 
-    assert checked == [{"items": [{"second": 2}]}]
+    assert checked == [({"items": [{"second": 2}]}, [{"second": 2}])]
 
 
 # ---------------------------------------------------------------------------

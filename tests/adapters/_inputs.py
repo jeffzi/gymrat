@@ -149,6 +149,8 @@ def repset_result(
     median: float = 1000,
     resolution: float = 40,
     memory: float | None = None,
+    *,
+    version: str = "1.0.0",
 ) -> dict[str, Any]:
     """Build an ok repset result as the report writes it.
 
@@ -158,13 +160,14 @@ def repset_result(
         median: The median time per call, in nanoseconds.
         resolution: The timer's resolution per call, in nanoseconds.
         memory: The median heap per call, in bytes; ``None`` means ``memory: null``.
+        version: The runtime's version.
 
     Returns:
         The result entry, ready for :func:`build_repset_stdout`.
     """
     return {
         "id": case_id,
-        "runtime": {"name": runtime, "version": "1.0.0"},
+        "runtime": {"name": runtime, "version": version},
         "status": "ok",
         "error": None,
         "time": {"unit": "ns/call", "median": median, "resolution": resolution},
