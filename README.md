@@ -61,7 +61,8 @@ gymrat serves two audiences with the same statistical engine:
 
 - **One-shot comparisons** — `gymrat compare` and `gymrat measure` answer a point-in-time question
   ("is this branch faster?") and clean up after themselves. Use these in CI gates, code reviews, or
-  any time you have specific revisions to judge.
+  any time you have specific revisions to judge. `compare` can also judge the same code under two
+  setups, such as two Node.js versions: see [Variants](#variants).
 
 - **Iterative optimization** — `gymrat start` through `gymrat finalize` manage a session with a
   pinned baseline and an experiment worktree, so you can iterate on performance work with
@@ -116,7 +117,8 @@ gymrat parses your bench command's stdout through an adapter:
   from the report's `time.resolution`, the timer's resolution per call, so a repset time metric
   needs no declared [`resolution`](#configuration). gymrat skips each result that failed, and warns
   about it. Metric names leave out the runtime's version, so gymrat refuses a report that holds two
-  versions of one runtime for the same case. Run one version per bench command.
+  versions of one runtime for the same case. Run one version per bench command, and compare two
+  versions with [variants](#variants).
 
   In a bench file that holds contests, a contender's `#time` metric is the median of its
   repetitions' medians, and its `#memory` metric comes from its first repetition. Each repetition
@@ -134,6 +136,7 @@ than parse output it cut short. Keep logging out of the code you measure.
 | ------------------------------------------- | -------------------------------------------------------------------------- |
 | `gymrat init`                               | Scaffold a `gymrat.toml`, an agent skill file, and a runbook               |
 | `gymrat compare <baseline> <cand>…`         | Judge one or more candidates against a baseline                            |
+| `gymrat compare [target] --variant <name>…` | Judge the same code under two or more [variants](#variants)                |
 | `gymrat measure [target]`                   | Measure a single revision or directory on its own                          |
 | `gymrat doctor`                             | Check the project setup and report problems                                |
 | `gymrat start [--baseline <ref>]`           | Pin the baseline and open a session                                        |
@@ -232,6 +235,52 @@ Precedence: command-line flag > `GYMRAT_*` environment variable (`GYMRAT_BENCH`,
 `gymrat probe` is the one exception. Its sample count comes from `--samples` or its own 6-sample
 default; it ignores `GYMRAT_SAMPLES` and the configured `samples`. A probe is a spot check, so a
 session tuned for 12-sample measurements should not make every spot check cost a full measurement.
+
+### Variants
+
+A variant is a named set of environment variables. Use variants to compare the same code under two
+or more setups, such as two Node.js versions:
+
+```toml
+bench = "mise exec node@$NODE_VERSION -- node bench.js"
+
+[variants.node-old]
+env = { NODE_VERSION = "26.12.1" }
+
+[variants.node-new]
+env = { NODE_VERSION = "26.15.0" }
+```
+
+```console
+gymrat compare --variant node-old --variant node-new
+```
+
+The first variant is the baseline, and each side carries its variant's name. Every variant runs on
+one target: the current directory, or the ref or directory you name before the flags.
+
+- The bench command must read the variables. A variant only sets them, on top of the environment
+  gymrat inherits.
+- Values are literal. gymrat expands no `$NAME` inside them, so a variant cannot prepend to `PATH`.
+- `prepare` needs a ref as the target, such as `gymrat compare HEAD --variant …`. Each variant then
+  gets its own worktree, and `prepare` runs there with the variant's variables. `HEAD` leaves out
+  your uncommitted edits.
+- The sample count must balance the number of variants, as
+  [How verdicts work](#how-verdicts-work) explains.
+- gymrat refuses two variants that would run with equal environments.
+
+The report shows the runtime each side ran on when the adapter reports one, which only `repset`
+does. With any other adapter, gymrat cannot tell whether a variant took effect. If the bench command
+ignores the variable, both sides run the same setup, and the verdicts read as "no difference".
+
+`--format json` includes each variant's `env`, so do not put a secret there.
+
+To run both sides under one setup, set the variable in the shell instead. You need no variant:
+
+```console
+NODE_VERSION=26.15.0 gymrat compare main my-branch
+```
+
+### Supervise settings
 
 The optional `[supervise]` table pins settings for `gymrat supervise` runs:
 

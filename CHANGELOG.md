@@ -7,8 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Compare the same code under two or more named sets of environment variables, declared as
+  `[variants.<name>]` tables in `gymrat.toml` and picked with `gymrat compare --variant`.
+- Show the runtimes each side of a comparison ran on, in the text report and the JSON document, when
+  the adapter reports them, as `repset` does.
+
 ### Changed
 
+- **Breaking:** Make `baseline` and each entry of `candidates` in the `compare --format json` document
+  an object with `label`, `env` and `runtimes`; read `label` where you read the string.
 - **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
   with the baseline; update any script that reads 0 as a pass for such a run.
 
