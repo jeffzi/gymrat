@@ -13,7 +13,7 @@ the run ends, after anything a wrapper such as ``npm run`` prints.
 """
 
 import json
-from typing import Annotated, Any, Literal, cast
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StrictStr, ValidationError
 
@@ -100,7 +100,7 @@ def _refuse_mixed_versions(results: list[Any]) -> None:
                     raise AdapterError(msg)
 
 
-def _check_report(payload: dict[str, object], warn: WarnSink) -> None:
+def _check_report(payload: dict[str, object], results: list[object], warn: WarnSink) -> None:
     try:
         schema = payload["schema"]
     except KeyError:
@@ -113,8 +113,7 @@ def _check_report(payload: dict[str, object], warn: WarnSink) -> None:
             f"(the repset adapter reads schema {_SCHEMA})"
         )
         raise AdapterError(msg)
-    # The cast is sound: the adapter calls this only with a payload whose ``results`` is a list.
-    _refuse_mixed_versions(cast("list[Any]", payload["results"]))
+    _refuse_mixed_versions(results)
     if payload.get("interrupted") is True:
         warn(
             "warning: the repset report was interrupted: it holds only the results that "

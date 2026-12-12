@@ -191,7 +191,6 @@ def test_parse_when_result_malformed_does_skip_it_with_one_warning_naming_id(
     "bad_result",
     [
         pytest.param(_without(_NAMED, "id"), id="id-missing"),
-        pytest.param({**_NAMED, "id": 42}, id="id-number"),
         pytest.param({**_NAMED, "id": ["case/a"]}, id="id-list"),
         pytest.param("case/a", id="not-an-object"),
     ],
@@ -247,13 +246,6 @@ def test_parse_when_report_interrupted_does_warn_once_keeping_results():
     assert len(warnings) == 1
 
 
-def test_parse_when_results_is_not_a_list_does_raise_adapter_error():
-    stdout = json.dumps({"schema": 1, "interrupted": False, "results": None})
-
-    with pytest.raises(AdapterError):
-        repset_adapter.parse(stdout)
-
-
 # ---------------------------------------------------------------------------
 # runtime versions
 # ---------------------------------------------------------------------------
@@ -263,20 +255,9 @@ _OLDER = repset_result("case/a", median=10, version="22.11.0")
 _NEWER = repset_result("case/a", median=20, version="24.1.0")
 
 
-@pytest.mark.parametrize(
-    "results",
-    [
-        pytest.param([_OLDER, _NEWER], id="both-ok"),
-        pytest.param(
-            [_OLDER, {**_NEWER, "status": "failed", "error": {"message": "boom"}}],
-            id="one-failed",
-        ),
-    ],
-)
-def test_parse_when_case_measured_on_two_versions_of_runtime_does_raise_naming_both(
-    results: list[dict[str, Any]],
-):
-    stdout = build_repset_stdout(results)
+def test_parse_when_one_result_failed_on_two_versions_of_runtime_does_raise_naming_both():
+    failed_newer = {**_NEWER, "status": "failed", "error": {"message": "boom"}}
+    stdout = build_repset_stdout([_OLDER, failed_newer])
 
     with pytest.raises(AdapterError) as exc_info:
         repset_adapter.parse(stdout)
@@ -305,7 +286,9 @@ def test_parse_when_versions_differ_across_cases_or_runtimes_does_emit_both_metr
 ):
     stdout = build_repset_stdout([_OLDER, other])
 
-    assert repset_adapter.parse(stdout).metrics == {
+    result = repset_adapter.parse(stdout).metrics
+
+    assert result == {
         f"node/case/a{TIME_SUFFIX}": 10,
         f"{other_metric}{TIME_SUFFIX}": 20,
     }

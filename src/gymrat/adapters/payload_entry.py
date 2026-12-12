@@ -5,7 +5,7 @@ holding one array. The payload is located by attempting
 ``json.JSONDecoder().raw_decode`` at each ``{`` position in stdout, so banner text a
 harness prints around it — including unbalanced braces like ``cpu: {model`` — does
 not prevent the real payload from being found. :class:`JsonArrayAdapter` can hand
-the payload object to a per-harness check first, then hands every array entry to a
+the payload object and its array to a per-harness check first, then hands every array entry to a
 per-harness extractor, which validates it with pydantic, skips a malformed entry
 with a warning, checks each metric name it builds with :func:`accepts_metric_prefix`,
 and can state a step for each metric it adds.
@@ -148,8 +148,8 @@ class JsonArrayAdapter:
             each one whose step the entry states to the step map, warning on a
             skip.
         empty_msg: The error message when no entry yields a metric.
-        check: Inspects the winning payload object before any entry is
-            extracted, warning through the sink or raising :class:`AdapterError`
+        check: Inspects the winning payload object and its ``key`` array before any
+            entry is extracted, warning through the sink or raising :class:`AdapterError`
             to abort the parse; ``None`` for no check.
     """
 
@@ -158,13 +158,13 @@ class JsonArrayAdapter:
     last: bool
     extract: Callable[[object, dict[str, float], dict[str, float], WarnSink], None]
     empty_msg: str
-    check: Callable[[dict[str, object], WarnSink], None] | None = None
+    check: Callable[[dict[str, object], list[object], WarnSink], None] | None = None
 
     def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse the ``key`` array in ``stdout`` into metrics and their steps.
 
-        ``check``, when set, sees the winning payload object once, before any
-        entry. Every array entry then goes through ``extract``, which skips a
+        ``check``, when set, sees the winning payload object and its array once,
+        before any entry. Every array entry then goes through ``extract``, which skips a
         malformed entry with a warning rather than failing the parse.
 
         Args:
@@ -184,7 +184,7 @@ class JsonArrayAdapter:
         """
         payload, array = _extract_array(stdout, self.key, last=self.last)
         if self.check is not None:
-            self.check(payload, warn)
+            self.check(payload, array, warn)
 
         metrics: dict[str, float] = {}
         steps: dict[str, float] = {}
