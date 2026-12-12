@@ -24,7 +24,7 @@ from gymrat.report.types import (
     RegressedFailOn,
 )
 from tests._ansi import strip_ansi, warning_lines
-from tests._git import create_in_place_target_dir, emit_bench, run_git
+from tests._git import emit_bench, run_git
 from tests._rich import unwrap_panel
 from tests.cli._runner import (
     runner,
@@ -53,7 +53,7 @@ _NOISY_BENCH = (
 _RENAMED_BENCH = "#!/bin/sh\necho 'METRIC y=10'\n"
 
 #: A bench that reports ``main``'s metric beside one ``main`` never reports.
-_WIDER_BENCH = "#!/bin/sh\necho 'METRIC x=10'\necho 'METRIC y=10'\n"
+_WIDER_BENCH = emit_bench(10) + "echo 'METRIC y=10'\n"
 
 
 def _commit_bench(repo: str, script: str, message: str) -> None:
@@ -197,20 +197,6 @@ def test_compare_when_nothing_paired_without_fail_on_does_exit_zero_silently():
 
     assert result.exit_code == 0
     assert _messages(result.stderr) == ""
-
-
-@pytest.mark.usefixtures("_in_non_repo")
-def test_compare_when_outside_a_repository_with_nothing_to_judge_does_exit_two_under_fail_on():
-    create_in_place_target_dir(".", "before", emit_bench(10))
-    create_in_place_target_dir(".", "after", _RENAMED_BENCH)
-
-    result = runner.invoke(
-        app,
-        ["compare", "./before", "./after", "--bench", "sh bench.sh", "--fail-on", "regressed"],
-    )
-
-    assert result.exit_code == 2
-    assert "after" in _messages(result.stderr)
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ run with wall-clock and spend caps.
 - [Installation](#installation)
 - [Feeding it metrics](#feeding-it-metrics)
 - [Commands](#commands)
+- [Exit codes](#exit-codes)
 - [Configuration](#configuration)
 - [The optimization loop](#the-optimization-loop)
 - [Machine-readable output](#machine-readable-output)
@@ -51,11 +52,8 @@ highlights
 ```
 
 Add `--fail-on regressed` to make a continuous integration (CI) job exit non-zero on a regression,
-or `--format json` for machine-readable JavaScript Object Notation (JSON) output. With
-`--fail-on regressed`, the command exits 1 when a candidate regressed. It exits 2 when a candidate
-shares no gating metric with the baseline, for example after you rename a benchmark, because it has
-nothing to judge. Exit 2 wins when another candidate regressed in the same run. Metrics gate unless
-you set [`gating`](#configuration) to `false`.
+or `--format json` for machine-readable JavaScript Object Notation (JSON) output. See
+[Exit codes](#exit-codes) for what `compare` returns.
 
 ## Choosing a workflow
 
@@ -152,6 +150,19 @@ than parse output it cut short. Keep logging out of the code you measure.
 
 Targets are git refs or directories, optionally labeled: `gymrat compare old=main new=perf/simd`.
 Every command takes `-h` for its full options.
+
+## Exit codes
+
+`gymrat compare` exits with one of three codes:
+
+| Code | Meaning                                                                                                                                                                                                                         |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | No `--fail-on` condition tripped, which is always the case when you pass none                                                                                                                                                   |
+| 1    | A `--fail-on` condition tripped, for example `--fail-on regressed` and a candidate regressed                                                                                                                                    |
+| 2    | gymrat could not reach a gate verdict: an operational error such as a failed bench command or invalid config, or a candidate that shares no gating metric with the baseline under any `--fail-on` condition. stderr tells which |
+
+Exit 2 wins when another candidate regressed in the same run. Metrics gate unless you set
+[`gating`](#configuration) to `false`.
 
 ## Configuration
 

@@ -235,9 +235,20 @@ async def _gate_body(trace: CommandTrace) -> str:
     return "gated"
 
 
-async def _refused_body(trace: CommandTrace) -> str:
+async def _gate_without_reason_body(trace: CommandTrace) -> str:
+    trace.gate = True
+    return "gated"
+
+
+async def _refused_and_gated_body(trace: CommandTrace) -> str:
     trace.refused = True
+    trace.gate = True
     trace.reason = "nothing-compared"
+    return "refused"
+
+
+async def _refused_without_reason_body(trace: CommandTrace) -> str:
+    trace.refused = True
     return "refused"
 
 
@@ -257,6 +268,11 @@ async def _exit_with_reason_body(trace: CommandTrace) -> str:
 
 
 async def _exit_zero_body(trace: CommandTrace) -> str:
+    raise typer.Exit(code=0)
+
+
+async def _exit_zero_with_reason_body(trace: CommandTrace) -> str:
+    trace.reason = "fail-on"
     raise typer.Exit(code=0)
 
 
@@ -314,7 +330,11 @@ async def _unexpected_error_body(trace: CommandTrace) -> str:
     ("body", "raised", "recorded"),
     [
         pytest.param(_gate_body, None, (1, "gating-regression"), id="gate-set"),
-        pytest.param(_refused_body, None, (2, "nothing-compared"), id="refused-set"),
+        pytest.param(_gate_without_reason_body, None, (1, "error"), id="gate-no-reason"),
+        pytest.param(
+            _refused_and_gated_body, None, (2, "nothing-compared"), id="refused-wins-over-gate"
+        ),
+        pytest.param(_refused_without_reason_body, None, (2, "error"), id="refused-no-reason"),
         pytest.param(_loop_stop_body, LoopStopError, (1, "stop-condition"), id="loop-stop"),
         pytest.param(
             _loop_stop_with_reason_body,
@@ -325,6 +345,7 @@ async def _unexpected_error_body(trace: CommandTrace) -> str:
         pytest.param(_exit_with_reason_body, typer.Exit, (1, "fail-on"), id="exit-1"),
         pytest.param(_exit_one_body, typer.Exit, (1, "error"), id="exit-1-no-reason"),
         pytest.param(_exit_zero_body, typer.Exit, (0, None), id="exit-0"),
+        pytest.param(_exit_zero_with_reason_body, typer.Exit, (0, None), id="exit-0-with-reason"),
         pytest.param(
             _exit_three_with_reason_body, typer.Exit, (2, "fail-on"), id="exit-3-with-reason"
         ),

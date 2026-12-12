@@ -41,7 +41,7 @@ from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
 from gymrat.errors import GATE_EXIT_CODE, GymratError
 from gymrat.report.json_doc import render_json
-from gymrat.report.tally import count_verdicts
+from gymrat.report.tally import count_verdicts, each_candidate_verdict
 from gymrat.report.text_report import gated_geomean_trips, render_report
 from gymrat.report.types import (
     ComparisonResult,
@@ -122,8 +122,7 @@ def should_fail_gate(conditions: tuple[FailOnCondition, ...], result: Comparison
 def _has_gating_verdict(result: ComparisonResult, index: int) -> bool:
     """Whether candidate ``index`` earned a verdict, ``unstable`` included, on a gating metric."""
     return any(
-        metric.meta.gating and metric.candidates[index].verdict is not None
-        for metric in result.metrics.values()
+        judged.metric.meta.gating for judged in each_candidate_verdict(result.metrics, index)
     )
 
 
@@ -183,7 +182,6 @@ def _nothing_compared_error(labels: tuple[str, ...]) -> GymratError:
     return GymratError(
         f"--fail-on had no gating metric to judge for {named}",
         hint="The baseline and the candidate must both report a gating metric for it to count.",
-        reason="nothing-compared",
     )
 
 
@@ -261,27 +259,29 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         async def body(trace: CommandTrace) -> tuple[ComparisonResult, tuple[str, ...], bool]:
             comparison = await _compare_body(flags, baseline_spec, candidate_specs)
             warn_empty_geomean_gates(flags.fail_on, comparison)
-            refused = candidates_without_verdict(flags.fail_on, comparison)
-            gate_tripped = not refused and should_fail_gate(flags.fail_on, comparison)
-            if refused:
+            without_verdict = candidates_without_verdict(flags.fail_on, comparison)
+            gate_tripped = not without_verdict and should_fail_gate(flags.fail_on, comparison)
+            if without_verdict:
                 trace.refused = True
                 trace.reason = "nothing-compared"
             elif gate_tripped:
                 trace.gate = True
                 trace.reason = "fail-on"
-            return comparison, refused, gate_tripped
+            return comparison, without_verdict, gate_tripped
 
-        result, refused, gate_tripped = await with_repo_lock("compare", body, args=trace_args)
+        result, without_verdict, gate_tripped = await with_repo_lock(
+            "compare", body, args=trace_args
+        )
         emit_report(
             result,
             flags,
             # A refused run has no gate outcome, so its report names no gate trip.
-            ReportOptions(verbose=flags.verbose, fail_on=() if refused else flags.fail_on),
+            ReportOptions(verbose=flags.verbose, fail_on=() if without_verdict else flags.fail_on),
             text=render_report,
             json=render_json,
         )
-        if refused:
-            raise _nothing_compared_error(refused)
+        if without_verdict:
+            raise _nothing_compared_error(without_verdict)
         if gate_tripped:
             raise typer.Exit(GATE_EXIT_CODE)
 

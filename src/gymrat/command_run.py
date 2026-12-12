@@ -64,7 +64,8 @@ class CommandTrace:
         gate: Whether the body's outcome gates the exit code.
         refused: Whether the command refuses the body's outcome, which records a tool
             failure for a body that returns; it wins over ``gate``.
-        reason: Why the command settled as it did.
+        reason: Why the command failed. A failure that leaves it unset is recorded as
+            ``error``, and a success records none.
     """
 
     seq: int | None = None
@@ -85,9 +86,9 @@ def _resolve_exit(  # noqa: PLR0911 -- flat branch per exception type, each an e
     """Map a body outcome to the ``(exit_code, reason)`` pair for the command record."""
     if caught is None:
         if trace.refused:
-            return TOOL_FAILURE_EXIT_CODE, trace.reason
+            return _failed_exit(trace, TOOL_FAILURE_EXIT_CODE)
         if trace.gate:
-            return GATE_EXIT_CODE, trace.reason
+            return _failed_exit(trace, GATE_EXIT_CODE)
         return 0, None
 
     if isinstance(caught, LoopStopError):
@@ -96,7 +97,7 @@ def _resolve_exit(  # noqa: PLR0911 -- flat branch per exception type, each an e
 
     if isinstance(caught, typer.Exit):
         if caught.exit_code == 0:
-            return 0, trace.reason
+            return 0, None
         return _failed_exit(trace, caught.exit_code)
 
     if isinstance(caught, SystemExit):
