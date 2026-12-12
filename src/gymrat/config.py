@@ -36,11 +36,19 @@ import json
 import os
 import stat
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import BeforeValidator, ConfigDict, Field, Strict, TypeAdapter, ValidationError
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    Strict,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic_core import ErrorDetails
 
 from gymrat.errors import GymratError
@@ -222,6 +230,59 @@ class KindEntry:
     resolution: _PositiveFloat | None = None
 
 
+def _reject_unusable_variables(env: dict[str, str]) -> dict[str, str]:
+    """Reject any environment variable a command could not be given or could not read.
+
+    Starting a process fails on a name with ``=`` and on a NUL character
+    anywhere, so both are refused here, before any run. POSIX accepts an empty
+    name that no command can read, so nothing later would report it.
+
+    Args:
+        env: The variables of one variant, by name.
+
+    Returns:
+        The variables unchanged when every one is usable.
+
+    Raises:
+        ValueError: When a name is empty or holds ``=`` or a NUL character, or
+            a value holds a NUL character.
+    """
+    for name, value in env.items():
+        if not name or "=" in name or "\0" in name:
+            msg = (
+                f"variable name {json.dumps(name)} must not be empty "
+                'or contain "=" or a NUL character'
+            )
+            raise ValueError(msg)
+        if "\0" in value:
+            msg = f"the value of variable {json.dumps(name)} must not contain a NUL character"
+            raise ValueError(msg)
+    return env
+
+
+@dataclass(frozen=True, slots=True)
+class VariantEntry:
+    """A named set of environment variables declared under the ``variants`` section.
+
+    Attributes:
+        env: The variables' values by name; empty when the variant sets none.
+    """
+
+    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
+
+    env: Annotated[dict[str, _Str], AfterValidator(_reject_unusable_variables)] = field(
+        default_factory=dict
+    )
+
+
+def _reject_blank_variant_names(variants: dict[str, VariantEntry]) -> dict[str, VariantEntry]:
+    for name in variants:
+        if is_blank(name):
+            msg = f"variant name {json.dumps(name)} must not be blank"
+            raise ValueError(msg)
+    return variants
+
+
 @dataclass(frozen=True, slots=True)
 class StopConfig:
     """Loop stopping criteria declared under the ``stop`` section."""
@@ -266,6 +327,12 @@ class ConfigFile:
     unstable_noise_pct: Annotated[_FiniteFloat, Field(ge=NOISE_FLOOR_PCT)] | None = None
     metrics: Annotated[dict[str, MetricEntry], _NoLineBreakKeys] | None = None
     kinds: Annotated[dict[str, KindEntry], _NoLineBreakKeys] | None = None
+    variants: (
+        Annotated[
+            dict[str, VariantEntry], AfterValidator(_reject_blank_variant_names), _NoLineBreakKeys
+        ]
+        | None
+    ) = None
     checks: _NonEmptyStr | None = None
     runbook: _NonEmptyStr | None = None
     filter: _Str | None = None
@@ -345,6 +412,8 @@ class BenchlessConfig:
         prepare: Preparation command run before benchmarking, or ``None``.
         metrics: Per-metric overrides keyed by metric name, or ``None``.
         kinds: Per-kind overrides keyed by kind, or ``None``.
+        variants: Each variant's environment variables, values by variable name,
+            keyed by variant name; empty when the config file declares none.
         checks: Command a keep must pass, or ``None`` when no checks are
             configured.
         runbook: Path to the runbook file, or ``None``.
@@ -363,6 +432,7 @@ class BenchlessConfig:
     prepare: str | None = None
     metrics: dict[str, MetricEntry] | None = None
     kinds: dict[str, KindEntry] | None = None
+    variants: dict[str, dict[str, str]] = field(default_factory=dict)
     checks: str | None = None
     runbook: str | None = None
     filter: str | None = None
@@ -428,9 +498,9 @@ def invalid_value_message(field_name: str, expected_phrase: str, value: object) 
 def _message_for_error(error: ErrorDetails) -> str:
     """Translate one pydantic error into a gymrat-worded problem string.
 
-    A custom validator (the line-break key guard) already knows why it refused
-    the value, so its own message is reported: a shape phrase would describe a
-    fault the value does not have.
+    A custom validator (the line-break key guard, the variant checks) already
+    knows why it refused the value, so its own message is reported: a shape
+    phrase would describe a fault the value does not have.
 
     Args:
         error: The pydantic error detail to translate.
@@ -594,6 +664,7 @@ def merge_config(flags: CliFlags, config_file: ConfigFile) -> BenchlessConfig:
         prepare=first_set(flags.prepare, default=config_file.prepare),
         metrics=config_file.metrics,
         kinds=config_file.kinds,
+        variants={name: variant.env for name, variant in (config_file.variants or {}).items()},
         checks=config_file.checks,
         runbook=config_file.runbook,
         filter=config_file.filter,

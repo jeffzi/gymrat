@@ -125,6 +125,48 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
 
 
 # ---------------------------------------------------------------------------
+# variants
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "shown_variable"),
+    [
+        pytest.param("", "26", '""', id="empty-name"),
+        pytest.param("NODE=VERSION", "26", "NODE=VERSION", id="equals-sign-in-name"),
+        pytest.param("NODE\0VERSION", "26", "NODE\\u0000VERSION", id="nul-in-name"),
+        pytest.param("NODE_VERSION", "2\x006", "NODE_VERSION", id="nul-in-value"),
+    ],
+)
+def test_load_config_file_collecting_when_variant_variable_unusable_does_name_variant_and_variable(
+    tmp_path: Path, variable: str, value: str, shown_variable: str
+):
+    config_path = write_config(tmp_path, {"variants": {"node26": {"env": {variable: value}}}})
+
+    result = load_config_file_collecting(config_path, required=False)
+
+    assert (result.config_file, len(result.problems)) == (None, 1)
+    assert "node26" in result.problems[0]
+    assert shown_variable in result.problems[0]
+    assert "\0" not in result.problems[0]
+
+
+@pytest.mark.parametrize(
+    "name", [pytest.param("", id="empty"), pytest.param("  ", id="whitespace-only")]
+)
+def test_load_config_file_collecting_when_variant_name_blank_does_report_the_name(
+    tmp_path: Path, name: str
+):
+    config_path = write_config(tmp_path, {"variants": {name: {"env": {"NODE_VERSION": "26"}}}})
+
+    result = load_config_file_collecting(config_path, required=False)
+
+    assert (result.config_file, len(result.problems)) == (None, 1)
+    assert "variants" in result.problems[0]
+    assert json.dumps(name) in result.problems[0]
+
+
+# ---------------------------------------------------------------------------
 # validate_config_dict
 # ---------------------------------------------------------------------------
 

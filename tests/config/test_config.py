@@ -230,6 +230,43 @@ def test_inspect_config_when_valid_file_provides_values_does_settle_from_it(
     assert result.config_path == str(tmp_path / "gymrat.toml")
 
 
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param({}, {}, id="no-variants"),
+        pytest.param(
+            {
+                "variants": {
+                    "node26": {"env": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
+                    "empty-env": {"env": {}},
+                    "no-env": {},
+                }
+            },
+            {
+                "node26": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""},
+                "empty-env": {},
+                "no-env": {},
+            },
+            id="several-variants",
+        ),
+    ],
+)
+def test_inspect_config_when_file_declares_variants_does_settle_variables_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    content: dict[str, object],
+    expected: dict[str, dict[str, str]],
+):
+    write_config(tmp_path, content)
+    monkeypatch.chdir(tmp_path)
+
+    result = inspect_config(CliFlags())
+
+    assert result.problems == []
+    assert result.config is not None
+    assert result.config.variants == expected
+
+
 def test_inspect_config_when_flags_override_file_does_use_flag_values(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
