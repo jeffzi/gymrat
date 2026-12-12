@@ -1,10 +1,11 @@
 """The human-readable text reports: the compare report and the measure report.
 
-A compare report is the run header, the comparison table, a one-line verdict
-summary per candidate, a highlights block, the ``--fail-on`` gate trips, the
-verbose method footer, and the worktree-cleanup footer. A measure report is the
-run header, the measurement table, and the worktree-cleanup footer — it carries
-no verdict machinery, since a single run has nothing to compare against.
+A compare report is the run header, the runtimes each side reported, the
+comparison table, a one-line verdict summary per candidate, a highlights block,
+the ``--fail-on`` gate trips, the footer of method lines and hints, and the
+worktree-cleanup footer. A measure report is the run header, the measurement
+table, and the worktree-cleanup footer — it carries no verdict machinery, since
+a single run has nothing to compare against.
 
 The comparison tables come from :mod:`gymrat.report.single_table` and
 :mod:`gymrat.report.comparison_table`. The measurement table, the selection of
@@ -159,6 +160,20 @@ def _compare_header(display: ComparisonResult) -> str:
         paired_samples(display.samples),
         display.adapter,
     )
+
+
+def _runtime_lines(display: ComparisonResult) -> list[str]:
+    """One markup line per side that reported a runtime, the baseline first."""
+    sides = [
+        (display.baseline_label, display.baseline_runtimes),
+        *((candidate.label, candidate.runtimes) for candidate in display.candidates),
+    ]
+    return [
+        f"{markup(label, VARIANT_NAME_STYLE)}: "
+        f"{escape_literal(', '.join(runtimes), before_tag=False)}"
+        for label, runtimes in sides
+        if runtimes
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -500,6 +515,10 @@ _DROPPED_ROUNDS_HINT = (
     "some rounds were dropped — not all samples produced paired measurements for every metric"
 )
 
+_NO_RUNTIME_HINT = (
+    "the bench output names no runtime, so gymrat cannot tell whether the variants took effect"
+)
+
 _BAND_METHOD = f"noise band {PLUS_MINUS}(half-range × K)"
 
 
@@ -658,6 +677,16 @@ def footer_lines(
     return lines
 
 
+def _variant_hints(result: ComparisonResult) -> list[str]:
+    """The hint that nothing shows the variants took effect, when they named no runtime."""
+    sides_env = (result.baseline_env, *(candidate.env for candidate in result.candidates))
+    if all(env is None for env in sides_env):
+        return []
+    if result.baseline_runtimes or any(candidate.runtimes for candidate in result.candidates):
+        return []
+    return [format_hint(_NO_RUNTIME_HINT)]
+
+
 def format_cleanup_failures(
     left_behind: Sequence[WorktreeRemovalFailure],
     prune_error: str | None,
@@ -751,10 +780,11 @@ def render_measure_table(
 def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REPORT_OPTIONS) -> str:
     """Render a full comparison report.
 
-    The report is the run header, the comparison table (single- or
-    multi-candidate), a one-line verdict summary per candidate, the highlights
-    block with any ``--fail-on`` gate trips, and — when non-empty — the verbose
-    method footer and the worktree-cleanup footer.
+    The report is the run header, one line per side that reported a runtime, the
+    comparison table (single- or multi-candidate), a one-line verdict summary per
+    candidate, the highlights block with any ``--fail-on`` gate trips, and — when
+    non-empty — the footer of method lines and hints and the worktree-cleanup
+    footer. A variant's variables are never printed: they can hold secrets.
 
     Args:
         result: The comparison to draw.
@@ -774,6 +804,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
         lines = [options.header]
     else:
         lines = [render_lines(_compare_header(display), color=color)]
+    lines.extend(render_line_list(*_runtime_lines(display), color=color))
 
     if len(display.candidates) > 1:
         lines.extend(render_comparison_table(display, color=color))
@@ -797,6 +828,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
             samples=display.samples,
             target_count=len(display.candidates) + 1,
         ),
+        *_variant_hints(display),
         *_render_worktree_footer(display),
     ]
     if footer:

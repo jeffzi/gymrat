@@ -9,8 +9,9 @@ a change in how rich encodes a style does not read as a regression. An
 improving geomean row is styled here; verdict-cell colors live in
 ``test_verdicts``.
 
-The comparison table's run header override and label truncation, and the
-measurement report's golden output, are pinned here too.
+The comparison table's run header override and label truncation, the runtimes
+listed under that header, the hint for variants that name no runtime, and the
+measurement report's golden output are pinned here too.
 """
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ from tests.report._verdicts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping
 
     from syrupy.assertion import SnapshotAssertion
 
@@ -363,6 +364,112 @@ def test_render_report_when_variant_label_overflows_does_truncate_it():
     header = output.split("\n")[0]
     assert shown in header
     assert shown in stripped_cells(line_starting_with(output, METRIC_COLUMN_HEADER))
+
+
+# ---------------------------------------------------------------------------
+# runtimes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        pytest.param(None, id="plain-targets"),
+        pytest.param({"NODE_ENV": "production"}, id="variants"),
+    ],
+)
+def test_render_report_when_sides_report_runtimes_does_list_each_under_the_header(
+    env: Mapping[str, str] | None,
+):
+    result = create_comparison_result(
+        baseline_env=env,
+        baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
+        candidates=[
+            create_candidate(label="silent", env=env),
+            create_candidate(label="newer", env=env, runtimes=["node 26.15.0"]),
+        ],
+    )
+
+    report = render_report(result, ReportOptions(header="run header"))
+
+    assert table_region(report)[:4] == [
+        "run header",
+        "main: node 26.12.1, bun 1.3.0",
+        "newer: node 26.15.0",
+        METRIC_COLUMN_HEADER,
+    ]
+
+
+def test_render_report_when_side_with_runtime_has_long_label_does_shorten_it_as_the_table_does():
+    label = "feature/entity-spawn-fastpath"
+    result = create_comparison_result(
+        candidates=[create_candidate(label=label, runtimes=["node 26.12.1"])]
+    )
+    shown = truncate_labels(["main", label])[1]
+
+    report = render_report(result)
+
+    assert report.split("\n")[1] == f"{shown}: node 26.12.1"
+
+
+def test_render_report_when_label_or_runtime_holds_markup_does_print_it_literally():
+    result = create_comparison_result(
+        baseline_label="a\\[1]", baseline_runtimes=["[bold]node", "bun\\"]
+    )
+
+    report = render_report(result)
+
+    assert report.split("\n")[1] == "a\\[1]: [bold]node, bun\\"
+
+
+# ---------------------------------------------------------------------------
+# variants
+# ---------------------------------------------------------------------------
+
+
+def test_render_report_when_variants_name_no_runtime_does_end_with_a_hint_about_it():
+    result = create_comparison_result(baseline_env={}, candidates=[create_candidate(env={})])
+    without_variants = render_report(create_comparison_result())
+
+    report = render_report(result)
+
+    hint = report.removeprefix(without_variants).strip()
+    assert report.startswith(without_variants)
+    assert "runtime" in hint
+    assert "\n" not in hint
+
+
+@pytest.mark.parametrize(
+    ("baseline_runtimes", "candidate_runtimes"),
+    [
+        pytest.param(["node 26.12.1"], [], id="only-baseline-names-one"),
+        pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
+    ],
+)
+def test_render_report_when_a_variant_names_a_runtime_does_render_as_without_variants(
+    baseline_runtimes: list[str], candidate_runtimes: list[str]
+):
+    def report_for(env: Mapping[str, str] | None) -> str:
+        return render_report(
+            create_comparison_result(
+                baseline_env=env,
+                baseline_runtimes=baseline_runtimes,
+                candidates=[create_candidate(env=env, runtimes=candidate_runtimes)],
+            )
+        )
+
+    assert report_for({"NODE_ENV": "production"}) == report_for(None)
+
+
+def test_render_report_when_variants_name_no_runtime_does_not_print_their_variables():
+    result = create_comparison_result(
+        baseline_env={"API_TOKEN": "maple"},
+        candidates=[create_candidate(env={"API_TOKEN": "cedar"})],
+    )
+
+    report = render_report(result, ReportOptions(verbose=True))
+
+    assert [text for text in ("API_TOKEN", "maple", "cedar") if text in report] == []
 
 
 # ---------------------------------------------------------------------------

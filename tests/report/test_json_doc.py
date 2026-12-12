@@ -125,6 +125,35 @@ def test_render_json_when_candidate_unmeasured_does_null_every_field_but_its_lab
 
 
 # ---------------------------------------------------------------------------
+# render_json — compared sides
+# ---------------------------------------------------------------------------
+
+
+def test_render_json_when_sides_vary_does_describe_each_with_its_variables_and_runtimes():
+    result = create_comparison_result(
+        baseline_label="main",
+        baseline_env={},
+        baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
+        candidates=[
+            create_candidate(label="tuned", env={"NODE_ENV": "production"}),
+            create_candidate(label="plain", runtimes=["node 26.15.0"]),
+        ],
+    )
+
+    doc = json.loads(render_json(result))
+
+    assert doc["baseline"] == {
+        "label": "main",
+        "env": {},
+        "runtimes": ["node 26.12.1", "bun 1.3.0"],
+    }
+    assert doc["candidates"] == [
+        {"label": "tuned", "env": {"NODE_ENV": "production"}, "runtimes": []},
+        {"label": "plain", "env": None, "runtimes": ["node 26.15.0"]},
+    ]
+
+
+# ---------------------------------------------------------------------------
 # render_json — worktrees section
 # ---------------------------------------------------------------------------
 

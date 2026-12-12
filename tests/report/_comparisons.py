@@ -109,6 +109,8 @@ def create_candidate(
     *,
     label: str = "perf/faster-decode",
     kinds: Sequence[KindAggregate] | None = None,
+    env: Mapping[str, str] | None = None,
+    runtimes: Sequence[str] = (),
 ) -> CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
@@ -118,6 +120,8 @@ def create_candidate(
             run every other default here describes: one ``other`` kind, no
             groups, whose section and gated geomeans share the same default
             aggregate.
+        env: The candidate's variables, or ``None`` when it is not a variant.
+        runtimes: The runtimes the candidate's runs named.
 
     Returns:
         The candidate comparison.
@@ -125,6 +129,8 @@ def create_candidate(
     return CandidateComparison(
         label=label,
         kinds=tuple(kinds) if kinds is not None else (other_kind(-5.8, 10),),
+        env=env,
+        runtimes=tuple(runtimes),
     )
 
 
@@ -137,6 +143,8 @@ def create_comparison_result(
     metrics: MetricComparisons | None = None,
     config_kinds: dict[str, KindEntry] | None = None,
     cleanup: CleanupResult = CLEAN_RESULT,
+    baseline_env: Mapping[str, str] | None = None,
+    baseline_runtimes: Sequence[str] = (),
 ) -> ComparisonResult:
     """A comparison result, clean and without metrics unless overridden.
 
@@ -149,6 +157,9 @@ def create_comparison_result(
         metrics: The compared metrics keyed by name; ``None`` means none.
         config_kinds: The config's ``kinds`` section, when it has one.
         cleanup: What the worktree cleanup removed and left behind.
+        baseline_env: The baseline's variables, or ``None`` when it is not a
+            variant.
+        baseline_runtimes: The runtimes the baseline's runs named.
 
     Returns:
         The comparison result.
@@ -161,6 +172,8 @@ def create_comparison_result(
         metrics=dict(metrics) if metrics is not None else {},
         config_kinds=config_kinds,
         cleanup=cleanup,
+        baseline_env=baseline_env,
+        baseline_runtimes=tuple(baseline_runtimes),
     )
 
 
