@@ -3,8 +3,9 @@
 These drive the command through :class:`typer.testing.CliRunner` against refs of
 a scratch repository whose bench script differs per branch, so config
 resolution and the compare engine run for real. They cover the fail-on gate
-tripping to exit 1, the empty-geomean warning, and the command trace. The
-fail-on gate evaluation is also driven directly. The budget time-left line and
+tripping to exit 1, the refusal of a candidate it had nothing to judge, the
+empty-geomean warning, and the command trace. The fail-on gate evaluation is
+also driven directly. The budget time-left line and
 the tight-budget warning come from the shared ``emit_report`` path, pinned in
 ``tests/cli/test_budget_report.py``.
 """
@@ -22,8 +23,9 @@ from gymrat.report.types import (
     GeomeanFailOn,
     RegressedFailOn,
 )
-from tests._ansi import warning_lines
-from tests._git import emit_bench, run_git
+from tests._ansi import strip_ansi, warning_lines
+from tests._git import create_in_place_target_dir, emit_bench, run_git
+from tests._rich import unwrap_panel
 from tests.cli._runner import (
     runner,
 )
@@ -47,6 +49,12 @@ _NOISY_BENCH = (
     "if [ $((n % 2)) = 0 ]; then echo 'METRIC x=1'; else echo 'METRIC x=19'; fi\n"
 )
 
+#: A bench that reports only ``y``, a metric ``main`` never reports, so nothing pairs.
+_RENAMED_BENCH = "#!/bin/sh\necho 'METRIC y=10'\n"
+
+#: A bench that reports ``main``'s metric beside one ``main`` never reports.
+_WIDER_BENCH = "#!/bin/sh\necho 'METRIC x=10'\necho 'METRIC y=10'\n"
+
 
 def _commit_bench(repo: str, script: str, message: str) -> None:
     """Commit ``script`` as ``bench.sh`` on the branch checked out in ``repo``."""
@@ -62,9 +70,19 @@ def _branch_with_bench(repo: str, branch: str, script: str) -> None:
     run_git(["switch", "main"], repo)
 
 
+def _messages(stderr: str) -> str:
+    """The text of ``stderr`` outside its ``[HH:MM:SS]`` progress lines, which name every target."""
+    lines = strip_ansi(stderr).splitlines()
+    return unwrap_panel("\n".join(line for line in lines if not line.startswith("[")))
+
+
 @pytest.fixture
 def compare_repo(repo: str) -> str:
-    """A repo whose ``main`` reports 10, with ``slower`` (20), ``noisy`` and ``cand`` (10) branches.
+    """A repo whose ``main`` reports ``x`` as 10, with one branch per way a candidate compares to it.
+
+    ``cand`` reports the same reading, ``slower`` reports 20, ``noisy`` is too
+    unstable to judge, ``renamed`` reports only the metric ``y``, and ``wider``
+    reports both ``x`` and ``y``.
 
     The session is open so the command has a log to trace into, and the config
     names the bench and a tight unstable threshold.
@@ -73,6 +91,8 @@ def compare_repo(repo: str) -> str:
     run_git(["branch", "cand"], repo)
     _branch_with_bench(repo, "slower", emit_bench(20))
     _branch_with_bench(repo, "noisy", _NOISY_BENCH)
+    _branch_with_bench(repo, "renamed", _RENAMED_BENCH)
+    _branch_with_bench(repo, "wider", _WIDER_BENCH)
     open_session(repo)
     write_config(Path(repo), {"bench": "sh bench.sh", "unstable_noise_pct": 10})
     return repo
@@ -97,7 +117,100 @@ def test_compare_when_a_candidate_has_no_stable_gating_metric_does_warn_only_und
     result = runner.invoke(app, ["compare", "main", "empty=noisy", "ok=main", "--fail-on", fail_on])
 
     warnings = warning_lines(result.stderr)
+    assert result.exit_code == 0
     assert all(label in warning for label, warning in zip(named, warnings, strict=True))
+
+
+# ---------------------------------------------------------------------------
+# fail-on gate with nothing to judge
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fail_on", ["regressed", "geomean:2"])
+@pytest.mark.usefixtures("compare_repo")
+def test_compare_when_fail_on_has_nothing_to_judge_does_exit_two_naming_only_those_candidates(
+    fail_on: str,
+):
+    targets = ["main", "gone1=renamed", "judged=wider", "gone2=renamed"]
+
+    result = runner.invoke(app, ["compare", *targets, "--fail-on", fail_on])
+
+    messages = _messages(result.stderr)
+    assert result.exit_code == 2
+    assert [label for label in ("gone1", "judged", "gone2") if label in messages] == [
+        "gone1",
+        "gone2",
+    ]
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+@pytest.mark.usefixtures("compare_repo")
+def test_compare_when_fail_on_has_nothing_to_judge_does_print_the_report_of_a_run_without_it(
+    output_format: str,
+):
+    argv = ["compare", "main", "slower", "renamed", "--format", output_format]
+    without_flag = runner.invoke(app, argv)
+
+    result = runner.invoke(app, [*argv, "--fail-on", "regressed", "--fail-on", "geomean:2"])
+
+    assert result.exit_code == 2
+    assert result.stdout == without_flag.stdout != ""
+
+
+def test_compare_when_only_informational_metrics_paired_does_exit_two_under_fail_on(
+    compare_repo: str,
+):
+    write_config(Path(compare_repo), {"bench": "sh bench.sh", "metrics": {"x": {"gating": False}}})
+
+    result = runner.invoke(app, ["compare", "main", "slower", "--fail-on", "regressed"])
+
+    assert result.exit_code == 2
+    assert "slower" in _messages(result.stderr)
+
+
+def test_compare_when_another_candidate_regressed_does_record_the_refusal_over_the_gate_trip(
+    compare_repo: str,
+):
+    result = runner.invoke(
+        app, ["compare", "main", "slower", "gone=renamed", "--fail-on", "regressed"]
+    )
+
+    assert result.exit_code == 2
+    cmd = last_command_record(compare_repo)
+    assert (cmd.exit_code, cmd.reason) == (2, "nothing-compared")
+
+
+@pytest.mark.usefixtures("compare_repo")
+def test_compare_when_geomean_gate_refuses_a_candidate_does_warn_only_about_the_unstable_one():
+    result = runner.invoke(
+        app, ["compare", "main", "gone=renamed", "empty=noisy", "--fail-on", "geomean:2"]
+    )
+
+    warnings = warning_lines(result.stderr)
+    assert result.exit_code == 2
+    assert [("empty" in line, "gone" in line) for line in warnings] == [(True, False)]
+
+
+@pytest.mark.usefixtures("compare_repo")
+def test_compare_when_nothing_paired_without_fail_on_does_exit_zero_silently():
+    result = runner.invoke(app, ["compare", "main", "gone=renamed"])
+
+    assert result.exit_code == 0
+    assert _messages(result.stderr) == ""
+
+
+@pytest.mark.usefixtures("_in_non_repo")
+def test_compare_when_outside_a_repository_with_nothing_to_judge_does_exit_two_under_fail_on():
+    create_in_place_target_dir(".", "before", emit_bench(10))
+    create_in_place_target_dir(".", "after", _RENAMED_BENCH)
+
+    result = runner.invoke(
+        app,
+        ["compare", "./before", "./after", "--bench", "sh bench.sh", "--fail-on", "regressed"],
+    )
+
+    assert result.exit_code == 2
+    assert "after" in _messages(result.stderr)
 
 
 # ---------------------------------------------------------------------------

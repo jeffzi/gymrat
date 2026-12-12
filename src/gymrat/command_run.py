@@ -55,18 +55,21 @@ def command_origin() -> CommandOrigin:
 class CommandTrace:
     """Mutable bag the body of :func:`with_repo_lock` writes into.
 
-    The seam reads ``gate``, ``reason``, and ``seq`` after the body settles to
+    The seam reads ``gate``, ``refused``, ``reason``, and ``seq`` after the body settles to
     populate the :class:`CommandRecord` it appends.  The body sets them freely;
     they carry no meaning to the seam beyond the exit-code / reason mapping.
 
     Attributes:
         seq: The iteration the command acted on, if any.
         gate: Whether the body's outcome gates the exit code.
+        refused: Whether the command refuses the body's outcome, which records a tool
+            failure for a body that returns; it wins over ``gate``.
         reason: Why the command settled as it did.
     """
 
     seq: int | None = None
     gate: bool = False
+    refused: bool = False
     reason: CommandReason | None = None
 
 
@@ -81,6 +84,8 @@ def _resolve_exit(  # noqa: PLR0911 -- flat branch per exception type, each an e
 ) -> tuple[Literal[0, 1, 2], CommandReason | None]:
     """Map a body outcome to the ``(exit_code, reason)`` pair for the command record."""
     if caught is None:
+        if trace.refused:
+            return TOOL_FAILURE_EXIT_CODE, trace.reason
         if trace.gate:
             return GATE_EXIT_CODE, trace.reason
         return 0, None

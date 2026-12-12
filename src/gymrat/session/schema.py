@@ -107,6 +107,7 @@ CommandReason = Literal[
     "bad-branch",
     "branch-exists",
     "fail-on",
+    "nothing-compared",
     "no-filter",
     "no-baseline",
     "supervised-use-tool",
@@ -137,7 +138,8 @@ Each value is produced by the command named after the dash-prefix:
 - ``unkept-commits``    — finalize (unkept commits remain)
 - ``bad-branch``        — start (the branch is invalid)
 - ``branch-exists``     — start (the branch already exists)
-- ``fail-on``           — iterate (the fail-on condition fired)
+- ``fail-on``           — compare (a fail-on condition fired)
+- ``nothing-compared``  — compare (a candidate had nothing for the fail-on gate to judge)
 - ``no-filter``         — probe (names given with no filter template configured)
 - ``no-baseline``       — probe (the session has no baseline record)
 - ``supervised-use-tool`` — any command typed outside the supervisor during a live supervised run

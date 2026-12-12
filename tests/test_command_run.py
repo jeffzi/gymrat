@@ -235,6 +235,12 @@ async def _gate_body(trace: CommandTrace) -> str:
     return "gated"
 
 
+async def _refused_body(trace: CommandTrace) -> str:
+    trace.refused = True
+    trace.reason = "nothing-compared"
+    return "refused"
+
+
 async def _loop_stop_body(trace: CommandTrace) -> str:
     msg = "stopping"
     raise LoopStopError(msg)
@@ -308,6 +314,7 @@ async def _unexpected_error_body(trace: CommandTrace) -> str:
     ("body", "raised", "recorded"),
     [
         pytest.param(_gate_body, None, (1, "gating-regression"), id="gate-set"),
+        pytest.param(_refused_body, None, (2, "nothing-compared"), id="refused-set"),
         pytest.param(_loop_stop_body, LoopStopError, (1, "stop-condition"), id="loop-stop"),
         pytest.param(
             _loop_stop_with_reason_body,

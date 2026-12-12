@@ -8,6 +8,8 @@ CLI never pulls the heavy statistics stack.
 
 Only gating metrics participate in the fail-on gate — informational verdicts never
 trip an exit-code gate. Conditions are OR-ed: any one that trips fails the run.
+A candidate with no verdict on any gating metric gives the gate nothing to judge,
+so the run is refused as a tool failure, whatever the other candidates did.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from gymrat.cli.options import (
 from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
-from gymrat.errors import GATE_EXIT_CODE
+from gymrat.errors import GATE_EXIT_CODE, GymratError
 from gymrat.report.json_doc import render_json
 from gymrat.report.tally import count_verdicts
 from gymrat.report.text_report import gated_geomean_trips, render_report
@@ -117,6 +119,36 @@ def should_fail_gate(conditions: tuple[FailOnCondition, ...], result: Comparison
     return False
 
 
+def _has_gating_verdict(result: ComparisonResult, index: int) -> bool:
+    """Whether candidate ``index`` earned a verdict, ``unstable`` included, on a gating metric."""
+    return any(
+        metric.meta.gating and metric.candidates[index].verdict is not None
+        for metric in result.metrics.values()
+    )
+
+
+def candidates_without_verdict(
+    conditions: tuple[FailOnCondition, ...], result: ComparisonResult
+) -> tuple[str, ...]:
+    """Name the candidates the ``--fail-on`` gate has nothing to judge.
+
+    Args:
+        conditions: The fail-on conditions in effect.
+        result: The comparison result to inspect.
+
+    Returns:
+        The label of every candidate with no verdict on any gating metric, in
+        command-line order; empty when there are no conditions.
+    """
+    if not conditions:
+        return ()
+    return tuple(
+        candidate.label
+        for index, candidate in enumerate(result.candidates)
+        if not _has_gating_verdict(result, index)
+    )
+
+
 def warn_empty_geomean_gates(
     conditions: tuple[FailOnCondition, ...],
     result: ComparisonResult,
@@ -124,7 +156,8 @@ def warn_empty_geomean_gates(
     """Warn once per candidate whose geomean gate had nothing stable to judge.
 
     Runs only when a geomean condition is present; such a candidate never trips
-    the gate, so the warning is how the user learns the gate was inert for it.
+    the gate, so the warning is how the user learns the gate was inert for it. A
+    candidate with no gating verdict at all is skipped: the run is refused for it.
 
     Args:
         conditions: The fail-on conditions in effect.
@@ -133,13 +166,25 @@ def warn_empty_geomean_gates(
     if not any(isinstance(condition, GeomeanFailOn) for condition in conditions):
         return
 
-    for candidate in result.candidates:
+    for index, candidate in enumerate(result.candidates):
+        if not _has_gating_verdict(result, index):
+            continue
         gated = [kind.gated_geomean for kind in candidate.kinds if kind.gated_geomean is not None]
         if all(geomean.n == 0 for geomean in gated):
             warn_to_stderr(
                 f'warning: geomean gate for "{candidate.label}" '
                 "had no stable gating metrics to measure"
             )
+
+
+def _nothing_compared_error(labels: tuple[str, ...]) -> GymratError:
+    """Build the refusal naming each candidate in ``labels``."""
+    named = ", ".join(f'"{label}"' for label in labels)
+    return GymratError(
+        f"--fail-on had no gating metric to judge for {named}",
+        hint="The baseline and the candidate must both report a gating metric for it to count.",
+        reason="nothing-compared",
+    )
 
 
 async def _compare_body(
@@ -213,23 +258,30 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             fail_on=",".join(str(condition) for condition in flags.fail_on) or None,
         )
 
-        async def body(trace: CommandTrace) -> tuple[ComparisonResult, bool]:
+        async def body(trace: CommandTrace) -> tuple[ComparisonResult, tuple[str, ...], bool]:
             comparison = await _compare_body(flags, baseline_spec, candidate_specs)
             warn_empty_geomean_gates(flags.fail_on, comparison)
-            gate_tripped = should_fail_gate(flags.fail_on, comparison)
-            if gate_tripped:
+            refused = candidates_without_verdict(flags.fail_on, comparison)
+            gate_tripped = not refused and should_fail_gate(flags.fail_on, comparison)
+            if refused:
+                trace.refused = True
+                trace.reason = "nothing-compared"
+            elif gate_tripped:
                 trace.gate = True
                 trace.reason = "fail-on"
-            return comparison, gate_tripped
+            return comparison, refused, gate_tripped
 
-        result, gate_tripped = await with_repo_lock("compare", body, args=trace_args)
+        result, refused, gate_tripped = await with_repo_lock("compare", body, args=trace_args)
         emit_report(
             result,
             flags,
-            ReportOptions(verbose=flags.verbose, fail_on=flags.fail_on),
+            # A refused run has no gate outcome, so its report names no gate trip.
+            ReportOptions(verbose=flags.verbose, fail_on=() if refused else flags.fail_on),
             text=render_report,
             json=render_json,
         )
+        if refused:
+            raise _nothing_compared_error(refused)
         if gate_tripped:
             raise typer.Exit(GATE_EXIT_CODE)
 

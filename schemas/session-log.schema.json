@@ -160,6 +160,7 @@
             "bad-branch",
             "branch-exists",
             "fail-on",
+            "nothing-compared",
             "no-filter",
             "no-baseline",
             "supervised-use-tool",
