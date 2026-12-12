@@ -51,7 +51,11 @@ highlights
 ```
 
 Add `--fail-on regressed` to make a continuous integration (CI) job exit non-zero on a regression,
-or `--format json` for machine-readable JavaScript Object Notation (JSON) output.
+or `--format json` for machine-readable JavaScript Object Notation (JSON) output. With
+`--fail-on regressed`, the command exits 1 when a candidate regressed. It exits 2 when a candidate
+shares no gating metric with the baseline, for example after you rename a benchmark, because it has
+nothing to judge. Exit 2 wins when another candidate regressed in the same run. Metrics gate unless
+you set [`gating`](#configuration) to `false`.
 
 ## Choosing a workflow
 
@@ -113,7 +117,8 @@ gymrat parses your bench command's stdout through an adapter:
   The runtime leads every name, even in a run on one runtime. gymrat reads each time metric's step
   from the report's `time.resolution`, the timer's resolution per call, so a repset time metric
   needs no declared [`resolution`](#configuration). gymrat skips each result that failed, and warns
-  about it.
+  about it. Metric names leave out the runtime's version, so gymrat refuses a report that holds two
+  versions of one runtime for the same case. Run one version per bench command.
 
   In a bench file that holds contests, a contender's `#time` metric is the median of its
   repetitions' medians, and its `#memory` metric comes from its first repetition. Each repetition
