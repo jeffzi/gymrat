@@ -8,17 +8,23 @@ candidate's delta at once. Each verdict is still sound evidence about its own
 candidate; the gap between two candidates' deltas is not a quantity this test
 measured.
 
+A side that carries environment variables is a variant. Variants that would run
+with equal environments, or prepare in a directory benched in place, are refused
+before any command runs.
+
 Rendering is the caller's job. Worktree cleanup and signal handling belong to
 :func:`~gymrat.worktree_sweep.run_with_worktrees`.
 """
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
+from itertools import combinations
 
 from gymrat.adapters.registry import get_adapter
 from gymrat.config import KindEntry
+from gymrat.errors import GymratError
 from gymrat.metric_meta import resolve_metric_meta_from_samples
 from gymrat.metric_stats import compute_metric_stats
 from gymrat.model import MetricVerdict, ResolvedMetricMeta, pair_metric
@@ -36,8 +42,8 @@ from gymrat.sampling import (
     collect_samples,
     to_context,
 )
-from gymrat.targets import resolve_target
-from gymrat.utils import own_values
+from gymrat.targets import InPlaceTarget, Target, resolve_target
+from gymrat.utils import env_with, own_values, platform_env
 from gymrat.verdict import compute_kind_aggregates, compute_verdicts
 from gymrat.worktree_sweep import CleanupResult, run_with_worktrees
 
@@ -63,13 +69,87 @@ class CompareOptions:
     unstable_noise_pct: float
 
 
+# ---------------------------------------------------------------------------
+# Variant refusals
+# ---------------------------------------------------------------------------
+
+# Every command's environment has this variable overwritten when it starts, so a
+# value a variant gives it never reaches the command.
+_OVERWRITTEN_ENV = "GYMRAT_NESTING_DEPTH"
+
+
+def _command_env(variables: Mapping[str, str]) -> dict[str, str]:
+    """The environment a variant's commands see, less the variable gymrat overwrites."""
+    env = env_with(variables)
+    env.pop(_OVERWRITTEN_ENV, None)
+    return env
+
+
+def _refuse_equal_variants(specs: Sequence[TargetSpec]) -> None:
+    """Refuse two variants whose commands would run with equal environments."""
+    variants = [
+        (spec.display_label, spec.env, _command_env(spec.env))
+        for spec in specs
+        if spec.env is not None
+    ]
+    for (label, declared, env), (other_label, other_declared, other_env) in combinations(
+        variants, 2
+    ):
+        if env != other_env:
+            continue
+        message = f"Variants '{label}' and '{other_label}' would run with equal environments"
+        # A variable only one of them declares can leave them equal only when the
+        # inherited environment already holds the declared value.
+        one_sided = platform_env(declared).keys() ^ platform_env(other_declared).keys()
+        held = sorted(one_sided - {_OVERWRITTEN_ENV})
+        if held:
+            message += f": the inherited environment already holds {', '.join(held)}"
+        raise GymratError(
+            message,
+            hint="give them different values for a variable the bench command reads",
+        )
+
+
+def _refuse_in_place_prepare(sides: Sequence[tuple[TargetSpec, Target]]) -> None:
+    """Refuse a variant benched in place, where its prepare could overwrite another's."""
+    for spec, target in sides:
+        if spec.env is not None and isinstance(target, InPlaceTarget):
+            message = (
+                f"Variant '{spec.display_label}' cannot run prepare in '{target.dir}': "
+                "variants benched in place could overwrite each other's setup"
+            )
+            raise GymratError(
+                message,
+                hint=(
+                    "pass HEAD as the target to give each variant its own worktree; "
+                    "HEAD leaves out uncommitted edits"
+                ),
+            )
+
+
+# ---------------------------------------------------------------------------
+# Measurement and result assembly
+# ---------------------------------------------------------------------------
+
+
 @dataclass(frozen=True, slots=True)
 class CandidateMeasurement:
-    """One candidate's samples and the verdicts they earned against the baseline."""
+    """One candidate's samples and the verdicts they earned against the baseline.
+
+    Attributes:
+        label: The candidate's display label.
+        samples: Per-round metric samples collected for the candidate.
+        verdicts: The candidate's verdicts keyed by metric name.
+        env: The candidate's variables, or ``None`` when it is not a variant.
+        runtimes: The distinct runtimes the candidate's runs named, in
+            first-seen order.
+    """
 
     label: str
     samples: list[dict[str, float]]
     verdicts: dict[str, MetricVerdict]
+    env: Mapping[str, str] | None = None
+    runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,12 +164,18 @@ class ComparisonMeasurement:
         baseline_samples: Per-round metric samples collected for the baseline.
         candidates: Measured candidates, each with its own verdicts.
         metric_meta: Resolved metric metadata keyed by metric name.
+        baseline_env: The baseline's variables, or ``None`` when it is not a
+            variant.
+        baseline_runtimes: The distinct runtimes the baseline's runs named, in
+            first-seen order.
     """
 
     baseline_label: str
     baseline_samples: list[dict[str, float]]
     candidates: list[CandidateMeasurement]
     metric_meta: dict[str, ResolvedMetricMeta]
+    baseline_env: Mapping[str, str] | None = None
+    baseline_runtimes: tuple[str, ...] = ()
 
 
 def _baseline_paired_values(
@@ -143,8 +229,8 @@ def build_comparison_result(
 ) -> ComparisonResult:
     """Build a comparison result from measured candidates and a cleanup outcome.
 
-    Both ``compare`` (multi-candidate, real cleanup) and the loop engine
-    (single candidate, zeroed cleanup) call this.
+    ``cleanup`` is taken as given: a loop iteration is judged without sweeping
+    its worktrees, so it passes a zeroed outcome.
 
     Args:
         measurement: The baseline samples, the measured candidates, and the
@@ -156,7 +242,8 @@ def build_comparison_result(
 
     Returns:
         The assembled :class:`ComparisonResult` with per-metric baselines,
-        candidate verdicts, and worktree cleanup status.
+        candidate verdicts, each side's variables and runtimes, and worktree
+        cleanup status.
     """
     baseline_samples = measurement.baseline_samples
     candidates = measurement.candidates
@@ -194,6 +281,8 @@ def build_comparison_result(
             CandidateComparison(
                 label=c.label,
                 kinds=tuple(compute_kind_aggregates(c.verdicts, measurement.metric_meta)),
+                env=c.env,
+                runtimes=c.runtimes,
             )
             for c in candidates
         ),
@@ -202,6 +291,8 @@ def build_comparison_result(
         metrics=metrics,
         cleanup=cleanup,
         config_kinds=config_kinds,
+        baseline_env=measurement.baseline_env,
+        baseline_runtimes=measurement.baseline_runtimes,
     )
 
 
@@ -218,6 +309,9 @@ async def _compare_phase(
     candidate_targets = [
         (spec, resolve_target(spec.target, repo_dir)) for spec in options.candidates
     ]
+
+    if run.sampling.prepare is not None:
+        _refuse_in_place_prepare([(options.baseline, baseline_target), *candidate_targets])
 
     baseline_context = to_context(options.baseline, baseline_target, repo_dir, worktrees, "old")
     candidate_contexts = [
@@ -252,10 +346,14 @@ async def _compare_phase(
                     unstable_noise_pct=options.unstable_noise_pct,
                     warn=run.sampling.warn,
                 ),
+                env=candidate.ctx.env,
+                runtimes=candidate.runtimes,
             )
             for candidate in candidates
         ],
         metric_meta=metric_meta,
+        baseline_env=baseline.ctx.env,
+        baseline_runtimes=baseline.runtimes,
     )
 
 
@@ -276,8 +374,10 @@ async def compare(options: CompareOptions) -> ComparisonResult:
 
     Raises:
         GymratError: When the sample count cannot balance the targets' run order
-            (refused before any worktree is created), the adapter is unknown, or
-            a target is neither a directory nor a resolvable ref.
+            or two variants would run with equal environments (both refused
+            before any worktree is created), a variant would run prepare in a
+            directory benched in place, the adapter is unknown, or a target is
+            neither a directory nor a resolvable ref.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
         AdapterError: When a bench run's output yields no usable metric or an
@@ -285,6 +385,7 @@ async def compare(options: CompareOptions) -> ComparisonResult:
     """
     run = options.run
     require_balanced_samples(run.sampling.samples, 1 + len(options.candidates))
+    _refuse_equal_variants([options.baseline, *options.candidates])
     return await run_with_worktrees(
         partial(_compare_phase, options),
         partial(

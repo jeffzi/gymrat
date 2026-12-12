@@ -3,9 +3,11 @@
 Unit tests fake the bench processes to pin how ``compare`` assembles a
 :class:`ComparisonResult`: the metric union across targets, the star topology
 that judges every candidate against the shared baseline, and the
-candidate-paired restriction on the displayed baseline median. Another test pins
-that the sample-balance refusal counts the baseline among the targets. End-to-end
-tests drive real scratch repos and shell bench scripts through the full pipeline.
+candidate-paired restriction on the displayed baseline median. Others pin that the
+sample-balance refusal counts the baseline among the targets, and which variants,
+sides that carry environment variables, are refused before anything runs.
+End-to-end tests drive real scratch repos and shell bench scripts through the full
+pipeline.
 """
 
 from __future__ import annotations
@@ -22,15 +24,23 @@ from gymrat.sampling import TargetSpec
 from gymrat.verdict import compute_verdicts
 from tests._git import (
     emit_bench,
+    install_git_hook,
     list_worktree_dirs,
     write_committed_bench,
 )
 from tests._git import run_git as _git
 from tests._pipeline import install_pipeline, run_options
 from tests._platform import needs_posix_shell
+from tests.adapters._inputs import build_repset_stdout, repset_result
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
+
+    from gymrat.sampling import RunOptions
+
+type _Sides = Mapping[str, Mapping[str, str] | None]
+"""Each side's variables keyed by its label, the baseline first; ``None`` is not a variant."""
 
 
 def _ignore(_message: str) -> None:
@@ -128,6 +138,128 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
 
 
 # ---------------------------------------------------------------------------
+# Variants
+# ---------------------------------------------------------------------------
+
+
+def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) -> CompareOptions:
+    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label."""
+    baseline, *candidates = [
+        TargetSpec(label=label, target=target or label, env=env) for label, env in sides.items()
+    ]
+    return CompareOptions(
+        run=run,
+        baseline=baseline,
+        candidates=candidates,
+        unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
+    )
+
+
+async def test_compare_when_sides_carry_variables_does_report_each_sides_variables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    sides: _Sides = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
+    install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 6))
+
+    result = await compare(_side_options(run_options(samples=6, prepare=None), sides))
+
+    assert result.baseline_env == {"MODE": "fast"}
+    assert [candidate.env for candidate in result.candidates] == [{}, None]
+
+
+async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    versions = {"base": "26.12.1", "cand": "26.15.0"}
+    rounds = {
+        name: [build_repset_stdout([repset_result("case", version=version)])] * 2
+        for name, version in versions.items()
+    }
+    install_pipeline(monkeypatch, tmp_path, rounds)
+    run = run_options(samples=2, adapter="repset")
+
+    result = await compare(_side_options(run, dict.fromkeys(versions)))
+
+    assert result.baseline_runtimes == ("node 26.12.1",)
+    assert [candidate.runtimes for candidate in result.candidates] == [("node 26.15.0",)]
+
+
+@pytest.mark.parametrize(
+    ("sides", "refused"),
+    [
+        pytest.param({"base": {"MODE": "fast"}, "cand": None}, "base", id="baseline"),
+        pytest.param({"base": None, "cand": {}}, "cand", id="candidate-without-variables"),
+    ],
+)
+async def test_compare_when_variant_would_prepare_in_place_does_refuse_before_any_command_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, refused: str
+):
+    calls = install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 2))
+
+    with pytest.raises(GymratError) as caught:
+        await compare(_side_options(run_options(samples=2, prepare="prep"), sides))
+
+    assert refused in str(caught.value)
+    assert caught.value.hint is not None
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("sides", "equal"),
+    [
+        pytest.param({"node-old": {}, "node-new": {}}, ("node-old", "node-new"), id="no-variables"),
+        pytest.param(
+            {"base": {"MODE": "a"}, "node-old": {"MODE": "b"}, "node-new": {"MODE": "b"}},
+            ("node-old", "node-new"),
+            id="two-candidates",
+        ),
+        pytest.param(
+            {
+                "node-old": {"GYMRAT_NESTING_DEPTH": "4"},
+                "node-new": {"GYMRAT_NESTING_DEPTH": "5"},
+            },
+            ("node-old", "node-new"),
+            id="only-the-nesting-depth-differs",
+        ),
+    ],
+)
+async def test_compare_when_two_variants_run_with_equal_environments_does_refuse_naming_both(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, equal: tuple[str, str]
+):
+    calls = install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 6))
+
+    with pytest.raises(GymratError) as caught:
+        await compare(_side_options(run_options(samples=6, prepare=None), sides))
+
+    assert all(label in str(caught.value) for label in equal)
+    assert calls == []
+
+
+async def test_compare_when_the_shell_already_exports_what_sets_variants_apart_does_name_only_those_variables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    monkeypatch.setenv("EXPORTED_MODE", "banana")
+    sides: _Sides = {
+        "node-old": {
+            "EXPORTED_MODE": "banana",
+            "SHARED_FLAG": "cherry",
+            "GYMRAT_NESTING_DEPTH": "4",
+        },
+        "node-new": {"SHARED_FLAG": "cherry"},
+    }
+    install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 2))
+
+    with pytest.raises(GymratError) as caught:
+        await compare(_side_options(run_options(samples=2, prepare=None), sides))
+
+    text = f"{caught.value}\n{caught.value.hint}"
+    assert "EXPORTED_MODE" in text
+    assert "SHARED_FLAG" not in text
+    assert "GYMRAT_NESTING_DEPTH" not in text
+    assert "banana" not in text
+
+
+# ---------------------------------------------------------------------------
 # End-to-end tests (real subprocesses, POSIX only)
 # ---------------------------------------------------------------------------
 
@@ -160,3 +292,32 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
     assert result.metrics["x"].candidates[0].median == 2.0
     assert result.cleanup.removed == 2
     assert list_worktree_dirs(repo, include_main=False) == []
+
+
+@needs_posix_shell
+async def test_compare_when_variants_share_a_ref_does_prepare_each_in_its_own_worktree(repo: str):
+    write_committed_bench(repo, 'echo "METRIC x=$(cat prepared)"\n')
+    run = run_options(
+        samples=2, bench="sh bench.sh", prepare='echo "$LEVEL" > prepared', timeout_seconds=30.0
+    )
+    sides: _Sides = {"low": {"LEVEL": "1"}, "high": {"LEVEL": "2"}}
+
+    result = await compare(_side_options(run, sides, target="main"))
+
+    assert result.metrics["x"].baseline_median == 1.0
+    assert result.metrics["x"].candidates[0].median == 2.0
+
+
+@needs_posix_shell
+async def test_compare_when_equal_variants_share_a_ref_does_refuse_before_creating_a_worktree(
+    repo: str, tmp_path: Path
+):
+    _commit_bench(repo, 1)
+    checked_out = tmp_path / "checked-out"
+    install_git_hook(repo, "post-checkout", f"touch '{checked_out}'\n")
+    run = run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0)
+
+    with pytest.raises(GymratError):
+        await compare(_side_options(run, {"low": {}, "high": {}}, target="main"))
+
+    assert not checked_out.exists()

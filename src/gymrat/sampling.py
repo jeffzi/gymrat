@@ -11,7 +11,8 @@ an odd one) each target holds each run position equally often, and runs directly
 after each other target equally often. Two targets alternate, baseline first. A
 sample count that is not a multiple of the cycle is refused before any command
 runs. An optional prepare command runs once per target, in target order, before
-sampling begins.
+sampling begins. A target that carries environment variables runs both commands
+with them laid over the inherited environment.
 
 A single policy site turns a failed command (non-zero exit or timeout) into a
 :class:`~gymrat.errors.CommandError`, so a failure anywhere stops the schedule
@@ -29,8 +30,8 @@ Besides collection, it holds the sampling dataclasses.
 import asyncio
 import tempfile
 import uuid
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Self
 
@@ -60,6 +61,7 @@ from gymrat.utils import (
     MS_PER_SECOND,
     WarnSink,
     balancing_cycle,
+    env_with,
     stderr_text_of,
     warn_to_stderr,
 )
@@ -78,10 +80,14 @@ class TargetSpec:
             resolved target (a ref's name or a directory's basename).
         target: A git ref (resolved to a throwaway worktree) or a filesystem
             directory path (benched in place).
+        env: The variables the target's commands run with on top of the
+            inherited environment, or ``None`` when the target is not a variant.
+            An empty mapping is a variant that sets no variables.
     """
 
     label: str | None
     target: str
+    env: Mapping[str, str] | None = None
 
     @property
     def display_label(self) -> str:
@@ -99,12 +105,15 @@ class TargetContext:
         label: The target's display label.
         position: Which side of a comparison the target occupies, or ``None``
             when the run is not a two-sided comparison.
+        env: The variables the commands run with on top of the inherited
+            environment, or ``None`` when the target is not a variant.
     """
 
     target: Target
     dir: str
     label: str
     position: Literal["old", "new"] | None = None
+    env: Mapping[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,11 +125,15 @@ class TargetSamples:
         samples: One metric record per successful bench run, in round order.
         steps: The largest step any of the target's runs stated for each
             metric. A metric no run stated a step for is absent.
+        runtimes: Each distinct runtime the target's runs named, such as
+            ``node 26.12.1``, in first-seen order over the rounds; empty when no
+            run named one.
     """
 
     ctx: TargetContext
     samples: list[dict[str, float]]
     steps: dict[str, float]
+    runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,8 +264,9 @@ async def collect_samples(
     :func:`_williams_order`, cycling through it, so each target holds each run
     position and runs directly after each other target equally often. Each
     successful bench run contributes one parsed metric record to its target, so
-    a target's samples stay in round order whatever the run order, and raises
-    the target's step of each metric whose step the run states.
+    a target's samples stay in round order whatever the run order, raises the
+    target's step of each metric whose step the run states, and adds the runtimes
+    the target has not named before.
 
     Args:
         adapter: Parses a bench run's stdout into a metric record.
@@ -276,6 +290,8 @@ async def collect_samples(
     require_balanced_samples(options.samples, len(targets))
     timeout_ms = int(options.timeout_seconds * MS_PER_SECOND)
     collected = [TargetSamples(ctx=ctx, samples=[], steps={}) for ctx in targets]
+    # Dictionaries rather than sets: their keys keep first-seen order.
+    runtimes: list[dict[str, None]] = [{} for _ in targets]
 
     def emit_pass(
         event: type[PassStarted] | type[PassFinished], round_number: int, ctx: TargetContext
@@ -314,8 +330,12 @@ async def collect_samples(
             parsed = adapter.parse(stdout, options.warn)
             target.samples.append(parsed.metrics)
             raise_steps(target.steps, parsed.steps)
+            runtimes[index].update(dict.fromkeys(parsed.runtimes))
 
-    return collected
+    return [
+        replace(target, runtimes=tuple(seen))
+        for target, seen in zip(collected, runtimes, strict=True)
+    ]
 
 
 def _williams_order(count: int) -> list[list[int]]:
@@ -352,7 +372,10 @@ async def _run_command(  # noqa: PLR0913, PLR0917 -- one parameter per command-e
     abort: asyncio.Event,
 ) -> ExecResult:
     """Run one command and return its zero-exit result, or raise on failure."""
-    result = await exec(command, ExecOptions(cwd=ctx.dir, timeout_ms=timeout_ms, abort=abort))
+    env = None if ctx.env is None else env_with(ctx.env)
+    result = await exec(
+        command, ExecOptions(cwd=ctx.dir, timeout_ms=timeout_ms, abort=abort, env=env)
+    )
     if isinstance(result, ExecTimeoutError) or result.exit_code != 0:
         raise _to_command_error(phase, sample_index, command, ctx, result)
     return result
@@ -600,7 +623,8 @@ def to_context(
     registry on termination can remove a directory a killed add left behind.
 
     Args:
-        spec: The target as the caller named it, carrying any explicit label.
+        spec: The target as the caller named it, carrying any explicit label
+            and variables.
         target: What ``spec`` resolved to.
         repo_dir: The repository a ref's worktree is added from.
         worktrees: The live registry of claimed worktrees, appended to in place.
@@ -626,6 +650,7 @@ def to_context(
         dir=directory,
         label=resolve_label(spec.label, target),
         position=position,
+        env=spec.env,
     )
 
 

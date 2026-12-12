@@ -531,6 +531,36 @@ def stderr_text_of(error: object) -> str:
 # ---------------------------------------------------------------------------
 
 
+def platform_env(variables: Mapping[str, str]) -> dict[str, str]:
+    """Spell each variable's name the way the platform tells names apart.
+
+    Windows ignores the case of a name, so there every name is upper-cased, as
+    ``os.environ`` holds it; elsewhere a name is kept as written.
+
+    Args:
+        variables: The values, keyed by variable name.
+
+    Returns:
+        A new mapping. Of two names the platform does not tell apart, the later
+        one's value is kept.
+    """
+    if sys.platform == "win32":
+        return {name.upper(): value for name, value in variables.items()}
+    return dict(variables)
+
+
+def env_with(variables: Mapping[str, str]) -> dict[str, str]:
+    """Lay ``variables`` over the environment this process holds.
+
+    Args:
+        variables: The values to add or replace, keyed by variable name.
+
+    Returns:
+        A new environment, its names spelled as :func:`platform_env` spells them.
+    """
+    return platform_env(os.environ) | platform_env(variables)
+
+
 def otlp_traces_url(endpoint: str | None = None) -> str | None:
     """Resolve the URL spans are posted to, as the OTLP exporter's environment precedence does.
 

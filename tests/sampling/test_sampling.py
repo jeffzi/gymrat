@@ -1,20 +1,23 @@
 """Behavioral tests for the sampling core and its progress events.
 
 They cover how ``collect_samples`` orders and credits runs across targets,
-how it reports a failed or overrun command, which resolution step it keeps per
-metric, and how ``run_options_from_config`` applies an override.
+which environment it hands each target's commands, how it reports a failed or
+overrun command, which resolution step it keeps per metric, which runtimes it
+keeps per target, and how ``run_options_from_config`` applies an override.
 """
 
 import asyncio
 import itertools
 import json
+import os
 from collections.abc import Callable
 
 import pytest
 
 from gymrat.adapters.metric_lines import metric_lines_adapter
+from gymrat.adapters.registry import get_adapter
 from gymrat.errors import CommandError, GymratError
-from gymrat.exec import OUTPUT_CAP, ExecResult, ExecTimeoutError
+from gymrat.exec import OUTPUT_CAP, ExecOptions, ExecResult, ExecTimeoutError
 from gymrat.progress_events import (
     PassFinished,
     PassStarted,
@@ -38,7 +41,7 @@ from tests._exec_fixtures import (
     expected_result,
     install_exec,
 )
-from tests.adapters._inputs import STEPPED_ADAPTER
+from tests.adapters._inputs import STEPPED_ADAPTER, build_repset_stdout, repset_result
 
 
 def two_in_place_targets() -> list[TargetContext]:
@@ -101,6 +104,69 @@ async def test_collect_samples_when_prepare_given_does_run_it_once_per_target_be
         ("run", "/a"),
     ]
     assert {exec_options.timeout_ms for _, exec_options in recorder.calls} == {2500}
+
+
+def _command_env(options: ExecOptions) -> dict[str, str]:
+    """The environment a command runs with: the one handed to it, else the inherited one."""
+    return dict(os.environ if options.env is None else options.env)
+
+
+async def test_collect_samples_when_one_target_carries_variables_does_lay_them_over_the_inherited_ones_for_its_commands_only(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("KEPT", "inherited")
+    monkeypatch.setenv("REPLACED", "inherited")
+    calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
+    targets = [
+        TargetContext(target=InPlaceTarget(dir="/a"), dir="/a", label="plain"),
+        TargetContext(
+            target=InPlaceTarget(dir="/b"),
+            dir="/b",
+            label="variant",
+            env={"REPLACED": "own", "ADDED": "own"},
+        ),
+    ]
+    options = SamplingOptions(bench="run", prepare="prep", samples=2, timeout_seconds=1.0)
+
+    await collect_samples(metric_lines_adapter, targets, options, asyncio.Event())
+
+    names = ("KEPT", "REPLACED", "ADDED")
+    seen = {
+        (command, exec_options.cwd, tuple(_command_env(exec_options).get(name) for name in names))
+        for command, exec_options in calls
+    }
+    assert seen == {
+        ("prep", "/a", ("inherited", "inherited", None)),
+        ("run", "/a", ("inherited", "inherited", None)),
+        ("prep", "/b", ("inherited", "own", "own")),
+        ("run", "/b", ("inherited", "own", "own")),
+    }
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        pytest.param("win32", ["own"], id="windows-replaces-it"),
+        pytest.param("linux", ["inherited", "own"], id="posix-keeps-both"),
+    ],
+)
+async def test_collect_samples_when_variable_differs_from_an_inherited_one_by_case_does_follow_the_platform(
+    monkeypatch: pytest.MonkeyPatch, platform: str, expected: list[str]
+):
+    monkeypatch.setattr("sys.platform", platform)
+    monkeypatch.setenv("SETUP_MODE", "inherited")
+    calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
+    target = TargetContext(
+        target=InPlaceTarget(dir="/a"), dir="/a", label="variant", env={"Setup_Mode": "own"}
+    )
+
+    await collect_samples(metric_lines_adapter, [target], _RUN_ONLY, asyncio.Event())
+
+    ((_, exec_options),) = calls
+    values = [
+        value for name, value in _command_env(exec_options).items() if name.upper() == "SETUP_MODE"
+    ]
+    assert sorted(values) == expected
 
 
 _TWO_TARGETS_FOUR_SAMPLES = SamplingOptions(
@@ -438,6 +504,27 @@ async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_larg
     )
 
     assert [ts.steps for ts in result] == expected
+
+
+def _run_under_two_runtimes(call: int) -> ExecResult:
+    """Name runtimes whose first-seen order is neither sorted nor last-seen order."""
+    first = "deno" if call == 1 else "bun"
+    return expected_result(
+        build_repset_stdout([repset_result("case", first), repset_result("case", "node")])
+    )
+
+
+async def test_collect_samples_when_runs_report_runtimes_does_keep_each_once_in_first_seen_order(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    install_exec(monkeypatch, SAMPLING_EXEC, _run_under_two_runtimes)
+    options = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
+
+    (collected,) = await collect_samples(
+        get_adapter("repset"), one_in_place_target(), options, asyncio.Event()
+    )
+
+    assert collected.runtimes == ("deno 1.0.0", "node 1.0.0", "bun 1.0.0")
 
 
 def _prepare_overruns_the_cap(call: int) -> ExecResult:

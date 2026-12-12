@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from gymrat.config import KindEntry
     from gymrat.model import MetricVerdict, ResolvedMetricMeta
     from gymrat.verdict import KindAggregate
@@ -72,10 +74,16 @@ class CandidateComparison:
     Attributes:
         label: The candidate's display label.
         kinds: One entry per kind the run reported, in first-appearance order.
+        env: The variables the candidate's commands ran with on top of the
+            inherited environment, or ``None`` when it is not a variant.
+        runtimes: Each distinct runtime the candidate's runs named, such as
+            ``node 26.12.1``, in first-seen order; empty when they named none.
     """
 
     label: str
     kinds: tuple[KindAggregate, ...]
+    env: Mapping[str, str] | None = None
+    runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +106,10 @@ class ComparisonResult:
         cleanup: What the worktree cleanup after sampling removed and left behind.
         config_kinds: The ``kinds`` section of the resolved config, when it had
             one, so the report can name the config line behind a gating decision.
+        baseline_env: The variables the baseline's commands ran with on top of
+            the inherited environment, or ``None`` when it is not a variant.
+        baseline_runtimes: Each distinct runtime the baseline's runs named, in
+            first-seen order; empty when they named none.
     """
 
     baseline_label: str
@@ -107,6 +119,8 @@ class ComparisonResult:
     metrics: MetricComparisons
     cleanup: CleanupResult
     config_kinds: dict[str, KindEntry] | None = None
+    baseline_env: Mapping[str, str] | None = None
+    baseline_runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
