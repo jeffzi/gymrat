@@ -7,7 +7,8 @@ array with one entry per case and runtime. Each ok result becomes
 ``memory.median``, in bytes, when repset measured memory. The runtime always leads
 the name, so a case keeps one metric name whatever runtimes a revision runs. The
 runtime's version stays out of the name, so a report measuring one case on two
-versions of a runtime is refused: both would land on the same metric. The last
+versions of a runtime is refused: both would land on the same metric. Each runtime
+and version the results name is listed beside the metrics instead. The last
 object carrying a ``results`` list wins: repset writes its report once, when
 the run ends, after anything a wrapper such as ``npm run`` prints.
 """
@@ -95,7 +96,9 @@ def _refuse_mixed_versions(results: list[Any]) -> None:
                     msg = (
                         f"The repset report measures case {json.dumps(case_id)} on two versions "
                         f"of runtime {json.dumps(runtime)}: {json.dumps(first)} and "
-                        f"{json.dumps(version)} (run one version per bench command)"
+                        f"{json.dumps(version)} (run one version per bench command; to compare "
+                        "the two, give each a [variants.<name>] table in gymrat.toml and pass "
+                        "both names with --variant)"
                     )
                     raise AdapterError(msg)
 
@@ -119,6 +122,16 @@ def _check_report(payload: dict[str, object], results: list[object], warn: WarnS
             "warning: the repset report was interrupted: it holds only the results that "
             "finished, so a case it dropped is missing from the comparison"
         )
+
+
+def _named_runtimes(results: list[Any]) -> tuple[str, ...]:
+    # A dict rather than a set: it keeps the order the report first names them in.
+    labels: dict[str, None] = {}
+    for entry in results:
+        match entry:
+            case {"runtime": {"name": str(name), "version": str(version)}}:
+                labels[f"{name} {version}"] = None
+    return tuple(labels)
 
 
 def _time_median(time: dict[str, object], subject: str, warn: WarnSink) -> float | None:
@@ -208,6 +221,7 @@ repset_adapter = JsonArrayAdapter(
     extract=_extract_result_metrics,
     empty_msg="No valid repset results found",
     check=_check_report,
+    runtimes=_named_runtimes,
 )
 """A result that failed, carries a malformed ``id``/``runtime``/``status``/``time``
 shape, lacks its ``time`` or ``memory`` key, or whose metric name holds a line
