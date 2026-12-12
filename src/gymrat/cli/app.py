@@ -57,7 +57,9 @@ Examples:
 
   • gymrat compare old=main new=perf/faster-decode --bench "npm run bench"
 
-  • gymrat compare main my-branch --bench "npm run bench" --fail-on geomean:2 --format json"""
+  • gymrat compare main my-branch --bench "npm run bench" --fail-on geomean:2 --format json
+
+  • gymrat compare --variant node-old --variant node-new"""
 
 _MEASURE_EPILOGUE = """
 Examples:
