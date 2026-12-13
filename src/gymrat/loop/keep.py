@@ -21,8 +21,6 @@ import sys
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from rich.markup import escape
-
 from gymrat import utils
 from gymrat.exec import (
     ExecOptions,
@@ -30,6 +28,7 @@ from gymrat.exec import (
     exec,  # noqa: A004 -- names the subprocess executor `exec`
 )
 from gymrat.loop.gating import is_gating_regression
+from gymrat.metric_name import escape_literal
 from gymrat.report.format import format_percent_delta
 from gymrat.report.style import format_hint, render_lines
 from gymrat.session.records import (
@@ -220,11 +219,13 @@ def gating_refusal(iteration: IterationRecord) -> str:
         return f"{refusal}\n{format_hint(f'{settle_hint}.')}"
 
     named = "\n".join(
-        f"  {escape(name)}: not measured on the confirmation rerun, so the regression stands"
+        f"  {name}: not measured on the confirmation rerun, so the regression stands"
         for name in unmeasured
     )
     reported = ", ".join(unmeasured)
-    return f"{refusal}\n{named}\n" + format_hint(
+    # Escaped as one text: rich closes a bracket opened in one name with a bracket in
+    # a later one, line breaks included.
+    return f"{refusal}\n{escape_literal(named, before_tag=False)}\n" + format_hint(
         f"check that the filter template (or the bench itself) reports {reported}, "
         f"then {settle_hint}."
     )
@@ -462,7 +463,8 @@ async def _gated_keep(context: _KeepContext, *, commit: Callable[[str], str]) ->
                 stderr_bytes=checks.stderr_bytes,
             ),
             report=(
-                f"Keep refused: the checks command failed.\n\n{escape(checks.output)}\n"
+                "Keep refused: the checks command failed.\n\n"
+                f"{escape_literal(checks.output, before_tag=False)}\n"
                 + format_hint("fix the failures and run `keep` again.")
             ),
         )
@@ -518,7 +520,7 @@ def _commit_keep(
         record=record,
         report=(
             f"Kept iteration {context.iteration.seq} as {commit}\n"
-            f"  message: {escape(message)}\n"
+            f"  message: {escape_literal(message, before_tag=False)}\n"
             "  the baseline now measures against this commit"
         ),
     )

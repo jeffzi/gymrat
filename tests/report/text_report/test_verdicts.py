@@ -48,7 +48,9 @@ from tests.report._comparisons import (
     create_comparison_result,
     every_class_metrics,
     exact_metric,
+    gating_kind,
     grouped_comparison,
+    kind_metric,
     memory_kind,
     other_kind,
     permutation_metric,
@@ -312,6 +314,34 @@ def test_render_report_when_a_gate_condition_trips_does_flag_it_with_its_figures
     assert [part for part in inserted if part not in gate_line] == []
 
 
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize(("name", "plain"), BACKSLASH_NAMES)
+def test_render_report_when_tripping_kind_holds_backslash_does_print_it_exactly_on_the_gate_line(
+    name: str, plain: str, color: bool
+):
+    def gate_lines_for(kind: str) -> list[str]:
+        result = create_comparison_result(
+            metrics={
+                f"parse#{kind}": kind_metric(
+                    kind=kind, short_name="parse", verdict="regressed", delta=5
+                ),
+                "parse#memory": kind_metric(
+                    kind="memory", short_name="parse", verdict="no-signal", delta=0.1
+                ),
+            },
+            candidates=[create_candidate(kinds=[gating_kind(kind, geomean_of(5)), memory_kind()])],
+        )
+        options = ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),), color=color)
+        return _gate_lines(render_report(result, options))
+
+    [plain_line] = gate_lines_for(plain)
+    assert plain in plain_line
+
+    lines = gate_lines_for(name)
+
+    assert lines == [plain_line.replace(plain, name)]
+
+
 def test_render_report_when_gating_multi_candidate_does_flag_only_those_that_exceeded():
     highlights = highlight_lines(
         render_report(
@@ -494,6 +524,30 @@ def test_render_report_when_cleanup_left_worktrees_or_prune_failed_does_render_t
 
     assert re.findall(r"\d+", summary) == counts
     assert [part for part in details if part not in detail] == []
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize(("name", "plain"), BACKSLASH_NAMES)
+def test_render_report_when_cleanup_text_holds_backslash_does_print_it_exactly_in_the_footer(
+    name: str, plain: str, color: bool
+):
+    def footer_for(text: str) -> str:
+        cleanup = CleanupResult(
+            removed=0,
+            failures=(WorktreeRemovalFailure(dir=f"/tmp/{text}", error=text),),
+            prune_error=text,
+        )
+        report = render_report(
+            create_comparison_result(cleanup=cleanup), ReportOptions(color=color)
+        )
+        return strip_ansi(report).split("\n\n")[-1]
+
+    plain_footer = footer_for(plain)
+    assert plain_footer.count(plain) == 3
+
+    footer = footer_for(name)
+
+    assert footer == plain_footer.replace(plain, name)
 
 
 def _colorful_result() -> ComparisonResult:

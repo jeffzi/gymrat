@@ -30,7 +30,7 @@ from gymrat.cli.exit import (
     run_cli,
 )
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
-from tests._ansi import SGR_RE
+from tests._ansi import SGR_RE, strip_ansi
 from tests._process_helpers import run_with_closed_reader
 from tests._rich import unwrap_panel
 from tests._streams import RaisingStream
@@ -215,6 +215,25 @@ def test_format_cli_error_when_color_override_off_does_render_without_ansi_despi
     output = format_cli_error(GymratError("boom"))
 
     assert not SGR_RE.search(output)
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("a\\[1]", id="backslash-before-bracket"),
+        pytest.param("case\\", id="ends-in-backslash"),
+    ],
+)
+def test_format_cli_error_when_message_and_hint_hold_backslash_does_print_both_exactly(
+    name: str, color: bool
+):
+    set_color_override(override=color)
+
+    output = format_cli_error(GymratError(f"unknown {name}", hint=f"rename {name}"))
+
+    message, hint = strip_ansi(output).strip().split("\n")
+    assert (message.endswith(f"unknown {name}"), hint) == (True, f"rename {name}")
 
 
 # ---------------------------------------------------------------------------

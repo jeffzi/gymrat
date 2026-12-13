@@ -239,10 +239,11 @@ def render_line_list(
 
     Args:
         *renderables: One or more rich renderables or markup strings to print.
-            A plain string is interpreted as rich markup, so dynamic text with
-            markup-significant characters (a metric named ``[i]``, say) must be
-            escaped by the caller with :func:`rich.markup.escape` to render
-            literally.
+            A plain string is interpreted as rich markup, so dynamic text in it
+            (a metric named ``[i]``, say) must come from :func:`markup`,
+            :func:`format_hint` or :func:`gymrat.metric_name.escape_literal` to
+            render exactly as given, backslashes included. A
+            :class:`~rich.text.Text` is never parsed and needs no escaping.
         color: The explicit color choice, or ``None`` to defer to the
             environment and TTY detection.
         width: The console width, as :func:`make_capture_console` takes it.
@@ -269,7 +270,8 @@ def render_lines(*renderables: RenderableType, color: bool | None = None) -> str
     """Render ``renderables`` as :func:`render_line_list` does, joined into one text.
 
     Args:
-        *renderables: One or more rich renderables or markup strings to print.
+        *renderables: One or more rich renderables or markup strings to print,
+            with dynamic text escaped as :func:`render_line_list` describes.
         color: The explicit color choice, or ``None`` to defer to the
             environment and TTY detection.
 

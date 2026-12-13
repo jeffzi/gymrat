@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses after a gating regression.
 - Load the config file and the runbook the system opens when their path climbs out of a symlinked
   directory with `..`, instead of a file of the same name beside the link.
+- Print names, paths and error text that hold a backslash exactly as given in reports, `keep`
+  refusals and command errors, so a copied value is the right one.
 
 ## [0.23.0] - 2026-12-12
 

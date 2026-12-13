@@ -27,7 +27,6 @@ from functools import partial
 from typing import TYPE_CHECKING, assert_never
 
 from rich.cells import cell_len, set_cell_size
-from rich.markup import escape
 from rich.text import Text
 
 from gymrat.metric_name import escape_literal, format_inline
@@ -78,6 +77,8 @@ from gymrat.utils import balancing_cycle, collapse_whitespace, pluralize
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from rich.console import RenderableType
 
     from gymrat.model import GeomeanResult, MetricVerdict, ResolvedMetricMeta
     from gymrat.report.table_grid import SectionedMetric
@@ -383,7 +384,7 @@ def _gate_trip_lines(
             continue
         delta = format_percent_delta(geomean.value)
         lines.extend(
-            f"  {markup(_GATE_TRIP_GLYPH, style)} {escape(kind.kind)} "
+            f"  {markup(_GATE_TRIP_GLYPH, style)} {escape_literal(kind.kind, before_tag=False)} "
             f"{GATED_GEOMEAN_LABEL} {markup(delta, style)} "
             f"exceeded --fail-on {condition}"
             for condition in tripped
@@ -679,17 +680,16 @@ def format_cleanup_failures(
     return lines
 
 
-def _render_worktree_footer(result: ComparisonResult | MeasurementResult) -> list[str]:
-    """The worktree-cleanup footer as markup.
+def _render_worktree_footer(result: ComparisonResult | MeasurementResult) -> list[Text]:
+    """The worktree-cleanup footer as unstyled text, which is never parsed as markup.
 
-    The lines are plain text escaped for markup rendering: the cleanup footer is
-    the same color on or off.
+    A path or a git diagnostic prints exactly as given, the same color on or off.
 
     Args:
         result: The comparison or measurement result to draw the footer from.
 
     Returns:
-        Markup lines describing the cleanup failures, or an empty list when
+        One text per line describing the cleanup failures, or an empty list when
         the cleanup was clean.
     """
     cleanup = result.cleanup
@@ -698,7 +698,7 @@ def _render_worktree_footer(result: ComparisonResult | MeasurementResult) -> lis
         return []
     removed = f"{pluralize(cleanup.removed, 'worktree')} removed"
     header = f"{removed} {SCOPE_SEPARATOR} {len(cleanup.failures)} left behind"
-    return [escape(line) for line in (header, *details)]
+    return [Text(line) for line in (header, *details)]
 
 
 # ---------------------------------------------------------------------------
@@ -785,7 +785,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
         lines.append("")
         lines.extend(render_line_list(*highlights, color=color))
 
-    footer = [
+    footer: list[RenderableType] = [
         *footer_lines(
             display.metrics,
             verbose=options.verbose,
