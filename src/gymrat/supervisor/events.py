@@ -191,10 +191,11 @@ SUPERVISOR_SCHEMA_VERSION: SupervisorSchemaVersion = 1
 
 
 class LaunchEvent(_EventModel):
-    """Written by the supervisor as the log's first line: launch provenance.
+    """Opens each supervised run in the log: launch provenance.
 
-    ``max_usd``, ``model``, and ``effort`` are ``None``-optional and omitted
-    from the wire form when unset.
+    It is the first line of a new log. A run that appends to an existing file
+    writes its own ``launch`` after the earlier runs' events. ``max_usd``,
+    ``model``, and ``effort`` are omitted when unset.
     """
 
     type: Literal["launch"] = Field("launch", description="Event type discriminator.")
@@ -221,7 +222,12 @@ class TurnEndEvent(_EventModel):
 
     type: Literal["turn_end"] = Field("turn_end", description="Event type discriminator.")
     at: _At
-    text: str = Field(description="Full text the agent produced in this turn.")
+    text: str = Field(
+        description=(
+            "The last text block the agent wrote in this turn, leaving out its subagents' text;"
+            " empty when it wrote none."
+        )
+    )
     cost_usd: FiniteFloat = Field(
         description="Cumulative session cost in US dollars when the turn ended."
     )
@@ -243,16 +249,20 @@ class TurnEndEvent(_EventModel):
 
 
 class FollowUpEvent(_EventModel):
-    """Emitted when the supervisor acts on a completed turn.
+    """Emitted when the supervisor replies to the agent, waits for it, or ends something.
 
-    ``reason`` and ``text`` are ``None``-optional and omitted from the wire
-    form when unset.
+    ``reason`` and ``text`` are omitted when unset.
     """
 
     type: Literal["follow_up"] = Field("follow_up", description="Event type discriminator.")
     at: _At
     action: Literal["replied", "waiting", "ended"] = Field(
-        description="Supervisor action taken after the turn."
+        description=(
+            "What the supervisor did. replied and waiting follow a completed turn. ended also comes"
+            " mid-turn, when a tool call's result ends the run; at launch, when the session log"
+            " cannot be read; once for each step that settles the session after the run; and when"
+            " that settling fails."
+        )
     )
     reason: _OptStr = Field(default=None, description="Reason for the action, if applicable.")
     text: _OptStr = Field(default=None, description="Follow-up text sent to the agent, if any.")

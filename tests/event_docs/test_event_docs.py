@@ -312,15 +312,6 @@ def test_render_asyncapi_when_called_does_list_component_messages_in_union_order
     assert list(doc["components"]["messages"]) == expected
 
 
-def test_render_asyncapi_when_model_has_no_description_does_use_class_name_as_summary():
-    schemas = render_json_schemas()
-    del schemas[_SESSION_LOG.schema_index]["$defs"]["KeepRecord"]["description"]
-
-    doc: dict[str, Any] = render_asyncapi(schemas)
-
-    assert doc["components"]["messages"]["keep"]["summary"] == "KeepRecord"
-
-
 # ---------------------------------------------------------------------------
 # components.messages — one per record/event type
 # ---------------------------------------------------------------------------

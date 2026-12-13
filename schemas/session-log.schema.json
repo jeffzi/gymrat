@@ -284,7 +284,7 @@
     },
     "Confirm": {
       "additionalProperties": false,
-      "description": "A confirmation rerun: which metrics it re-measured, and the samples it took.\n\n``absent`` names metrics the rerun was asked about but skipped; it is\n``None`` when the rerun skipped none.",
+      "description": "A confirmation rerun: which metrics it re-measured, and the samples it took.\n\n``absent`` names metrics the rerun was asked about but skipped; it is\nomitted when the rerun skipped none.",
       "properties": {
         "absent": {
           "description": "Metric names the rerun was asked about but skipped.",
@@ -330,7 +330,7 @@
           "type": "integer"
         },
         "seq": {
-          "description": "Iteration sequence number this discard settles.",
+          "description": "Iteration sequence number this discard settles. A discard that clears a keep blocked by a gating regression takes the next unused number instead.",
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
@@ -413,7 +413,7 @@
           "title": "Duration Ms"
         },
         "exit_code": {
-          "description": "Process exit code of the hook command.",
+          "description": "Exit code of the hook command, or 1 when it has none of its own: it timed out, could not start, or was killed by a signal.",
           "title": "Exit Code",
           "type": "integer"
         },
@@ -471,7 +471,7 @@
     },
     "IterationMetricVerdict": {
       "additionalProperties": false,
-      "description": "How one metric moved, with the statistics behind the judgement.\n\n``delta_pct`` is ``None`` when a zero baseline median left the ratio\nundefined; the field is always present so a dropped delta reads as a broken\nwriter, not a degenerate measurement.",
+      "description": "How one metric moved, with the statistics behind the judgement.\n\n``delta_pct`` is ``null`` when a zero baseline median left the ratio\nundefined; the field is always present so a dropped delta reads as a broken\nwriter, not a degenerate measurement.",
       "properties": {
         "confirmed": {
           "description": "Whether a confirmation rerun validated this verdict.",
@@ -514,7 +514,7 @@
           "type": "string"
         },
         "noise_pct": {
-          "description": "Estimated noise as a percentage of the baseline median.",
+          "description": "The noise band, in percent: 1.5 times the larger of the two sides' half-ranges, each relative to that side's own median. It is never below 0.5 nor, for a metric with a known measurement step, below 1.25 steps relative to the baseline median.",
           "title": "Noise Pct",
           "type": "number"
         },
@@ -693,13 +693,13 @@
           "type": "boolean"
         },
         "stderr_bytes": {
-          "description": "Bytes the check command wrote to stderr.",
+          "description": "Bytes the failing check command wrote to stderr.",
           "minimum": 0,
           "title": "Stderr Bytes",
           "type": "integer"
         },
         "stdout_bytes": {
-          "description": "Bytes the check command wrote to stdout.",
+          "description": "Bytes the failing check command wrote to stdout.",
           "minimum": 0,
           "title": "Stdout Bytes",
           "type": "integer"
@@ -747,7 +747,7 @@
           "type": "string"
         },
         "seq": {
-          "description": "Iteration sequence number this keep settles.",
+          "description": "Iteration sequence number this keep settles. A keep refused because nothing was measured settles none and takes the next unused number.",
           "minimum": 0,
           "title": "Seq",
           "type": "integer"
@@ -885,7 +885,7 @@
     },
     "SessionHooks": {
       "additionalProperties": false,
-      "description": "The hook commands a session was started with; an absent stage ran nothing.",
+      "description": "The hook commands configured when the session started; an absent stage had none.",
       "properties": {
         "after": {
           "description": "Command to run after each iteration.",

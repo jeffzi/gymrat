@@ -88,8 +88,8 @@ operations:
     - $ref: '#/channels/session-log/messages/hook'
     - $ref: '#/channels/session-log/messages/finalize'
     - $ref: '#/channels/session-log/messages/stop'
-    description: Every record type except command. keep and discard drive the discard streak and the rest
-      count as progress.
+    description: Every record type except command. Each one counts as progress, and keep and discard also
+      drive the discard streak.
   dashboard:
     action: receive
     channel:
@@ -271,7 +271,7 @@ components:
     launch:
       contentType: application/json
       title: LaunchEvent
-      summary: 'Written by the supervisor as the log''s first line: launch provenance.'
+      summary: 'Opens each supervised run in the log: launch provenance.'
       payload:
         schemaFormat: application/schema+json;version=draft-2020-12
         schema:
@@ -291,7 +291,7 @@ components:
     follow_up:
       contentType: application/json
       title: FollowUpEvent
-      summary: Emitted when the supervisor acts on a completed turn.
+      summary: Emitted when the supervisor replies to the agent, waits for it, or ends something.
       payload:
         schemaFormat: application/schema+json;version=draft-2020-12
         schema:
