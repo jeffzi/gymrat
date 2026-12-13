@@ -213,6 +213,21 @@ def collapse_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+def escape_lone_surrogates(text: str) -> str:
+    r"""Replace each lone surrogate, which UTF-8 cannot encode, with its ``\udc80``-style escape.
+
+    The escape is the one Python's stderr prints, and is also a valid JSON string
+    escape.
+
+    Args:
+        text: The text to escape.
+
+    Returns:
+        ``text`` with every other character unchanged.
+    """
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
+
+
 def toml_basic_string(text: str) -> str:
     """Quote ``text`` as a TOML basic string.
 
@@ -327,6 +342,28 @@ def finite_or_none(value: float) -> float | None:
         ``value`` itself, or ``None`` when it is ``NaN`` or either infinity.
     """
     return value if math.isfinite(value) else None
+
+
+def null_non_finite(value: object) -> object:
+    """Copy a JSON-like value with every non-finite float replaced by ``None``.
+
+    Mirrors pydantic's JSON mode, which writes NaN and infinities as ``null``:
+    ``json.dumps`` emits bare ``NaN`` and ``Infinity`` literals, which a strict
+    decoder rejects.
+
+    Args:
+        value: The value to copy; dicts, lists and tuples are searched at any depth.
+
+    Returns:
+        The copy, with each tuple turned into a list and dict keys unchanged.
+    """
+    if isinstance(value, float):
+        return finite_or_none(value)
+    if isinstance(value, dict):
+        return {key: null_non_finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [null_non_finite(item) for item in value]
+    return value
 
 
 def fraction_of_median(numerator: float, median: float, scale: float) -> float | None:

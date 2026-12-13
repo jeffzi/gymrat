@@ -22,7 +22,13 @@ from gymrat.cli import console
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
 from gymrat.metric_name import escape_literal
 from gymrat.report.style import format_hint, highlight_inline_code, markup, render_lines
-from gymrat.utils import error_message, is_broken_pipe, point_stream_at_devnull, write_and_flush
+from gymrat.utils import (
+    error_message,
+    escape_lone_surrogates,
+    is_broken_pipe,
+    point_stream_at_devnull,
+    write_and_flush,
+)
 
 REPOSITORY_URL = "https://github.com/jeffzi/gymrat"
 BUGS_URL = f"{REPOSITORY_URL}/issues"
@@ -108,13 +114,14 @@ def write_stdout(data: str) -> None:
     the command's exit status with 120.
 
     Args:
-        data: The text to write.
+        data: The text to write; a lone surrogate, such as an argument's
+            undecodable byte, prints as the escape stderr uses.
 
     Raises:
         OSError: When the write fails for any reason other than a closed pipe.
     """
     try:
-        write_and_flush(sys.stdout, data)
+        write_and_flush(sys.stdout, escape_lone_surrogates(data))
     except OSError as error:
         point_stream_at_devnull(sys.stdout)
         if not is_broken_pipe(error):

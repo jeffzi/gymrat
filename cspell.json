@@ -10,6 +10,7 @@
     "asyncapi",
     "asyncio",
     "autouse",
+    "backslashreplace",
     "benchless",
     "cand",
     "caplog",

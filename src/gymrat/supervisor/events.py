@@ -19,7 +19,6 @@ is writable before a session starts.
 """
 
 import json
-import math
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -38,6 +37,7 @@ from gymrat.utils import (
     abbreviate_home,
     collapse_whitespace,
     fan_out,
+    null_non_finite,
     warn_to_stderr,
 )
 
@@ -329,24 +329,14 @@ def to_json_line(event: SessionEvent) -> str:
     try:
         return event.model_dump_json(fallback=str).translate(UNICODE_LINE_BREAKS)
     except PydanticSerializationError:
+        # The plain dump, not the JSON-mode one, which refuses a lone surrogate in a key.
         return json.dumps(
-            _null_non_finite(event.model_dump(mode="json", fallback=str)),
+            null_non_finite(event.model_dump()),
             separators=_COMPACT_JSON_SEPARATORS,
             ensure_ascii=True,
             allow_nan=False,
+            default=str,
         )
-
-
-def _null_non_finite(value: object) -> object:
-    # Mirrors pydantic's JSON mode, which writes NaN and infinities as null: the
-    # strict log decoder rejects the bare NaN/Infinity literals json.dumps emits.
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    if isinstance(value, dict):
-        return {key: _null_non_finite(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_null_non_finite(item) for item in value]
-    return value
 
 
 def event_from_wire(obj: object) -> SessionEvent | None:

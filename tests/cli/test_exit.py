@@ -28,6 +28,7 @@ from gymrat.cli.exit import (
     exit_with_error,
     format_cli_error,
     run_cli,
+    write_stdout,
 )
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
 from tests._ansi import SGR_RE, strip_ansi
@@ -102,6 +103,14 @@ def test_write_stdout_when_reader_closed_does_exit_zero_without_stderr():
     )
 
     assert (result.returncode, result.stderr) == (0, "")
+
+
+def test_write_stdout_when_text_holds_a_lone_surrogate_does_print_its_escape_and_keep_the_rest(
+    capsys: pytest.CaptureFixture[str],
+):
+    write_stdout("café ./bench\udc80 → ok\n")
+
+    assert capsys.readouterr().out == "café ./bench\\udc80 → ok\n"
 
 
 def test_run_cli_when_body_raises_broken_pipe_does_exit_two_with_error(

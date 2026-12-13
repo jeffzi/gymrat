@@ -41,15 +41,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Print the closing "compared in" or "measured in" line only after a run that succeeded, and stop
   the clock beside the pass count once the last pass finishes.
 - Keep showing the progress of a running `iterate` in the `supervise` dashboard however long one pass
-  takes, and drop what a killed run left behind when the next `iterate` starts.
+  takes, and never show what a killed run left behind.
 - Quote a metric name that holds a character special to the Windows command shell when the `filter`
   template passes it to the bench.
 - Round the smallest detectable change up in the text table, so it never promises to detect a
   smaller change than the run could.
 - Accept a commit-message search such as `:/fix parser` as a target, and on Windows a revision that
   holds a character file names forbid, such as `main@{12:00}`.
-- Accept a bench command or config path that holds a byte that is not UTF-8, instead of refusing it
-  as blank, and take the median of very large whole-number readings instead of failing.
+- Refuse a negated revision such as `^HEAD` as a target, instead of failing later with an error from
+  git.
+- Accept a bench command or config path that holds a byte that is not UTF-8 in `measure`, `compare`
+  and `doctor`, instead of refusing it as blank or crashing when a report names it.
+- Take the median of very large whole-number readings instead of failing.
 - Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
   a bench that a shell builtin or a Windows file extension resolves, and from suggesting
   `gymrat init` for a config it would not reach.

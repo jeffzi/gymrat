@@ -8,19 +8,22 @@ options, so the output never carries ANSI, whatever the ambient environment forc
 
 The contract is a JSON ``null`` for any non-finite float (matching JavaScript's
 ``JSON.stringify``), which ``pydantic_core.to_json`` provides through
-``inf_nan_mode="null"``. Non-ASCII text is written raw, not escaped.
+``inf_nan_mode="null"``. Non-ASCII text is written raw, not escaped, except a
+lone surrogate: UTF-8 cannot encode it, so it is written as its JSON escape.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from pydantic_core import to_json
+from pydantic_core import PydanticSerializationError, to_json
 
 from gymrat.metric_name import parse as parse_metric_name
 from gymrat.model import verdict_stats
 from gymrat.report.tally import count_verdicts
+from gymrat.utils import escape_lone_surrogates, null_non_finite
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -445,7 +448,8 @@ def sync_document(result: SyncResult) -> dict[str, object]:
 def render_document(document: dict[str, object], budget: BudgetSummary | None = None) -> str:
     """Serialize a JSON document with a two-space indent, stamped with the schema version.
 
-    Every non-finite float serializes as ``null`` (see module docstring).
+    A non-finite float serializes as ``null`` and a lone surrogate as its JSON escape
+    (see module docstring).
 
     Args:
         document: The JSON document to serialize; left unchanged.
@@ -458,4 +462,11 @@ def render_document(document: dict[str, object], budget: BudgetSummary | None = 
     stamped: dict[str, object] = {"schema_version": _SCHEMA_VERSION, **document}
     if budget is not None:
         stamped["budget"] = asdict(budget)
-    return to_json(stamped, indent=2, inf_nan_mode="null").decode()
+    try:
+        return to_json(stamped, indent=2, inf_nan_mode="null").decode()
+    except PydanticSerializationError:
+        # pydantic refuses a lone surrogate; json.dumps passes it through raw.
+        rendered = json.dumps(
+            null_non_finite(stamped), indent=2, ensure_ascii=False, allow_nan=False
+        )
+        return escape_lone_surrogates(rendered)

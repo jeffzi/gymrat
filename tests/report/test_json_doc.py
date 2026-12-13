@@ -5,8 +5,8 @@ These cover the compare document (``compare_document``), the measure document
 including their per-metric and per-candidate serialization and worktree
 sections. They also cover the iterate document's confirm object and hook
 entries, the start document's archived field (``start_document``), the discard document's ``seq``
-and ``measured`` fields (``discard_document``), and the budget
-``render_document`` appends.
+and ``measured`` fields (``discard_document``), the budget
+``render_document`` appends, and how it renders text holding a lone surrogate.
 """
 
 from __future__ import annotations
@@ -319,3 +319,28 @@ def test_render_document_when_budget_given_does_append_the_budget_block():
     doc = json.loads(render_document({"seq": 3}, budget))
 
     assert doc["budget"] == {"cap_minutes": 30, "remaining_seconds": 900}
+
+
+# ---------------------------------------------------------------------------
+# render_document — lone surrogates
+# ---------------------------------------------------------------------------
+
+
+def test_render_document_when_text_holds_a_lone_surrogate_does_escape_it_and_keep_the_layout():
+    rendered = render_document(
+        {"seq": 3, "bench": "./bench\udc80", "env": {"B\udc80": (float("nan"), 1.5)}}
+    )
+
+    assert rendered.rstrip("\n").split("\n") == [
+        "{",
+        '  "schema_version": 1,',
+        '  "seq": 3,',
+        '  "bench": "./bench\\udc80",',
+        '  "env": {',
+        '    "B\\udc80": [',
+        "      null,",
+        "      1.5",
+        "    ]",
+        "  }",
+        "}",
+    ]
