@@ -132,7 +132,7 @@ def render_running_row(
         updated ``spinner``.
     """
     style = STYLE_ALERT if node.alert else STYLE_RUNNING
-    text = phase_text(node.gerund, node.note, node.target)
+    text = phase_text(node.gerund, node.note, node.variant)
     if running_ms is not None:
         text.append(f" {format_duration(running_ms)}", style=STYLE_TIMER_RUNNING)
     if node.alert:
@@ -387,26 +387,26 @@ class IterateRenderer(LiveDisplayMixin):
         if compact.bar is not None:
             if compact.task_id is None:
                 compact.task_id = compact.bar.add_task(
-                    self._state.nodes.passes.gerund, total=self._state.total, target=event.label
+                    self._state.nodes.passes.gerund, total=self._state.total, variant=event.label
                 )
             elif is_confirm:
-                compact.bar.update(compact.task_id, target=event.label)
+                compact.bar.update(compact.task_id, variant=event.label)
             else:
-                compact.bar.update(compact.task_id, target=event.label, completed=completed)
+                compact.bar.update(compact.task_id, variant=event.label, completed=completed)
             return
 
         view = self._confirm_view if is_confirm else self._pass_view
         if view.bar is None:
             return
         if view.task_id is not None:
-            view.bar.update(view.task_id, target=event.label)
+            view.bar.update(view.task_id, variant=event.label)
             return
 
         node = self._state.nodes.confirm if is_confirm else self._state.nodes.passes
         view.task_id = view.bar.add_task(
             node.gerund,
             total=self._state.total,
-            target=event.label,
+            variant=event.label,
         )
 
     def _sync_pass_finished(self, event: PassFinished) -> None:

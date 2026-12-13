@@ -111,7 +111,7 @@ def _column_widths(
     aggregate_lines = [line for line in skeleton.body if isinstance(line, AggregateLine)]
     candidate_widths = [
         compute_column_width(
-            cell_len(candidate.side.label),
+            cell_len(candidate.variant.label),
             [row[_LEADING_COLUMNS + index].cell_len for row in rows]
             + [line.cell[index].cell_len for line in aggregate_lines],
             VALUE_COLUMN_MIN,
@@ -126,7 +126,7 @@ def _metric_cells(
     fields: _ColumnFields,
     skeleton: TableSkeleton[ComparisonRow, _AggregateCells],
 ) -> _MetricCells:
-    """One metric row's cells: its name, the baseline figure, and each candidate's side."""
+    """One metric row's cells: its name, the baseline figure, and each candidate's cells."""
     return (
         Text(skeleton.name_cell(row)),
         Text(skeleton.value_cell(row)),
@@ -170,7 +170,7 @@ def render_comparison_table(result: ComparisonResult, *, color: bool | None) -> 
         header=lambda title: (
             header_metric_cell(title),
             variant_name_cell(baseline_header),
-            *(variant_name_cell(candidate.side.label) for candidate in candidates),
+            *(variant_name_cell(candidate.variant.label) for candidate in candidates),
         ),
         group=lambda label: (group_metric_cell(label), "", *("" for _ in candidates)),
         metric=cells_by_row.__getitem__,

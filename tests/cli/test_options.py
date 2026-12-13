@@ -13,7 +13,7 @@ from gymrat.cli.commands.supervise import parse_max_minutes, parse_positive_numb
 from gymrat.cli.options import parse_fail_on, parse_positional
 from gymrat.config import MAX_SAFE_INTEGER
 from gymrat.report.types import GeomeanFailOn, RegressedFailOn
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import VariantSpec
 from tests._rich import unwrap_panel
 from tests.cli._runner import (
     runner,
@@ -27,12 +27,12 @@ from tests.cli._runner import (
 @pytest.mark.parametrize(
     ("positional", "expected"),
     [
-        pytest.param("a=b=c", TargetSpec(label="a", target="b=c"), id="first-equals-splits"),
-        pytest.param("HEAD", TargetSpec(label=None, target="HEAD"), id="no-equals"),
+        pytest.param("a=b=c", VariantSpec(label="a", target="b=c"), id="first-equals-splits"),
+        pytest.param("HEAD", VariantSpec(label=None, target="HEAD"), id="no-equals"),
     ],
 )
 def test_parse_positional_when_value_given_does_label_only_the_text_before_the_first_equals(
-    positional: str, expected: TargetSpec
+    positional: str, expected: VariantSpec
 ):
     assert parse_positional(positional, "TARGET") == expected
 

@@ -375,7 +375,7 @@ def test_render_report_when_variant_label_overflows_does_truncate_it():
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_sides_report_versions_does_list_each_under_the_header():
+def test_render_report_when_variants_report_versions_does_list_each_under_the_header():
     result = create_comparison_result(
         baseline_versions=["node 26.12.1", "bun 1.3.0"],
         candidates=[
@@ -394,7 +394,7 @@ def test_render_report_when_sides_report_versions_does_list_each_under_the_heade
     ]
 
 
-def test_render_report_when_side_with_version_has_long_label_does_shorten_it_as_the_table_does():
+def test_render_report_when_variant_with_version_has_long_label_does_shorten_it_as_the_table_does():
     result = create_comparison_result(
         candidates=[create_candidate(label=_OVERFLOWING_LABEL, versions=["node 26.12.1"])]
     )
@@ -420,7 +420,7 @@ def test_render_report_when_label_or_version_holds_markup_does_print_it_literall
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_no_side_under_an_env_names_a_version_does_end_with_a_hint_about_it():
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it():
     env = Env(name="bare", vars={})
     result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
     without_envs = render_report(create_comparison_result())
@@ -440,7 +440,7 @@ def test_render_report_when_no_side_under_an_env_names_a_version_does_end_with_a
         pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
     ],
 )
-def test_render_report_when_a_side_under_an_env_names_a_version_does_render_as_without_envs(
+def test_render_report_when_a_variant_under_an_env_names_a_version_does_render_as_without_envs(
     baseline_versions: list[str], candidate_versions: list[str]
 ):
     def result_for(env: Env | None) -> ComparisonResult:
@@ -457,7 +457,7 @@ def test_render_report_when_a_side_under_an_env_names_a_version_does_render_as_w
     assert report == without_envs
 
 
-def test_render_report_when_no_side_under_an_env_names_a_version_does_not_print_their_variables():
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables():
     result = create_comparison_result(
         baseline_env=Env(name="old", vars={"API_TOKEN": "maple"}),
         candidates=[create_candidate(env=Env(name="new", vars={"API_TOKEN": "cedar"}))],

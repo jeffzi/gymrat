@@ -23,7 +23,7 @@ import pytest
 
 from gymrat.errors import GymratError
 from gymrat.progress_events import PassFinished, PassStarted
-from gymrat.sampling import SamplingOptions, TargetContext, TargetSamples
+from gymrat.sampling import SamplingOptions, VariantContext, VariantSamples
 from gymrat.session.paths import session_jsonl_path
 from gymrat.session.records import (
     IterationMetricVerdict,
@@ -161,7 +161,7 @@ class CollectSamplesRecorder:
         targets: Any,
         options: SamplingOptions,
         abort: object,
-    ) -> list[TargetSamples]:
+    ) -> list[VariantSamples]:
         """Record the call, then answer it with the configured stub.
 
         Args:
@@ -234,10 +234,10 @@ def run_before_each_call(
 
     async def sample_after_before(
         adapter: object,
-        targets: Sequence[TargetContext],
+        targets: Sequence[VariantContext],
         options: SamplingOptions,
         abort: object,
-    ) -> list[TargetSamples]:
+    ) -> list[VariantSamples]:
         await before(options)
         return await recorder(adapter, targets, options, abort)
 
@@ -261,24 +261,24 @@ def report_a_pass_per_call(
         if options.on_progress is not None:
             for event_type in (PassStarted, PassFinished):
                 options.on_progress(
-                    event_type(round=1, total_rounds=1, target_count=1, label="x", at_ms=0)
+                    event_type(round=1, total_rounds=1, variant_count=1, label="x", at_ms=0)
                 )
 
     run_before_each_call(monkeypatch, recorder, report_a_pass)
 
 
 def _samples_by_dir(
-    targets: list[TargetContext], by_dir: dict[str, list[dict[str, float]]], stub: str
-) -> list[TargetSamples]:
+    targets: list[VariantContext], by_dir: dict[str, list[dict[str, float]]], stub: str
+) -> list[VariantSamples]:
     """Answer each target with the rounds ``by_dir`` holds for its worktree directory."""
-    collected: list[TargetSamples] = []
+    collected: list[VariantSamples] = []
     for ctx in targets:
         try:
             samples = by_dir[ctx.dir]
         except KeyError as error:
             message = f"{stub}: unrecognized worktree dir {ctx.dir}"
             raise AssertionError(message) from error
-        collected.append(TargetSamples(ctx=ctx, samples=samples, steps={}))
+        collected.append(VariantSamples(ctx=ctx, samples=samples, steps={}))
     return collected
 
 
@@ -292,7 +292,7 @@ def stub_samples(
     worktrees = iterate_session_header(root).worktrees
     by_dir = {worktrees.experiment: experiment, worktrees.baseline: baseline}
 
-    def answer(targets: list[TargetContext]) -> list[TargetSamples]:
+    def answer(targets: list[VariantContext]) -> list[VariantSamples]:
         return _samples_by_dir(targets, by_dir, "stub_samples")
 
     mock._answer = answer
@@ -338,7 +338,7 @@ def stub_runs(
     worktrees = iterate_session_header(root).worktrees
     state = {"index": 0}
 
-    def answer(targets: list[TargetContext]) -> list[TargetSamples]:
+    def answer(targets: list[VariantContext]) -> list[VariantSamples]:
         index = state["index"]
         state["index"] = index + 1
         try:

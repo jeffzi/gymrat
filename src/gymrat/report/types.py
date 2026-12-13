@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CandidateMetric:
-    """One candidate's side of a metric, and the verdict it earned against the baseline.
+    """One candidate's figures for a metric, and the verdict it earned against the baseline.
 
     Attributes:
         median: The candidate's median measurement, or ``None`` when the
@@ -67,16 +67,16 @@ type MetricComparisons = dict[str, MetricComparison]
 
 
 @dataclass(frozen=True, slots=True)
-class ComparedSide:
-    """What identifies one side of a comparison, the baseline or a candidate.
+class MeasuredVariant:
+    """What identifies one variant of a comparison, the baseline or a candidate.
 
-    No field has a default, so code that builds a side states each one.
+    No field has a default, so code that builds one states each one.
 
     Attributes:
-        label: The side's display label.
-        env: The env the side's commands ran under, or ``None`` when they ran
+        label: The variant's display label.
+        env: The env the variant's commands ran under, or ``None`` when they ran
             with the inherited environment alone.
-        versions: Each distinct version the side's runs named, such as
+        versions: Each distinct version the variant's runs named, such as
             ``node 26.12.1``, in first-seen order; empty when the report names none.
     """
 
@@ -90,11 +90,11 @@ class CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
     Attributes:
-        side: The candidate's label, env and versions.
+        variant: The candidate's label, env and versions.
         kinds: One entry per kind the run reported, in first-appearance order.
     """
 
-    side: ComparedSide
+    variant: MeasuredVariant
     kinds: tuple[KindAggregate, ...]
 
 
@@ -110,7 +110,7 @@ class ComparisonResult:
     a tested quantity.
 
     Attributes:
-        baseline: The side every candidate is judged against.
+        baseline: The variant every candidate is judged against.
         candidates: The candidates, in command-line order.
         samples: How many samples the run collected.
         adapter: The adapter that produced the measurements.
@@ -120,7 +120,7 @@ class ComparisonResult:
             one, so the report can name the config line behind a gating decision.
     """
 
-    baseline: ComparedSide
+    baseline: MeasuredVariant
     candidates: tuple[CandidateComparison, ...]
     samples: int
     adapter: str
@@ -129,16 +129,16 @@ class ComparisonResult:
     config_kinds: dict[str, KindEntry] | None = None
 
     @property
-    def sides(self) -> tuple[ComparedSide, ...]:
-        """Every side of the comparison, the baseline first."""
-        return (self.baseline, *(candidate.side for candidate in self.candidates))
+    def variants(self) -> tuple[MeasuredVariant, ...]:
+        """Every variant of the comparison, the baseline first."""
+        return (self.baseline, *(candidate.variant for candidate in self.candidates))
 
 
 @dataclass(frozen=True, slots=True)
 class MetricMeasurement:
     """One metric of a single-target run: what it measured, and how steady it was.
 
-    ``spread`` is the same half-range figure a comparison prints beside a side's
+    ``spread`` is the same half-range figure a comparison prints beside a variant's
     median, and is absent for the same reasons — a lone sample has no
     run-to-run jitter, and a zero median has no scale to be a percentage of.
 
@@ -161,7 +161,7 @@ class MeasurementResult:
     measurement states what the target reported and how steady it was.
 
     Attributes:
-        label: The target's explicit label, or its ref name / directory base
+        label: The variant's explicit label, or its ref name / directory base
             name.
         samples: How many samples the run collected.
         adapter: The adapter that produced the measurements.

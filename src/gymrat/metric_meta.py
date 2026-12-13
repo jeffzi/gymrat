@@ -20,7 +20,7 @@ from gymrat.config import GEOMEAN_PRIMARY, KindEntry, MetricEntry, ResolvedConfi
 from gymrat.errors import GymratError
 from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
 from gymrat.report.format import format_value
-from gymrat.sampling import TargetSamples, raise_steps
+from gymrat.sampling import VariantSamples, raise_steps
 from gymrat.utils import WarnSink, first_set, median, own_values, warn_to_stderr
 
 DEFAULT_METRIC_KIND: Final[str] = "other"
@@ -107,22 +107,22 @@ def primary_direction(config: ResolvedConfig) -> Direction:
 
 
 def resolve_metric_meta_from_samples(
-    targets: Sequence[TargetSamples],
+    variants: Sequence[VariantSamples],
     config_metrics: dict[str, MetricEntry] | None,
     config_kinds: dict[str, KindEntry] | None,
     *,
     warn: WarnSink = warn_to_stderr,
 ) -> dict[str, ResolvedMetricMeta]:
-    """Collect every metric name across the targets' samples and resolve its metadata.
+    """Collect every metric name across the variants' samples and resolve its metadata.
 
     The union of names is taken in first-appearance order across the flattened
     samples, so the resolved metadata — and every report drawn from it — reads in
     the order the run first reported each metric. Each metric resolves as
     :func:`resolve_metric_meta` describes, its stated step the largest any
-    target stated for it.
+    variant stated for it.
 
     A statistical ``ns`` metric with no resolution gets one warning when its
-    readings look quantized. Readings pool across targets, and readings within
+    readings look quantized. Readings pool across variants, and readings within
     a millionth of the median count as one distinct value. The rule depends on
     how many distinct values there are:
 
@@ -132,7 +132,7 @@ def resolve_metric_meta_from_samples(
       a whole multiple of. The warning names it when it is above 0.5% of the
       median's magnitude. A finer step, or none that fits every gap, fits no
       timer: no warning.
-    - Fewer than four, or a zero median: some target must read one value at
+    - Fewer than four, or a zero median: some variant must read one value at
       least twice, and either every reading is that value (the warning names
       no step) or the smallest gap is above 0.5% of the median's magnitude
       (the warning names that gap as an upper bound on the step).
@@ -140,7 +140,7 @@ def resolve_metric_meta_from_samples(
     The warning never changes the resolved metadata.
 
     Args:
-        targets: Each target's per-round metric records and the largest step
+        variants: Each variant's per-round metric records and the largest step
             its runs stated for each metric.
         config_metrics: Per-metric overrides from config, keyed by metric name,
             or ``None``.
@@ -155,15 +155,15 @@ def resolve_metric_meta_from_samples(
         GymratError: No sample set reported any metric. Adapters reject empty
             output themselves, so this guards the otherwise-unreachable case.
     """
-    sample_sets = [target.samples for target in targets]
+    sample_sets = [variant.samples for variant in variants]
     names = dict.fromkeys(name for samples in sample_sets for sample in samples for name in sample)
     if not names:
         message = "No metrics found in benchmark output"
         raise GymratError(message)
 
     stated_steps: dict[str, float] = {}
-    for target in targets:
-        raise_steps(stated_steps, target.steps)
+    for variant in variants:
+        raise_steps(stated_steps, variant.steps)
 
     resolved = {
         name: resolve_metric_meta(

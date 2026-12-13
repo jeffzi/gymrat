@@ -96,7 +96,7 @@ def test_read_progress_when_sidecar_cannot_be_stat_does_return_none(unsearchable
 
 
 _FIRST_PASS = PassStarted(
-    round=1, total_rounds=5, target_count=2, label="baseline", at_ms=100.0, phase="measure"
+    round=1, total_rounds=5, variant_count=2, label="baseline", at_ms=100.0, phase="measure"
 )
 
 
@@ -115,7 +115,7 @@ def _start_and_finish_one_pass(writer: SidecarWriter) -> None:
         PassStarted(
             round=1,
             total_rounds=3,
-            target_count=2,
+            variant_count=2,
             label="experiment",
             at_ms=100.0,
         )
@@ -124,7 +124,7 @@ def _start_and_finish_one_pass(writer: SidecarWriter) -> None:
         PassFinished(
             round=1,
             total_rounds=3,
-            target_count=2,
+            variant_count=2,
             label="experiment",
             at_ms=350.0,
         )
@@ -153,31 +153,31 @@ def test_sidecar_writer_when_confirm_follows_measure_does_reset_passes_completed
     root: str,
 ):
     writer = SidecarWriter(root)
-    # Complete all measure passes: 2 rounds * 1 target = 2 total
+    # Complete all measure passes: 2 rounds * 1 variant = 2 total
     writer(
         PassStarted(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=100.0, phase="measure"
+            round=1, total_rounds=2, variant_count=1, label="x", at_ms=100.0, phase="measure"
         )
     )
     writer(
         PassFinished(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=150.0, phase="measure"
+            round=1, total_rounds=2, variant_count=1, label="x", at_ms=150.0, phase="measure"
         )
     )
     writer(
         PassStarted(
-            round=2, total_rounds=2, target_count=1, label="x", at_ms=200.0, phase="measure"
+            round=2, total_rounds=2, variant_count=1, label="x", at_ms=200.0, phase="measure"
         )
     )
     writer(
         PassFinished(
-            round=2, total_rounds=2, target_count=1, label="x", at_ms=250.0, phase="measure"
+            round=2, total_rounds=2, variant_count=1, label="x", at_ms=250.0, phase="measure"
         )
     )
 
     writer(
         PassStarted(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=300.0, phase="confirm"
+            round=1, total_rounds=2, variant_count=1, label="x", at_ms=300.0, phase="confirm"
         )
     )
 

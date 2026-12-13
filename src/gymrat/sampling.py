@@ -1,17 +1,17 @@
 """Sequential sample collection for a benchmark comparison.
 
-Runs a bench command a fixed number of times against each target, parsing every
+Runs a bench command a fixed number of times against each variant, parsing every
 run's output into a metric record. Runs are strictly sequential and interleaved
-by round: every target is sampled once before any target is sampled again, so a
-transient slowdown on the machine spreads across both sides rather than skewing
-one. The rounds follow a Williams order, so no target always runs first and no
-target always runs after the same one: over one cycle (one round for a single
-target, two for two, ``N`` for an even count ``N`` of three or more, ``2N`` for
-an odd one) each target holds each run position equally often, and runs directly
-after each other target equally often. Two targets alternate, baseline first. A
+by round: every variant is sampled once before any variant is sampled again, so a
+transient slowdown on the machine spreads across every variant rather than skewing
+one. The rounds follow a Williams order, so no variant always runs first and no
+variant always runs after the same one: over one cycle (one round for a single
+variant, two for two, ``N`` for an even count ``N`` of three or more, ``2N`` for
+an odd one) each variant holds each run position equally often, and runs directly
+after each other variant equally often. Two variants alternate, baseline first. A
 sample count that is not a multiple of the cycle is refused before any command
-runs. An optional prepare command runs once per target, in target order, before
-sampling begins. A target that carries an env runs both commands with its
+runs. An optional prepare command runs once per variant, in variant order, before
+sampling begins. A variant that carries an env runs both commands with its
 variables laid over the inherited environment.
 
 A single policy site turns a failed command (non-zero exit or timeout) into a
@@ -20,8 +20,8 @@ with the same formatted diagnosis. A bench run whose stdout overran exec's
 capture cap stops the schedule the same way, before an adapter reads the cut
 output.
 
-The module also resolves each target to the directory and display label it runs
-under, checking a ref out into a worktree of its own; sweeping those worktrees
+The module also resolves each variant's target to the directory and display label it
+runs under, checking a ref out into a worktree of its own; sweeping those worktrees
 lives in :mod:`gymrat.worktree_sweep`.
 
 Besides collection, it holds the sampling dataclasses.
@@ -73,7 +73,7 @@ from gymrat.utils import (
 
 @dataclass(frozen=True, slots=True)
 class Env:
-    """A named set of variables a target's commands run with, declared as ``[env.<name>]``.
+    """A named set of variables a variant's commands run with, declared as ``[env.<name>]``.
 
     Attributes:
         name: The name the config declares it under.
@@ -86,15 +86,15 @@ class Env:
 
 
 @dataclass(frozen=True, slots=True)
-class TargetSpec:
-    """One target a comparison or measurement names, before resolution.
+class VariantSpec:
+    """One variant a comparison or measurement names, before resolution.
 
     Attributes:
         label: An explicit display label, or ``None`` to derive one from the
             resolved target (a ref's name or a directory's basename).
         target: A git ref (resolved to a throwaway worktree) or a filesystem
             directory path (benched in place).
-        env: The env the target's commands run under, or ``None`` to run them
+        env: The env the variant's commands run under, or ``None`` to run them
             with the inherited environment alone.
     """
 
@@ -109,15 +109,15 @@ class TargetSpec:
 
 
 @dataclass(frozen=True, slots=True)
-class TargetContext:
-    """A target paired with where and how it is run.
+class VariantContext:
+    """A variant whose target is resolved, with where and how it is run.
 
     Attributes:
-        target: The thing being benchmarked.
+        target: The ref or directory being benchmarked.
         dir: The directory the command runs in.
-        label: The target's display label.
-        position: Which side of a comparison the target occupies, or ``None``
-            when the run is not a two-sided comparison.
+        label: The variant's display label.
+        role: The variant's role in a comparison, or ``None`` when the run
+            compares nothing.
         env: The env the commands run under, or ``None`` to run them with the
             inherited environment alone.
     """
@@ -125,25 +125,25 @@ class TargetContext:
     target: Target
     dir: str
     label: str
-    position: Literal["old", "new"] | None = None
+    role: Literal["baseline", "candidate"] | None = None
     env: Env | None = None
 
 
 @dataclass(frozen=True, slots=True)
-class TargetSamples:
-    """Every metric record collected for one target, with its context.
+class VariantSamples:
+    """Every metric record collected for one variant, with its context.
 
     Attributes:
         ctx: The context the samples were collected under.
         samples: One metric record per successful bench run, in round order.
-        steps: The largest step any of the target's runs stated for each
+        steps: The largest step any of the variant's runs stated for each
             metric. A metric no run stated a step for is absent.
-        versions: Each distinct version the target's runs named, such as
+        versions: Each distinct version the variant's runs named, such as
             ``node 26.12.1``, in first-seen order over the rounds; empty when no
             run named one.
     """
 
-    ctx: TargetContext
+    ctx: VariantContext
     samples: list[dict[str, float]]
     steps: dict[str, float]
     versions: tuple[str, ...] = ()
@@ -154,8 +154,8 @@ class SamplingOptions:
     """Inputs governing a sampling run.
 
     Attributes:
-        bench: The command run once per target per round.
-        prepare: A command run once per target before sampling, or ``None``.
+        bench: The command run once per variant per round.
+        prepare: A command run once per variant before sampling, or ``None``.
         samples: The number of rounds.
         timeout_seconds: Per-command wall-clock budget, in seconds.
         on_progress: Invoked with each progress event, or ``None`` for silence.
@@ -263,65 +263,65 @@ def raise_steps(steps: dict[str, float], stated: dict[str, float]) -> None:
 
 async def collect_samples(
     adapter: Adapter,
-    targets: Sequence[TargetContext],
+    variants: Sequence[VariantContext],
     options: SamplingOptions,
     abort: asyncio.Event,
-) -> list[TargetSamples]:
-    """Run the prepare and bench schedule and collect each target's samples.
+) -> list[VariantSamples]:
+    """Run the prepare and bench schedule and collect each variant's samples.
 
     The sample count is checked first, so a count that cannot balance the
-    targets is refused before any prepare or bench command runs. Prepare (when
-    set) then runs once per target before any bench run. Then for each round,
-    bench runs once per target, so round ``n+1`` never starts before round
-    ``n`` has run every target. The rounds follow the Williams order of
-    :func:`_williams_order`, cycling through it, so each target holds each run
-    position and runs directly after each other target equally often. Each
-    successful bench run contributes one parsed metric record to its target, so
-    a target's samples stay in round order whatever the run order, raises the
-    target's step of each metric whose step the run states, and adds the versions
-    the target has not named before.
+    variants is refused before any prepare or bench command runs. Prepare (when
+    set) then runs once per variant before any bench run. Then for each round,
+    bench runs once per variant, so round ``n+1`` never starts before round
+    ``n`` has run every variant. The rounds follow the Williams order of
+    :func:`_williams_order`, cycling through it, so each variant holds each run
+    position and runs directly after each other variant equally often. Each
+    successful bench run contributes one parsed metric record to its variant, so
+    a variant's samples stay in round order whatever the run order, raises the
+    variant's step of each metric whose step the run states, and adds the versions
+    the variant has not named before.
 
     Args:
         adapter: Parses a bench run's stdout into a metric record.
-        targets: The targets to sample, in the order they are prepared and returned.
+        variants: The variants to sample, in the order they are prepared and returned.
         options: The bench and prepare commands, round count, timeout, and hooks.
         abort: An event whose being set kills the in-flight command; passed
             through to the command runner.
 
     Returns:
-        One :class:`TargetSamples` per target, in target order.
+        One :class:`VariantSamples` per variant, in variant order.
 
     Raises:
         GymratError: ``options.samples`` is not a multiple of the balancing
-            cycle for the target count; the error carries the
+            cycle for the variant count; the error carries the
             ``unbalanced-samples`` reason.
         CommandError: A prepare or bench command timed out or exited non-zero,
             or a bench run's stdout overran exec's capture cap.
         AdapterError: A bench run's output yielded no usable metric or an
             unacceptable metric name.
     """
-    require_balanced_samples(options.samples, len(targets))
+    require_balanced_samples(options.samples, len(variants))
     timeout_ms = int(options.timeout_seconds * MS_PER_SECOND)
-    collected = [TargetSamples(ctx=ctx, samples=[], steps={}) for ctx in targets]
+    collected = [VariantSamples(ctx=ctx, samples=[], steps={}) for ctx in variants]
     # Dictionaries rather than sets: their keys keep first-seen order.
-    versions: list[dict[str, None]] = [{} for _ in targets]
+    versions: list[dict[str, None]] = [{} for _ in variants]
 
     def emit_pass(
-        event: type[PassStarted] | type[PassFinished], round_number: int, ctx: TargetContext
+        event: type[PassStarted] | type[PassFinished], round_number: int, ctx: VariantContext
     ) -> None:
         emit_progress(
             options.on_progress,
             event(
                 round=round_number,
                 total_rounds=options.samples,
-                target_count=len(targets),
+                variant_count=len(variants),
                 label=ctx.label,
                 at_ms=options.clock(),
             ),
         )
 
     if options.prepare is not None:
-        for ctx in targets:
+        for ctx in variants:
             emit_progress(
                 options.on_progress, PrepareStarted(label=ctx.label, at_ms=options.clock())
             )
@@ -330,29 +330,29 @@ async def collect_samples(
                 options.on_progress, PrepareFinished(label=ctx.label, at_ms=options.clock())
             )
 
-    run_orders = _williams_order(len(targets))
+    run_orders = _williams_order(len(variants))
     for round_number in range(1, options.samples + 1):
         for index in run_orders[(round_number - 1) % len(run_orders)]:
-            target = collected[index]
-            emit_pass(PassStarted, round_number, target.ctx)
+            variant = collected[index]
+            emit_pass(PassStarted, round_number, variant.ctx)
             result = await _run_command(
-                "bench", round_number, options.bench, target.ctx, timeout_ms, abort
+                "bench", round_number, options.bench, variant.ctx, timeout_ms, abort
             )
-            stdout = _require_whole_stdout(round_number, options.bench, target.ctx, result)
-            emit_pass(PassFinished, round_number, target.ctx)
+            stdout = _require_whole_stdout(round_number, options.bench, variant.ctx, result)
+            emit_pass(PassFinished, round_number, variant.ctx)
             parsed = adapter.parse(stdout, options.warn)
-            target.samples.append(parsed.metrics)
-            raise_steps(target.steps, parsed.steps)
+            variant.samples.append(parsed.metrics)
+            raise_steps(variant.steps, parsed.steps)
             versions[index].update(dict.fromkeys(parsed.versions))
 
     return [
-        replace(target, versions=tuple(seen))
-        for target, seen in zip(collected, versions, strict=True)
+        replace(variant, versions=tuple(seen))
+        for variant, seen in zip(collected, versions, strict=True)
     ]
 
 
 def _williams_order(count: int) -> list[list[int]]:
-    """Build one balancing cycle of run orders over ``count`` target indexes.
+    """Build one balancing cycle of run orders over ``count`` variant indexes.
 
     The first row interleaves the low and high ends (0, 1, n-1, 2, n-2, ...)
     and every later row shifts it by one, so each index sits in each position
@@ -360,11 +360,11 @@ def _williams_order(count: int) -> list[list[int]]:
     followers with one square, so the reversed rows are appended.
 
     Args:
-        count: How many targets each round benches; at least 1.
+        count: How many variants each round benches; at least 1.
 
     Returns:
         One run order per round of the cycle, :func:`~gymrat.utils.balancing_cycle`
-        rows in all, each listing every target index once.
+        rows in all, each listing every variant index once.
     """
     first = [
         (column + 1) // 2 if column % 2 else (count - column // 2) % count
@@ -380,7 +380,7 @@ async def _run_command(  # noqa: PLR0913, PLR0917 -- one parameter per command-e
     phase: str,
     sample_index: int | None,
     command: str,
-    ctx: TargetContext,
+    ctx: VariantContext,
     timeout_ms: int,
     abort: asyncio.Event,
 ) -> ExecResult:
@@ -403,10 +403,10 @@ def _to_command_error(
     phase: str,
     sample_index: int | None,
     command: str,
-    ctx: TargetContext,
+    ctx: VariantContext,
     result: ExecResult | ExecTimeoutError,
 ) -> CommandError:
-    """Map a command failure to a target-specific :class:`CommandError`.
+    """Map a command failure to a variant-specific :class:`CommandError`.
 
     A ref target contributes ``ref`` and ``worktree`` location lines plus the
     hint that the worktree only holds tracked files; a plain directory
@@ -417,13 +417,13 @@ def _to_command_error(
         sample_index: The sample number to mention in the header, or ``None``
             when the failure is not tied to a specific sample.
         command: The command line that failed.
-        ctx: The target context supplying the header label, position, and
+        ctx: The variant context supplying the header label, role, and
             location lines.
         result: The execution outcome, either a failed ``ExecResult`` or a
             timeout.
 
     Returns:
-        The formatted command error with target-specific location context.
+        The formatted command error with variant-specific location context.
     """
     if isinstance(result, ExecTimeoutError):
         outcome_label = "timed out"
@@ -442,7 +442,7 @@ def _to_command_error(
 
 
 def _require_whole_stdout(
-    sample_index: int, command: str, ctx: TargetContext, result: ExecResult
+    sample_index: int, command: str, ctx: VariantContext, result: ExecResult
 ) -> str:
     """Return a bench run's stdout, refusing one that exec cut at its capture cap.
 
@@ -452,7 +452,7 @@ def _require_whole_stdout(
     Args:
         sample_index: The sample number to mention in the header.
         command: The bench command line.
-        ctx: The target context supplying the header label, position, and
+        ctx: The variant context supplying the header label, role, and
             location lines.
         result: The bench run's zero-exit outcome.
 
@@ -477,7 +477,7 @@ def _require_whole_stdout(
 
 
 def _command_error(
-    header: str, ctx: TargetContext, command: str, details: list[str], hint: str | None
+    header: str, ctx: VariantContext, command: str, details: list[str], hint: str | None
 ) -> CommandError:
     """Build the failed-command and stdout-overflow errors here so both share one layout."""
     target = ctx.target
@@ -489,11 +489,11 @@ def _command_error(
     return CommandError("\n".join(lines), hint=hint)
 
 
-def _header(phase: str, outcome: str, sample_index: int | None, ctx: TargetContext) -> str:
-    """Build a command error's first line naming the phase, outcome, target, and sample."""
-    position = f"{ctx.position}, " if ctx.position is not None else ""
+def _header(phase: str, outcome: str, sample_index: int | None, ctx: VariantContext) -> str:
+    """Build a command error's first line naming the phase, outcome, variant, and sample."""
+    role = f"{ctx.role}, " if ctx.role is not None else ""
     sample = f", sample {sample_index}" if sample_index is not None else ""
-    return f'{phase} command {outcome} ({position}"{ctx.label}"{sample})'
+    return f'{phase} command {outcome} ({role}"{ctx.label}"{sample})'
 
 
 def _field(label: str, value: object) -> str:
@@ -623,29 +623,29 @@ def materialize_worktree(worktree: WorktreeInfo, repo_dir: str) -> None:
 
 
 def to_context(
-    spec: TargetSpec,
+    spec: VariantSpec,
     target: Target,
     repo_dir: str,
     worktrees: list[WorktreeInfo],
-    position: Literal["old", "new"] | None = None,
-) -> TargetContext:
-    """Pair a resolved target with the directory it runs in and its display label.
+    role: Literal["baseline", "candidate"] | None = None,
+) -> VariantContext:
+    """Pair a variant's resolved target with the directory it runs in and its display label.
 
     A ref is benchmarked from its own worktree. The planned worktree is appended
     to ``worktrees`` before ``git worktree add`` runs, so a caller sweeping the
     registry on termination can remove a directory a killed add left behind.
 
     Args:
-        spec: The target as the caller named it, carrying any explicit label
+        spec: The variant as the caller named it, carrying any explicit label
             and env.
         target: What ``spec`` resolved to.
         repo_dir: The repository a ref's worktree is added from.
         worktrees: The live registry of claimed worktrees, appended to in place.
-        position: Which side of a comparison the target occupies, or ``None``
-            when the run is not a two-sided comparison.
+        role: The variant's role in a comparison, or ``None`` when the run
+            compares nothing.
 
     Returns:
-        The context the target is sampled under.
+        The context the variant is sampled under.
 
     Raises:
         GymratError: When the system temp directory cannot be resolved, or
@@ -658,11 +658,11 @@ def to_context(
         directory = worktree.dir
     else:
         directory = target.dir
-    return TargetContext(
+    return VariantContext(
         target=target,
         dir=directory,
         label=resolve_label(spec.label, target),
-        position=position,
+        role=role,
         env=spec.env,
     )
 

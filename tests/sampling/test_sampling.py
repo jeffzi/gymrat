@@ -30,7 +30,7 @@ from gymrat.sampling import (
     Env,
     RunOptions,
     SamplingOptions,
-    TargetContext,
+    VariantContext,
     collect_samples,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
@@ -50,32 +50,32 @@ def _in_place_target(
     directory: str,
     label: str,
     *,
-    position: Literal["old", "new"] | None = None,
+    role: Literal["baseline", "candidate"] | None = None,
     variables: dict[str, str] | None = None,
-) -> TargetContext:
-    return TargetContext(
+) -> VariantContext:
+    return VariantContext(
         target=InPlaceTarget(dir=directory),
         dir=directory,
         label=label,
-        position=position,
+        role=role,
         env=None if variables is None else Env(name=label, vars=variables),
     )
 
 
-def two_in_place_targets() -> list[TargetContext]:
+def two_in_place_targets() -> list[VariantContext]:
     """Two in-place targets labelled old/new, rooted at distinct directories."""
     return [
-        _in_place_target("/a", "old", position="old"),
-        _in_place_target("/b", "new", position="new"),
+        _in_place_target("/a", "old", role="baseline"),
+        _in_place_target("/b", "new", role="candidate"),
     ]
 
 
-def one_in_place_target() -> list[TargetContext]:
-    """Single in-place target at /a, labelled old, in the old position."""
-    return [_in_place_target("/a", "old", position="old")]
+def one_in_place_target() -> list[VariantContext]:
+    """Single in-place target at /a, labelled old, in the baseline role."""
+    return [_in_place_target("/a", "old", role="baseline")]
 
 
-def lettered_in_place_targets(count: int) -> list[TargetContext]:
+def lettered_in_place_targets(count: int) -> list[VariantContext]:
     """``count`` in-place targets labelled a, b, c, ..., each rooted at ``/<label>``."""
     return [_in_place_target(f"/{name}", name) for name in "abcdefgh"[:count]]
 
@@ -214,17 +214,17 @@ _BALANCING_CYCLES = [
 
 
 async def _collect_run_orders(
-    monkeypatch: pytest.MonkeyPatch, target_count: int, samples: int
+    monkeypatch: pytest.MonkeyPatch, variant_count: int, samples: int
 ) -> tuple[list[list[str]], list[str]]:
-    """Sample ``target_count`` lettered targets, returning each round's run order and the dirs."""
+    """Sample ``variant_count`` lettered targets, returning each round's run order and the dirs."""
     calls = install_exec(monkeypatch, SAMPLING_EXEC, numbered_sample).calls
-    targets = lettered_in_place_targets(target_count)
+    targets = lettered_in_place_targets(variant_count)
     options = SamplingOptions(bench="run", prepare=None, samples=samples, timeout_seconds=1.0)
 
     await collect_samples(metric_lines_adapter, targets, options, asyncio.Event())
 
     ran = [exec_options.cwd for _, exec_options in calls]
-    rounds = [ran[start : start + target_count] for start in range(0, len(ran), target_count)]
+    rounds = [ran[start : start + variant_count] for start in range(0, len(ran), variant_count)]
     return rounds, [ctx.dir for ctx in targets]
 
 
@@ -241,16 +241,16 @@ async def test_collect_samples_when_three_or_more_targets_does_give_each_target_
     } == dict.fromkeys(slots, 1)
 
 
-@pytest.mark.parametrize(("target_count", "cycle"), _BALANCING_CYCLES)
+@pytest.mark.parametrize(("variant_count", "cycle"), _BALANCING_CYCLES)
 async def test_collect_samples_when_three_or_more_targets_does_run_each_target_after_every_other_equally_often(
-    monkeypatch: pytest.MonkeyPatch, target_count: int, cycle: int
+    monkeypatch: pytest.MonkeyPatch, variant_count: int, cycle: int
 ):
-    rounds, dirs = await _collect_run_orders(monkeypatch, target_count, cycle)
+    rounds, dirs = await _collect_run_orders(monkeypatch, variant_count, cycle)
 
     followings = [pair for run_order in rounds for pair in itertools.pairwise(run_order)]
     ordered_pairs = list(itertools.permutations(dirs, 2))
     assert {pair: followings.count(pair) for pair in ordered_pairs} == dict.fromkeys(
-        ordered_pairs, cycle // target_count
+        ordered_pairs, cycle // variant_count
     )
 
 
@@ -307,12 +307,12 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
     ]
 
 
-_IN_PLACE_NEW = _in_place_target("/work", "main", position="new")
-_REF_OLD = TargetContext(
+_IN_PLACE_CANDIDATE = _in_place_target("/work", "main", role="candidate")
+_REF_BASELINE = VariantContext(
     target=RefTarget(ref="feature", resolved_sha="deadbeef"),
     dir="/wt",
     label="base",
-    position="old",
+    role="baseline",
 )
 _EXIT_THREE = ExecResult(stdout="", stderr="boom", exit_code=3, stdout_bytes=4, stderr_bytes=4)
 # A timeout whose stdout also overran the cap: the timeout is the diagnosis.
@@ -332,7 +332,8 @@ _RUN_TWO_SAMPLES = SamplingOptions(bench="run", prepare=None, samples=2, timeout
 
 
 #: What a failed run of bench ``run`` in ``/work`` inserts into the error's opening lines.
-_FAILED_HEAD = ("x", "1", "/work", "run", "1")
+#: The label follows the parenthesis directly: a variant with no role shows none.
+_FAILED_HEAD = ('("x"', "1", "/work", "run", "1")
 
 
 def _holds_in_order(text: str, parts: tuple[str, ...]) -> bool:
@@ -350,10 +351,10 @@ def _holds_in_order(text: str, parts: tuple[str, ...]) -> bool:
     [
         pytest.param(
             _TIMED_OUT_OVER_CAP,
-            _IN_PLACE_NEW,
+            _IN_PLACE_CANDIDATE,
             _BENCH_ONLY,
             (
-                "new",
+                "candidate",
                 "main",
                 "1",
                 "/work",
@@ -368,9 +369,9 @@ def _holds_in_order(text: str, parts: tuple[str, ...]) -> bool:
         ),
         pytest.param(
             _EXIT_THREE,
-            _REF_OLD,
+            _REF_BASELINE,
             _WITH_PREPARE,
-            ("old", "base", "feature", "/wt", "setup", "3", "boom"),
+            ("baseline", "base", "feature", "/wt", "setup", "3", "boom"),
             6,
             True,
             id="prepare-fails-on-a-ref",
@@ -413,7 +414,7 @@ def _holds_in_order(text: str, parts: tuple[str, ...]) -> bool:
 async def test_collect_samples_when_command_fails_does_raise_error_naming_what_failed_where(
     *,
     result: ExecResult | ExecTimeoutError,
-    target: TargetContext,
+    target: VariantContext,
     options: SamplingOptions,
     inserted: tuple[str, ...],
     line_count: int,
@@ -438,11 +439,13 @@ async def test_collect_samples_when_bench_stdout_overran_the_cap_does_raise_nami
     install_exec(monkeypatch, SAMPLING_EXEC, capped_result())
 
     with pytest.raises(CommandError) as caught:
-        await collect_samples(metric_lines_adapter, [_IN_PLACE_NEW], _BENCH_ONLY, asyncio.Event())
+        await collect_samples(
+            metric_lines_adapter, [_IN_PLACE_CANDIDATE], _BENCH_ONLY, asyncio.Event()
+        )
 
     message = str(caught.value)
     assert _holds_in_order(
-        message, ("new", "main", "1", "/work", "run-bench", f"{CAPPED_STDOUT_BYTES}")
+        message, ("candidate", "main", "1", "/work", "run-bench", f"{CAPPED_STDOUT_BYTES}")
     )
     assert len(message.splitlines()) == 4
 

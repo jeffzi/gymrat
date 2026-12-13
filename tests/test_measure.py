@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 from gymrat.loop.baseline import measure
 from gymrat.metric_stats import compute_metric_stats
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import VariantSpec
 from tests._git import EMIT_ONE_BENCH, write_committed_bench
 from tests._pipeline import (
     install_pipeline,
@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 
 def _measure_main(run: RunOptions) -> Awaitable[MeasurementResult]:
-    return measure(run=run, target=TargetSpec(label=None, target="main"))
+    return measure(run=run, variant=VariantSpec(label=None, target="main"))
 
 
 async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metric_over_its_own_readings(
@@ -64,7 +64,7 @@ async def test_measure_when_ref_target_does_bench_in_a_disposable_worktree(
 
     result = await measure(
         run=script_run_options(samples=2),
-        target=TargetSpec(label=None, target="HEAD"),
+        variant=VariantSpec(label=None, target="HEAD"),
     )
 
     assert result.metrics["x"].median == 1.0

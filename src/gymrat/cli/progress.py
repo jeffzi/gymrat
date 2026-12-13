@@ -86,8 +86,8 @@ class ProgressState:
     """Everything the progress display needs to paint a frame.
 
     Attributes:
-        target_count: How many targets (baseline plus candidates) the run covers.
-        sample_count: Samples per target, or ``None`` when the total is only
+        variant_count: How many variants (baseline plus candidates) the run covers.
+        sample_count: Samples per variant, or ``None`` when the total is only
             discovered at runtime from ``PassStarted.total_rounds``.
         prepare_start_ms: Timestamp the current prepare step began.
         pass_start_ms: Timestamp the current pass began.
@@ -103,11 +103,11 @@ class ProgressState:
             ``PrepareFinished`` even though the run is still in progress; it
             tracks row visibility, not whether the prepare phase is done.
         pass_visible: Whether the pass row is shown.
-        current_target: Label of the in-flight target shown on whichever row
+        current_variant: Label of the in-flight variant shown on whichever row
             is currently visible, or ``""`` before one is set.
     """
 
-    target_count: int
+    variant_count: int
     sample_count: int | None = None
     prepare_start_ms: float = 0.0
     pass_start_ms: float = 0.0
@@ -116,23 +116,23 @@ class ProgressState:
     eta: SamplingEta = field(default_factory=lambda: SamplingEta(total=0))
     prepare_visible: bool = False
     pass_visible: bool = False
-    current_target: str = ""
+    current_variant: str = ""
 
     @classmethod
-    def start(cls, *, target_count: int, sample_count: int | None) -> Self:
+    def start(cls, *, variant_count: int, sample_count: int | None) -> Self:
         """Build the state a run begins in.
 
         Args:
-            target_count: How many targets (baseline plus candidates) the run covers.
-            sample_count: Samples per target, or ``None`` when the total is only
+            variant_count: How many variants (baseline plus candidates) the run covers.
+            sample_count: Samples per variant, or ``None`` when the total is only
                 discovered at runtime from ``PassStarted.total_rounds``.
 
         Returns:
             A state with nothing visible and the total pre-sized when it is known.
         """
-        total = (sample_count or 0) * target_count
+        total = (sample_count or 0) * variant_count
         return cls(
-            target_count=target_count,
+            variant_count=variant_count,
             sample_count=sample_count,
             eta=SamplingEta(total=total),
         )
@@ -144,13 +144,13 @@ class ProgressState:
 
 
 def _pass_started(state: ProgressState, event: PassStarted) -> ProgressState:
-    total = state.total or event.total_rounds * event.target_count
+    total = state.total or event.total_rounds * event.variant_count
     return replace(
         state,
         eta=replace(state.eta, total=total),
         pass_start_ms=event.at_ms,
         pass_visible=True,
-        current_target=event.label,
+        current_variant=event.label,
     )
 
 
@@ -172,7 +172,7 @@ def advance(state: ProgressState, event: ProgressEvent) -> ProgressState:
                 state,
                 prepare_start_ms=event.at_ms,
                 prepare_visible=True,
-                current_target=event.label,
+                current_variant=event.label,
             )
         case PrepareFinished():
             # The prepare row has nothing left to say once sampling starts, so it
@@ -284,7 +284,7 @@ class _TargetColumn(ProgressColumn):
 
     @override
     def render(self, task: Task) -> Text:
-        label = task.fields.get("target", "")
+        label = task.fields.get("variant", "")
         if not label:
             return Text("")
         text = Text()
@@ -294,13 +294,13 @@ class _TargetColumn(ProgressColumn):
         return text
 
 
-def phase_text(verb: str, note: str, target: str) -> Text:
+def phase_text(verb: str, note: str, variant: str) -> Text:
     """Build a running row: the verb, then the context the row carries.
 
     Args:
         verb: The gerund the row leads with (``"sampling"``).
         note: Dim context shown after the verb; empty for none.
-        target: The in-flight target label, shown behind a dim separator;
+        variant: The in-flight variant label, shown behind a dim separator;
             empty for none.
 
     Returns:
@@ -310,9 +310,9 @@ def phase_text(verb: str, note: str, target: str) -> Text:
     text.append(verb, style=STYLE_VERB)
     if note:
         text.append(f" {note}", style=STYLE_META)
-    if target:
+    if variant:
         text.append(" · ", style=STYLE_META)
-        text.append(target, style=STYLE_LABEL)
+        text.append(variant, style=STYLE_LABEL)
     return text
 
 
@@ -320,7 +320,7 @@ class _PhaseColumn(ProgressColumn):
     """Renders the running verb plus the optional context the row carries.
 
     The task description holds the gerund (``"sampling"``); the optional
-    ``note`` and ``target`` fields are the context :func:`phase_text` adds.
+    ``note`` and ``variant`` fields are the context :func:`phase_text` adds.
 
     The column never wraps: a narrow terminal shrinks the bar rather than
     spilling the verb onto a second line and breaking the checklist alignment.
@@ -333,7 +333,7 @@ class _PhaseColumn(ProgressColumn):
     def render(self, task: Task) -> Text:
         fields = task.fields
         return phase_text(
-            task.description, str(fields.get("note", "")), str(fields.get("target", ""))
+            task.description, str(fields.get("note", "")), str(fields.get("variant", ""))
         )
 
 
@@ -427,18 +427,18 @@ class RunShape:
     """What a measure/compare run covers, as its progress display shows it.
 
     Attributes:
-        target_count: How many targets (baseline + candidates) the run covers.
-        sample_count: The number of samples per target, or ``None`` when the
+        variant_count: How many variants (baseline + candidates) the run covers.
+        sample_count: The number of samples per variant, or ``None`` when the
             total is discovered at runtime from ``PassStarted.total_rounds``.
         command: A label printed in the header row of the live display.
-        target_labels: Labels for each target, listed after ``command`` in the
+        variant_labels: Labels for each variant, listed after ``command`` in the
             live header; unused when ``command`` is ``None``.
     """
 
-    target_count: int
+    variant_count: int
     sample_count: int | None = None
     command: str | None = None
-    target_labels: tuple[str, ...] = ()
+    variant_labels: tuple[str, ...] = ()
 
 
 class ProgressReporter(LiveDisplayMixin):
@@ -450,7 +450,7 @@ class ProgressReporter(LiveDisplayMixin):
         mode: ``"live"`` for a rich live display or ``"plain"`` for timestamped
             milestone lines.
         console: The console to render progress to.
-        shape: The targets, samples and labels the run covers.
+        shape: The variants, samples and labels the run covers.
         clock: Optional time source injected for testing; defaults to
             ``time.monotonic``.
     """
@@ -465,9 +465,9 @@ class ProgressReporter(LiveDisplayMixin):
     ) -> None:
         self._console = console
         self._command = shape.command
-        self._target_labels = shape.target_labels
+        self._variant_labels = shape.variant_labels
         self._state = ProgressState.start(
-            target_count=shape.target_count, sample_count=shape.sample_count
+            variant_count=shape.variant_count, sample_count=shape.sample_count
         )
 
         self._clock_column: ClockColumn | None = None
@@ -504,7 +504,7 @@ class ProgressReporter(LiveDisplayMixin):
         header = Text()
         header.append(self._command, style=STYLE_LABEL)
         sample_count = self._state.sample_count
-        label_str = ", ".join(self._target_labels)
+        label_str = ", ".join(self._variant_labels)
         sample_str = f"{sample_count} samples" if sample_count is not None else ""
         dim_parts = [p for p in (label_str, sample_str) if p]
         if dim_parts:
@@ -512,9 +512,9 @@ class ProgressReporter(LiveDisplayMixin):
             header.append(" · ".join(dim_parts), style=STYLE_META)
         return header
 
-    def _target_field(self, label: str) -> str:
-        """The label a row shows for ``label``, empty when there is only one target."""
-        return label if self._state.target_count > 1 else ""
+    def _variant_field(self, label: str) -> str:
+        """The label a row shows for ``label``, empty when there is only one variant."""
+        return label if self._state.variant_count > 1 else ""
 
     def frame(self) -> Group:
         """Return the renderable the live display paints from."""
@@ -562,7 +562,7 @@ class ProgressReporter(LiveDisplayMixin):
         if state.prepare_visible:
             if self._prepare_task_id is None:
                 self._prepare_task_id = self._prepare_progress.add_task(
-                    "preparing", target=self._target_field(state.current_target)
+                    "preparing", variant=self._variant_field(state.current_variant)
                 )
         elif self._prepare_task_id is not None:
             # The prepare row has nothing left to say once sampling starts, so it
@@ -573,15 +573,15 @@ class ProgressReporter(LiveDisplayMixin):
     def _sync_pass_row(self, state: ProgressState) -> None:
         if self._pass_progress is None or not state.pass_visible:
             return
-        target = self._target_field(state.current_target)
+        variant = self._variant_field(state.current_variant)
         if self._pass_task_id is None:
             self._pass_task_id = self._pass_progress.add_task(
-                "sampling", total=state.total, target=target
+                "sampling", total=state.total, variant=variant
             )
         self._pass_progress.update(
             self._pass_task_id,
             total=state.total,
-            target=target,
+            variant=variant,
             completed=state.eta.completed,
         )
 
@@ -594,7 +594,7 @@ class ProgressReporter(LiveDisplayMixin):
             if state.run_start_ms is None or state.run_end_ms is None
             else state.run_end_ms - state.run_start_ms
         )
-        verb = "compared" if state.target_count > 1 else "measured"
+        verb = "compared" if state.variant_count > 1 else "measured"
 
         summary = Text()
         summary.append(f"{verb} in ", style=STYLE_META)

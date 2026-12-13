@@ -1,4 +1,4 @@
-"""The metric row a comparison table draws: the baseline's figure and each candidate's side.
+"""The metric row a comparison table draws: the baseline's figure and each candidate's cell.
 
 The single-candidate table is the multi-candidate table with one candidate, so both
 build their rows here and differ only in whether a verdict carries its band. Both
@@ -63,7 +63,7 @@ def kind_geomean_of(candidate: CandidateComparison, kind: str) -> GeomeanResult:
     """
     aggregate = _kind_aggregate_of(candidate, kind)
     if aggregate is None:
-        msg = f"candidate {candidate.side.label!r} reported no aggregate for kind {kind!r}"
+        msg = f"candidate {candidate.variant.label!r} reported no aggregate for kind {kind!r}"
         raise LookupError(msg)
     return aggregate.geomean
 
@@ -92,7 +92,7 @@ def group_geomean_of(candidate: CandidateComparison, kind: str, group: str) -> G
         if entry.group == group:
             return entry.geomean
     msg = (
-        f"candidate {candidate.side.label!r} reported no aggregate "
+        f"candidate {candidate.variant.label!r} reported no aggregate "
         f"for group {group!r} of kind {kind!r}"
     )
     raise LookupError(msg)
@@ -173,7 +173,7 @@ def shown_verdict(
 
 @dataclass(frozen=True, slots=True)
 class CandidateCell:
-    """One candidate's side of a metric row: its figure and optional verdict.
+    """One candidate's cell of a metric row: its figure and optional verdict.
 
     Attributes:
         value: The candidate's median and spread, split into padded fields.
@@ -186,7 +186,7 @@ class CandidateCell:
 
 @dataclass(frozen=True, slots=True)
 class ComparisonRow:
-    """One metric row: its names, the baseline figure, and each candidate's side.
+    """One metric row: its names, the baseline figure, and each candidate's cell.
 
     Attributes:
         name: The metric's bare name.
@@ -209,7 +209,7 @@ def comparison_row_builder(
     """A row builder that splits one metric into the baseline figure and its candidate cells.
 
     Args:
-        samples: How many samples each side collected, which a verdict's
+        samples: How many samples each variant collected, which a verdict's
             evidence is judged against.
         with_band: Whether each verdict carries its noise band.
 
@@ -221,10 +221,12 @@ def comparison_row_builder(
     def build(name: str, group: str | None, metric: MetricComparison) -> ComparisonRow:
         cells = [
             CandidateCell(
-                value=format_metric_cell_parts(side.median, side.spread, metric.meta.unit),
-                verdict=shown_verdict(side.verdict, samples, with_band=with_band),
+                value=format_metric_cell_parts(
+                    candidate.median, candidate.spread, metric.meta.unit
+                ),
+                verdict=shown_verdict(candidate.verdict, samples, with_band=with_band),
             )
-            for side in metric.candidates
+            for candidate in metric.candidates
         ]
         return ComparisonRow(
             name=name,

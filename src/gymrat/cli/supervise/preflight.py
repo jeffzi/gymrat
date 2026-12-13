@@ -34,7 +34,7 @@ from gymrat.loop.keep import gate_off_warning
 from gymrat.loop.start import start_session
 from gymrat.loop.stop_condition import stop_condition
 from gymrat.report.loop import format_start_summary
-from gymrat.sampling import RunOptions, TargetSpec
+from gymrat.sampling import RunOptions, VariantSpec
 from gymrat.session.budget import estimate_iterate_duration
 from gymrat.session.paths import (
     BASELINE_WORKTREE_LABEL,
@@ -191,13 +191,13 @@ async def _baseline_step(
     if latest_baseline(read_session_records(root)) is not None:
         return
 
-    target = TargetSpec(label=BASELINE_WORKTREE_LABEL, target=baseline_worktree_dir(root))
+    variant = VariantSpec(label=BASELINE_WORKTREE_LABEL, target=baseline_worktree_dir(root))
     progress = begin_run(SharedFlags(), 1, command="supervise")
     try:
         run_options = RunOptions.from_config(
             config, on_progress=progress.report, warn=progress.warn
         )
-        _result, record = await measure_baseline(target, run_options)
+        _result, record = await measure_baseline(variant, run_options)
         append_record(session_jsonl_path(root), record)
     finally:
         progress.stop()

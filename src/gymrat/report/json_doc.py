@@ -35,8 +35,8 @@ if TYPE_CHECKING:
     from gymrat.report.types import (
         CandidateComparison,
         CandidateMetric,
-        ComparedSide,
         ComparisonResult,
+        MeasuredVariant,
         MeasurementResult,
         MetricComparison,
         MetricMeasurement,
@@ -81,8 +81,8 @@ def render_json(result: ComparisonResult, *, budget: BudgetSummary | None = None
         The document as a two-space-indented JSON string.
     """
     document: dict[str, object] = {
-        "baseline": _serialize_side(result.baseline),
-        "candidates": [_serialize_side(candidate.side) for candidate in result.candidates],
+        "baseline": _serialize_variant(result.baseline),
+        "candidates": [_serialize_variant(candidate.variant) for candidate in result.candidates],
         "samples": result.samples,
         "adapter": result.adapter,
         "metrics": {
@@ -146,12 +146,12 @@ def _serialize_env(env: Env) -> dict[str, object]:
     return {"name": env.name, "vars": dict(env.vars)}
 
 
-def _serialize_side(side: ComparedSide) -> dict[str, object]:
-    """One compared side; a null ``env`` marks a side that ran under none."""
+def _serialize_variant(variant: MeasuredVariant) -> dict[str, object]:
+    """One variant; a null ``env`` marks one that ran under none."""
     return {
-        "label": side.label,
-        "env": None if side.env is None else _serialize_env(side.env),
-        "versions": list(side.versions),
+        "label": variant.label,
+        "env": None if variant.env is None else _serialize_env(variant.env),
+        "versions": list(variant.versions),
     }
 
 
@@ -172,7 +172,7 @@ def _serialize_metric(
 ) -> dict[str, object]:
     """One metric's meta, baseline, and positional per-candidate rows."""
     rows = [
-        _candidate_row(candidate.side.label, measured)
+        _candidate_row(candidate.variant.label, measured)
         for candidate, measured in zip(candidates, metric.candidates, strict=True)
     ]
     return {
@@ -244,7 +244,7 @@ def _serialize_per_candidate(result: ComparisonResult) -> list[dict[str, object]
     """Per-candidate kind aggregates and verdict tallies, in candidate order."""
     return [
         {
-            "label": candidate.side.label,
+            "label": candidate.variant.label,
             "kinds": [_serialize_kind(kind) for kind in candidate.kinds],
             "verdict_counts": asdict(count_verdicts(result.metrics, index)),
         }

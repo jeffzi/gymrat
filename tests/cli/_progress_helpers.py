@@ -58,24 +58,24 @@ def _pass_event[E: (PassStarted, PassFinished)](
     total_rounds: int,
     *,
     at_ms: int,
-    target_count: int = 1,
+    variant_count: int = 1,
     label: str = "bench",
     phase: Literal["measure", "confirm"] = "measure",
 ) -> E:
     return event_type(
         round=round_num,
         total_rounds=total_rounds,
-        target_count=target_count,
+        variant_count=variant_count,
         label=label,
         at_ms=at_ms,
         phase=phase,
     )
 
 
-#: Build the event a bench pass emits as it starts, one target per pass unless overridden.
+#: Build the event a bench pass emits as it starts, one variant per pass unless overridden.
 pass_started = partial(_pass_event, PassStarted)
 
-#: Build the event a bench pass emits as it finishes, one target per pass unless overridden.
+#: Build the event a bench pass emits as it finishes, one variant per pass unless overridden.
 pass_finished = partial(_pass_event, PassFinished)
 
 
@@ -86,7 +86,7 @@ def report_full_pass(
     total_rounds: int,
     *,
     duration_s: float,
-    target_count: int = 1,
+    variant_count: int = 1,
     label: str = "bench",
 ) -> None:
     """Report one pass starting now and finishing ``duration_s`` later on ``clock``.
@@ -98,14 +98,14 @@ def report_full_pass(
         round_num: The pass's round, counting from 1.
         total_rounds: The rounds the run makes.
         duration_s: How long the pass takes, in seconds.
-        target_count: Targets sampled per pass.
-        label: The target the pass samples.
+        variant_count: Variants sampled per pass.
+        label: The variant the pass samples.
     """
     renderer.report(
         pass_started(
             round_num,
             total_rounds,
-            target_count=target_count,
+            variant_count=variant_count,
             label=label,
             at_ms=ms_from_clock(clock),
         )
@@ -115,7 +115,7 @@ def report_full_pass(
         pass_finished(
             round_num,
             total_rounds,
-            target_count=target_count,
+            variant_count=variant_count,
             label=label,
             at_ms=ms_from_clock(clock),
         )
@@ -207,10 +207,10 @@ def progress_reporter(
     *,
     console: Console | None = None,
     height: int = 24,
-    target_count: int = 1,
+    variant_count: int = 1,
     sample_count: int = 3,
     command: str | None = None,
-    target_labels: tuple[str, ...] = (),
+    variant_labels: tuple[str, ...] = (),
 ) -> tuple[Console, Clock[float], ProgressReporter]:
     """Build a measure/compare progress reporter driven by a hand-advanced clock.
 
@@ -221,10 +221,10 @@ def progress_reporter(
         console: The console to render to; a sealed 80-column console on the
             reporter's clock when omitted.
         height: Rows of the console built when ``console`` is omitted.
-        target_count: Targets sampled per pass.
-        sample_count: Samples per target.
+        variant_count: Variants sampled per pass.
+        sample_count: Samples per variant.
         command: The command named in the display, or ``None``.
-        target_labels: The labels of the targets, in order.
+        variant_labels: The labels of the variants, in order.
 
     Returns:
         The console, the clock, and the reporter.
@@ -236,10 +236,10 @@ def progress_reporter(
         mode=mode,
         console=console,
         shape=RunShape(
-            target_count=target_count,
+            variant_count=variant_count,
             sample_count=sample_count,
             command=command,
-            target_labels=target_labels,
+            variant_labels=variant_labels,
         ),
         clock=clock,
     )

@@ -144,6 +144,6 @@ The commands that record each value follow the dash:
 - ``no-baseline``       — probe (the session has no baseline record)
 - ``supervised-use-tool`` — iterate / probe (typed as a command during a live supervised run)
 - ``unbalanced-samples`` — compare / start / iterate / supervise (the sample count cannot
-  balance the run order of the targets)
+  balance the run order of the variants)
 - ``error``             — any command (a failure with no reason of its own)
 """

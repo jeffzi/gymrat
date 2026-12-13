@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from gymrat.errors import GymratError
 from gymrat.loop.baseline import measure_baseline
 from gymrat.loop.judge import EXPERIMENT_LABEL, scoped_bench
-from gymrat.sampling import RunOptions, TargetSpec
+from gymrat.sampling import RunOptions, VariantSpec
 from gymrat.session.store import latest_baseline, require_open_session
 from gymrat.stats import percent_delta
 from gymrat.utils import finite_or_none, medians_by_name, warn_to_stderr
@@ -171,8 +171,8 @@ async def probe_session(
     run_options = RunOptions.from_config(
         config, samples=samples, bench=bench, on_progress=options.on_progress, warn=options.warn
     )
-    target = TargetSpec(label=EXPERIMENT_LABEL, target=required.session.worktrees.experiment)
-    result, _ = await measure_baseline(target, run_options)
+    variant = VariantSpec(label=EXPERIMENT_LABEL, target=required.session.worktrees.experiment)
+    result, _ = await measure_baseline(variant, run_options)
 
     references = medians_by_name(baseline.samples)
     metrics: list[ProbeMetric] = []

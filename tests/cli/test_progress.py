@@ -63,8 +63,8 @@ def _run_two_passes(reporter: ProgressReporter, clock: Clock[float]) -> None:
 
 @pytest.fixture
 def state() -> ProgressState:
-    """A fresh single-target state whose sample count is unknown, with nothing running yet."""
-    return ProgressState.start(target_count=1, sample_count=None)
+    """A fresh single-variant state whose sample count is unknown, with nothing running yet."""
+    return ProgressState.start(variant_count=1, sample_count=None)
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +73,7 @@ def state() -> ProgressState:
 
 
 def test_start_when_sample_count_known_does_set_the_total_per_target():
-    result = ProgressState.start(target_count=2, sample_count=3)
+    result = ProgressState.start(variant_count=2, sample_count=3)
 
     assert result.total == 6
 
@@ -86,7 +86,7 @@ def test_start_when_sample_count_known_does_set_the_total_per_target():
 def test_advance_when_prepare_started_does_show_prepare_row_with_label(state: ProgressState):
     result = advance(state, PrepareStarted(label="bench", at_ms=7_000))
 
-    assert (result.prepare_visible, result.current_target, result.prepare_start_ms) == (
+    assert (result.prepare_visible, result.current_variant, result.prepare_start_ms) == (
         True,
         "bench",
         7_000,
@@ -115,7 +115,7 @@ def test_advance_when_prepare_finished_does_hide_prepare_row(state: ProgressStat
 def test_advance_when_pass_started_does_show_pass_row_with_running_target(state: ProgressState):
     result = advance(state, _pass_started(1, 3, label="candidate", at_ms=2_000))
 
-    assert (result.pass_visible, result.current_target, result.pass_start_ms) == (
+    assert (result.pass_visible, result.current_variant, result.pass_start_ms) == (
         True,
         "candidate",
         2_000,
@@ -125,15 +125,15 @@ def test_advance_when_pass_started_does_show_pass_row_with_running_target(state:
 def test_advance_when_pass_started_and_total_unknown_does_set_total_from_event(
     state: ProgressState,
 ):
-    result = advance(state, _pass_started(1, 5, target_count=2, at_ms=2_000))
+    result = advance(state, _pass_started(1, 5, variant_count=2, at_ms=2_000))
 
     assert result.total == 10
 
 
 def test_advance_when_pass_started_and_total_known_does_keep_total(state: ProgressState):
-    first = advance(state, _pass_started(1, 5, target_count=2, at_ms=2_000))
+    first = advance(state, _pass_started(1, 5, variant_count=2, at_ms=2_000))
 
-    result = advance(first, _pass_started(2, 7, target_count=2, at_ms=14_000))
+    result = advance(first, _pass_started(2, 7, variant_count=2, at_ms=14_000))
 
     assert result.total == 10
 
@@ -204,10 +204,10 @@ def test_frame_when_mid_run_with_computed_eta_does_show_clock_total(
 def test_frame_when_multi_target_compare_does_name_running_target(
     snapshot: SnapshotAssertion,
 ):
-    _console, clock, reporter = progress_reporter("live", target_count=2, sample_count=5)
+    _console, clock, reporter = progress_reporter("live", variant_count=2, sample_count=5)
     reporter.report(PrepareFinished(label="main", at_ms=0))
     clock.tick(1)
-    reporter.report(_pass_started(1, 5, target_count=2, label="candidate", at_ms=_ms(clock)))
+    reporter.report(_pass_started(1, 5, variant_count=2, label="candidate", at_ms=_ms(clock)))
 
     result = frame_text(reporter.frame())
 
@@ -229,12 +229,12 @@ def test_frame_when_compact_layout_on_short_console_does_show_single_row(
 
 
 # ---------------------------------------------------------------------------
-# Header line -- command name, target labels, sample count
+# Header line -- command name, variant labels, sample count
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("command", "target_labels"),
+    ("command", "variant_labels"),
     [
         pytest.param("measure", ("ecstatic-ts",), id="measure"),
         pytest.param("compare", ("main", "candidate"), id="compare"),
@@ -242,16 +242,16 @@ def test_frame_when_compact_layout_on_short_console_does_show_single_row(
 )
 @pytest.mark.usefixtures("manual_refresh")
 def test_frame_when_command_given_does_show_header_with_command_and_labels(
-    command: str, target_labels: tuple[str, ...], snapshot: SnapshotAssertion
+    command: str, variant_labels: tuple[str, ...], snapshot: SnapshotAssertion
 ):
     _console, _clock, reporter = progress_reporter(
         "live",
         command=command,
-        target_labels=target_labels,
-        target_count=len(target_labels),
+        variant_labels=variant_labels,
+        variant_count=len(variant_labels),
         sample_count=5,
     )
-    reporter.report(PrepareStarted(label=target_labels[0], at_ms=0))
+    reporter.report(PrepareStarted(label=variant_labels[0], at_ms=0))
 
     result = frame_text(reporter.frame())
 
@@ -304,13 +304,13 @@ def test_stop_when_plain_mode_does_print_only_the_milestone_lines():
 
 @pytest.mark.usefixtures("manual_refresh")
 def test_stop_when_compare_done_does_print_summary():
-    console, clock, reporter = progress_reporter("live", target_count=2, sample_count=2)
+    console, clock, reporter = progress_reporter("live", variant_count=2, sample_count=2)
     reporter.report(PrepareStarted(label="main", at_ms=0))
     clock.tick(1)
     reporter.report(PrepareFinished(label="main", at_ms=_ms(clock)))
     for rnd, label in itertools.product((1, 2), ("main", "candidate")):
         clock.tick(1)
-        report_full_pass(reporter, clock, rnd, 2, duration_s=10, target_count=2, label=label)
+        report_full_pass(reporter, clock, rnd, 2, duration_s=10, variant_count=2, label=label)
 
     reporter.stop()
 

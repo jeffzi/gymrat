@@ -8,7 +8,7 @@ candidate's delta at once. Each verdict is still sound evidence about its own
 candidate; the gap between two candidates' deltas is not a quantity this test
 measured.
 
-A side can run under an env. Envs that give equal environments, or a prepare under
+A variant can run under an env. Envs that give equal environments, or a prepare under
 an env in a directory benched in place, are refused before any command runs.
 
 Rendering is the caller's job. Worktree cleanup and signal handling belong to
@@ -31,15 +31,15 @@ from gymrat.model import MetricVerdict, ResolvedMetricMeta, pair_metric
 from gymrat.report.types import (
     CandidateComparison,
     CandidateMetric,
-    ComparedSide,
     ComparisonResult,
+    MeasuredVariant,
     MetricComparison,
 )
 from gymrat.sample_balance import require_balanced_samples
 from gymrat.sampling import (
     RunOptions,
-    TargetSamples,
-    TargetSpec,
+    VariantSamples,
+    VariantSpec,
     WorktreeInfo,
     collect_samples,
     to_context,
@@ -66,8 +66,8 @@ class CompareOptions:
     """
 
     run: RunOptions
-    baseline: TargetSpec
-    candidates: list[TargetSpec]
+    baseline: VariantSpec
+    candidates: list[VariantSpec]
     unstable_noise_pct: float
 
 
@@ -85,8 +85,8 @@ def _command_env(variables: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def _refuse_equal_envs(specs: Sequence[TargetSpec]) -> None:
-    """Refuse two sides whose envs give their commands equal environments."""
+def _refuse_equal_envs(specs: Sequence[VariantSpec]) -> None:
+    """Refuse two variants whose envs give their commands equal environments."""
     envs = [(spec.env, _command_env(spec.env.vars)) for spec in specs if spec.env is not None]
     for (env, environment), (other_env, other_environment) in combinations(envs, 2):
         if environment != other_environment:
@@ -104,9 +104,9 @@ def _refuse_equal_envs(specs: Sequence[TargetSpec]) -> None:
         )
 
 
-def _refuse_in_place_prepare(sides: Sequence[tuple[TargetSpec, Target]]) -> None:
+def _refuse_in_place_prepare(variants: Sequence[tuple[VariantSpec, Target]]) -> None:
     """Refuse an env on a target benched in place, where one prepare could overwrite another's."""
-    for spec, target in sides:
+    for spec, target in variants:
         if spec.env is not None and isinstance(target, InPlaceTarget):
             message = (
                 f"Env '{spec.env.name}' cannot run prepare in '{target.dir}': "
@@ -131,12 +131,12 @@ class CandidateMeasurement:
     """One candidate's samples and the verdicts they earned against the baseline.
 
     Attributes:
-        side: The candidate's label, env and versions.
+        variant: The candidate's label, env and versions.
         samples: Per-round metric samples collected for the candidate.
         verdicts: The candidate's verdicts keyed by metric name.
     """
 
-    side: ComparedSide
+    variant: MeasuredVariant
     samples: list[dict[str, float]]
     verdicts: dict[str, MetricVerdict]
 
@@ -155,7 +155,7 @@ class ComparisonMeasurement:
         metric_meta: Resolved metric metadata keyed by metric name.
     """
 
-    baseline: ComparedSide
+    baseline: MeasuredVariant
     baseline_samples: list[dict[str, float]]
     candidates: list[CandidateMeasurement]
     metric_meta: dict[str, ResolvedMetricMeta]
@@ -194,8 +194,10 @@ def _baseline_paired_values(
     return paired or own_values(baseline_samples, metric_name)
 
 
-def _side_figures(metric_name: str, values: Sequence[float]) -> tuple[float | None, float | None]:
-    """A side's median and spread, both ``None`` when the side never reported the metric."""
+def _variant_figures(
+    metric_name: str, values: Sequence[float]
+) -> tuple[float | None, float | None]:
+    """A variant's median and spread, both ``None`` when it never reported the metric."""
     if not values:
         return None, None
     stats = compute_metric_stats(metric_name, values)
@@ -217,13 +219,13 @@ def build_comparison_result(
             resolved metric metadata.
         cleanup: Outcome of the worktree cleanup, reported as given; zeroed when the
             caller judges without sweeping its worktrees, as a loop iteration does.
-        samples: Number of samples requested per target.
+        samples: Number of samples requested per variant.
         adapter: Name of the adapter used to parse bench output.
         config_kinds: Kind entries from the config, or ``None`` when not set.
 
     Returns:
         The assembled :class:`ComparisonResult` with per-metric baselines,
-        candidate verdicts, each side's env and versions, and worktree
+        candidate verdicts, each variant's env and versions, and worktree
         cleanup status.
     """
     baseline_samples = measurement.baseline_samples
@@ -232,14 +234,14 @@ def build_comparison_result(
 
     metrics: dict[str, MetricComparison] = {}
     for metric_name, meta in measurement.metric_meta.items():
-        baseline_median, baseline_spread = _side_figures(
+        baseline_median, baseline_spread = _variant_figures(
             metric_name,
             _baseline_paired_values(baseline_samples, candidate_sample_sets, metric_name),
         )
         candidate_metrics: list[CandidateMetric] = []
         for candidate in candidates:
             paired = pair_metric(baseline_samples, candidate.samples, metric_name).right
-            median, spread = _side_figures(
+            median, spread = _variant_figures(
                 metric_name, paired or own_values(candidate.samples, metric_name)
             )
             candidate_metrics.append(
@@ -260,7 +262,7 @@ def build_comparison_result(
         baseline=measurement.baseline,
         candidates=tuple(
             CandidateComparison(
-                side=c.side,
+                variant=c.variant,
                 kinds=tuple(compute_kind_aggregates(c.verdicts, measurement.metric_meta)),
             )
             for c in candidates
@@ -273,8 +275,10 @@ def build_comparison_result(
     )
 
 
-def _compared_side(target: TargetSamples) -> ComparedSide:
-    return ComparedSide(label=target.ctx.label, env=target.ctx.env, versions=target.versions)
+def _measured_variant(collected: VariantSamples) -> MeasuredVariant:
+    return MeasuredVariant(
+        label=collected.ctx.label, env=collected.ctx.env, versions=collected.versions
+    )
 
 
 async def _compare_phase(
@@ -294,9 +298,12 @@ async def _compare_phase(
     if run.sampling.prepare is not None:
         _refuse_in_place_prepare([(options.baseline, baseline_target), *candidate_targets])
 
-    baseline_context = to_context(options.baseline, baseline_target, repo_dir, worktrees, "old")
+    baseline_context = to_context(
+        options.baseline, baseline_target, repo_dir, worktrees, "baseline"
+    )
     candidate_contexts = [
-        to_context(spec, target, repo_dir, worktrees, "new") for spec, target in candidate_targets
+        to_context(spec, target, repo_dir, worktrees, "candidate")
+        for spec, target in candidate_targets
     ]
 
     baseline, *candidates = await collect_samples(
@@ -314,11 +321,11 @@ async def _compare_phase(
     )
 
     return ComparisonMeasurement(
-        baseline=_compared_side(baseline),
+        baseline=_measured_variant(baseline),
         baseline_samples=baseline.samples,
         candidates=[
             CandidateMeasurement(
-                side=_compared_side(candidate),
+                variant=_measured_variant(candidate),
                 samples=candidate.samples,
                 verdicts=compute_verdicts(
                     baseline.samples,
@@ -337,20 +344,20 @@ async def _compare_phase(
 async def compare(options: CompareOptions) -> ComparisonResult:
     """Compare one baseline revision against one or more candidate revisions.
 
-    Resolves every target's directory or ref, runs the bench round-robin across
+    Resolves every variant's target, runs the bench round-robin across
     all of them, parses each run with the configured adapter, and computes each
     candidate's verdicts against the shared baseline.
 
     Args:
         options: Fully resolved comparison options, including baseline and
-            candidate targets, sampling settings, and the adapter to use.
+            candidate variants, sampling settings, and the adapter to use.
 
     Returns:
         The :class:`ComparisonResult` containing every candidate's verdicts
         against the shared baseline.
 
     Raises:
-        GymratError: When the sample count cannot balance the targets' run order
+        GymratError: When the sample count cannot balance the variants' run order
             or two envs give commands equal environments (both refused before
             any worktree is created), prepare would run under an env in a
             directory benched in place, the adapter is unknown, or a target is

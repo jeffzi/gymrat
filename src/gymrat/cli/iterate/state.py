@@ -72,7 +72,7 @@ class NodeState:
         hint: Dim explanation shown behind a pending or skipped row, or
             ``""`` for none.
         note: Dim context shown beside a running row, or ``""`` for none.
-        target: In-flight target label shown while running, or ``""`` for none.
+        variant: In-flight variant label shown while running, or ``""`` for none.
         detail: Outcome shown when done, either plain text or a
             :class:`JudgeDetail` for the judge row, or ``""`` for none.
         status: The row's lifecycle state, driving which rendering the view
@@ -91,7 +91,7 @@ class NodeState:
     past: str
     hint: str = ""
     note: str = ""
-    target: str = ""
+    variant: str = ""
     detail: str | JudgeDetail = ""
     status: Literal["pending", "running", "done", "skipped"] = "pending"
     start_ms: float = 0.0
@@ -119,7 +119,7 @@ class IterationFacts:
     Attributes:
         seq: The 1-based iteration sequence number, shown in the header.
         session_id: The session the iteration belongs to, shown in the header.
-        sample_count: Passes per target; the iteration total is this times
+        sample_count: Passes per variant; the iteration total is this times
             :data:`~gymrat.session.budget.SIDES_PER_ITERATE`.
         metric_count: Number of metrics the judge evaluates, shown in the judge
             row's hint alongside the primary.
@@ -332,7 +332,7 @@ def _hook_changed(state: IterateState, event: HookStarted | HookFinished) -> Ite
 
 
 def _prepare_started(state: IterateState, event: PrepareStarted) -> IterateState:
-    running = replace(state.nodes.prepare, status="running", target=event.label)
+    running = replace(state.nodes.prepare, status="running", variant=event.label)
     return replace(
         state,
         nodes=replace(state.nodes, prepare=running),
@@ -343,7 +343,7 @@ def _prepare_started(state: IterateState, event: PrepareStarted) -> IterateState
 def _prepare_finished(state: IterateState, event: PrepareFinished) -> IterateState:
     prepare = state.nodes.prepare
     elapsed_ms = prepare.elapsed_ms + (event.at_ms - state.prepare_current_start_ms)
-    done = replace(prepare, status="done", target="", elapsed_ms=elapsed_ms)
+    done = replace(prepare, status="done", variant="", elapsed_ms=elapsed_ms)
     return replace(state, nodes=replace(state.nodes, prepare=done))
 
 

@@ -526,7 +526,7 @@ class CommandRecord(_SequencedEnvelope):
             " configured), no-baseline (the session has no recorded baseline),"
             " supervised-use-tool (the command was typed during a live supervised run instead of"
             " called as a tool), unbalanced-samples (the sample count cannot balance the run order"
-            " of the targets), or error (a failure with no reason of its own)."
+            " of the variants), or error (a failure with no reason of its own)."
         ),
     )
     duration_ms: _NonNegativeInt = Field(description="Wall-clock milliseconds the command took.")

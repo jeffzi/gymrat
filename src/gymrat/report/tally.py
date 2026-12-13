@@ -35,7 +35,7 @@ class CandidateVerdict:
     Attributes:
         name: The metric's name.
         metric: The metric's comparison across the run.
-        candidate: The candidate's side of the metric.
+        candidate: The candidate's figures for the metric.
         verdict: The verdict the candidate earned on the metric.
     """
 

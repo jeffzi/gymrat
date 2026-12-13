@@ -302,12 +302,12 @@ def test_compare_when_envs_given_does_compare_them_on_one_target_in_flag_order(
     assert result.exit_code == 0, result.stderr
     doc = json.loads(result.stdout)
     metric = doc["metrics"]["x"]
-    assert [side["label"] for side in (doc["baseline"], *doc["candidates"])] == [
+    assert [variant["label"] for variant in (doc["baseline"], *doc["candidates"])] == [
         "large",
         "small",
         "medium",
     ]
-    assert [side["median"] for side in (metric["baseline"], *metric["candidates"])] == medians
+    assert [variant["median"] for variant in (metric["baseline"], *metric["candidates"])] == medians
 
 
 @pytest.mark.parametrize(

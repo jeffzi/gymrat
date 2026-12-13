@@ -54,7 +54,7 @@ pytestmark = pytest.mark.usefixtures("manual_refresh")
 
 def _sample_one_round(renderer: IterateRenderer, clock: Clock[float]) -> None:
     for label in ("baseline", "candidate"):
-        report_full_pass(renderer, clock, 1, 1, target_count=2, label=label, duration_s=2.5)
+        report_full_pass(renderer, clock, 1, 1, variant_count=2, label=label, duration_s=2.5)
 
 
 def _frame(renderer: IterateRenderer, clock: Clock[float], *, width: int = 80) -> str:
@@ -126,15 +126,15 @@ def test_frame_when_passes_mid_run_does_show_pass_progress(
     _console, clock, renderer = _live(sample_count=5)
     renderer.report(PrepareFinished(label="bench", at_ms=0))
     clock.tick(1)
-    report_full_pass(renderer, clock, 1, 5, target_count=2, label="baseline", duration_s=10)
+    report_full_pass(renderer, clock, 1, 5, variant_count=2, label="baseline", duration_s=10)
     clock.tick(1)
-    report_full_pass(renderer, clock, 1, 5, target_count=2, label="candidate", duration_s=10)
+    report_full_pass(renderer, clock, 1, 5, variant_count=2, label="candidate", duration_s=10)
     clock.tick(1)
     renderer.report(
         _pass_started(
             2,
             5,
-            target_count=2,
+            variant_count=2,
             label="baseline",
             at_ms=_ms(clock),
         )
@@ -200,7 +200,7 @@ def test_frame_when_confirm_runs_after_an_alerting_judge_does_show_its_progress_
         _pass_started(
             1,
             5,
-            target_count=2,
+            variant_count=2,
             label="baseline",
             at_ms=_ms(clock),
             phase="confirm",
@@ -238,7 +238,7 @@ def test_frame_when_compact_layout_does_show_single_row():
         _pass_started(
             1,
             5,
-            target_count=2,
+            variant_count=2,
             label="A",
             at_ms=_ms(clock),
         )
@@ -254,7 +254,7 @@ def test_frame_when_compact_second_target_starts_does_show_it_with_progress_and_
     renderer.report(PrepareFinished(label="bench", at_ms=0))
     report_full_pass(renderer, clock, 1, 5, label="A", duration_s=2)
 
-    renderer.report(_pass_started(2, 5, target_count=1, label="B", at_ms=_ms(clock)))
+    renderer.report(_pass_started(2, 5, variant_count=1, label="B", at_ms=_ms(clock)))
 
     assert _frame(renderer, clock) == (
         "⠴ sampling ━━━━                                      10% · B · 00:02/00:20"

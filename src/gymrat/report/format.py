@@ -179,7 +179,7 @@ SPREAD_SEPARATOR = f" {PLUS_MINUS} "
 class MetricCellParts:
     """A value cell taken apart, so a table can pad each field to its own column width.
 
-    Both fields are empty when the side reported nothing, and the spread alone is
+    Both fields are empty when the variant reported nothing, and the spread alone is
     empty when the measurement carries no scatter.
 
     Attributes:
@@ -201,7 +201,7 @@ def format_metric_cell_parts(
     so ``5B ± 7620%`` reads ``5B ± 381B`` instead.
 
     Args:
-        median: The measurement, or ``None`` when the side reported nothing.
+        median: The measurement, or ``None`` when the variant reported nothing.
         spread: The half-range around the median, or ``None`` when none measured.
         unit: The metric's unit, or ``None`` when unitless.
 

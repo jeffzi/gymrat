@@ -1,6 +1,6 @@
 """Behavioral tests for metric-meta resolution.
 
-The metric name's suffix, then kind, then metric, with the steps the targets'
+The metric name's suffix, then kind, then metric, with the steps the variants'
 runs stated ranked between kind and suffix for resolution, including the warning
 for time readings that look quantized, and the direction of the configured
 primary.
@@ -17,7 +17,7 @@ from gymrat.metric_meta import (
     resolve_metric_meta_from_samples,
 )
 from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
-from gymrat.sampling import TargetContext, TargetSamples
+from gymrat.sampling import VariantContext, VariantSamples
 from gymrat.targets import InPlaceTarget
 from tests._config import resolved_config
 from tests._pipeline import is_quantized_warning
@@ -122,11 +122,11 @@ def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_s
 
 def _targets(
     sample_sets: list[list[dict[str, float]]], step_sets: list[dict[str, float]] | None = None
-) -> list[TargetSamples]:
+) -> list[VariantSamples]:
     steps = step_sets if step_sets is not None else [{} for _ in sample_sets]
     return [
-        TargetSamples(
-            ctx=TargetContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
+        VariantSamples(
+            ctx=VariantContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
             samples=samples,
             steps=target_steps,
         )
@@ -201,7 +201,7 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
             None,
             [{_HEAP_METRIC: 512.0}, {_HEAP_METRIC: 64.0}, {}],
             512.0,
-            id="largest-step-across-targets",
+            id="largest-step-across-variants",
         ),
     ],
 )
@@ -304,7 +304,7 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
 @pytest.mark.parametrize(
     "sample_sets",
     [
-        pytest.param(_readings([333.0, 375.0], [333.0, 375.0]), id="no-target-repeats"),
+        pytest.param(_readings([333.0, 375.0], [333.0, 375.0]), id="no-variant-repeats"),
         pytest.param(_readings([1000.0, 1000.0], [1000.0, 1005.0]), id="gap-at-half-a-percent"),
         pytest.param(
             _readings([-1000.0, -1000.0], [-1000.0, -1005.0]),

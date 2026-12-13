@@ -4,7 +4,7 @@ Unit tests fake the bench processes to pin how ``compare`` assembles a
 :class:`ComparisonResult`: the metric union across targets, the star topology
 that judges every candidate against the shared baseline, and the
 candidate-paired restriction on the displayed baseline median. Others pin that the
-sample-balance refusal counts the baseline among the targets, and which sides that
+sample-balance refusal counts the baseline among the variants, and which variants that
 run under an env are refused before anything runs.
 End-to-end tests drive real scratch repos and shell bench scripts through the full
 pipeline.
@@ -20,7 +20,7 @@ from gymrat.compare import CompareOptions, compare
 from gymrat.errors import GymratError
 from gymrat.model import DEFAULT_UNSTABLE_NOISE_PCT
 from gymrat.sample_balance import require_balanced_samples
-from gymrat.sampling import Env, TargetSpec
+from gymrat.sampling import Env, VariantSpec
 from gymrat.verdict import compute_verdicts
 from tests._git import (
     emit_bench,
@@ -39,8 +39,8 @@ if TYPE_CHECKING:
 
     from gymrat.sampling import RunOptions
 
-type _Sides = Mapping[str, Mapping[str, str] | None]
-"""Each side's variables keyed by its label, the baseline first; ``None`` runs under no env."""
+type _VarsByVariant = Mapping[str, Mapping[str, str] | None]
+"""Each variant's variables keyed by its label, the baseline first; ``None`` runs under no env."""
 
 
 def _ignore(_message: str) -> None:
@@ -50,24 +50,26 @@ def _ignore(_message: str) -> None:
 def _options(*, samples: int, candidate_targets: tuple[str, ...] = ("cand",)) -> CompareOptions:
     return CompareOptions(
         run=run_options(samples=samples),
-        baseline=TargetSpec(label=None, target="base"),
-        candidates=[TargetSpec(label=None, target=name) for name in candidate_targets],
+        baseline=VariantSpec(label=None, target="base"),
+        candidates=[VariantSpec(label=None, target=name) for name in candidate_targets],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
     )
 
 
-def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) -> CompareOptions:
-    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label.
+def _variant_options(
+    run: RunOptions, variants: _VarsByVariant, *, target: str | None = None
+) -> CompareOptions:
+    """Compare ``variants``, each at ``target`` or, without one, at the directory named by its label.
 
-    The env of a side that has one takes the side's label as its name.
+    The env of a variant that has one takes the variant's label as its name.
     """
     baseline, *candidates = [
-        TargetSpec(
+        VariantSpec(
             label=label,
             target=target or label,
             env=None if variables is None else Env(name=label, vars=variables),
         )
-        for label, variables in sides.items()
+        for label, variables in variants.items()
     ]
     return CompareOptions(
         run=run,
@@ -77,8 +79,8 @@ def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) 
     )
 
 
-def _flat_rounds(sides: _Sides, samples: int) -> dict[str, list[dict[str, float]]]:
-    return dict.fromkeys(sides, [{"x": 1.0}] * samples)
+def _flat_rounds(variants: _VarsByVariant, samples: int) -> dict[str, list[dict[str, float]]]:
+    return dict.fromkeys(variants, [{"x": 1.0}] * samples)
 
 
 async def test_compare_when_candidates_judged_does_use_shared_baseline(
@@ -133,7 +135,7 @@ async def test_compare_when_round_unpaired_on_either_side_does_median_each_side_
     result = await compare(_options(samples=4))
 
     # Round 2 has no candidate ``x`` and round 3 no baseline ``x``, so both are
-    # dropped from each side's displayed median.
+    # dropped from each variant's displayed median.
     assert result.metrics["x"].baseline_median == 1.5
     assert result.metrics["x"].candidates[0].median == 15.0
 
@@ -151,8 +153,8 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
     expected = _balance_refusal(4, 3)
     options = CompareOptions(
         run=run_options(samples=4),
-        baseline=TargetSpec(label=None, target="base"),
-        candidates=[TargetSpec(label=None, target="a"), TargetSpec(label=None, target="b")],
+        baseline=VariantSpec(label=None, target="base"),
+        candidates=[VariantSpec(label=None, target="a"), VariantSpec(label=None, target="b")],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
     )
 
@@ -162,7 +164,7 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
     assert str(caught.value) == expected
 
 
-async def test_compare_when_runs_report_versions_does_report_each_sides_own(
+async def test_compare_when_runs_report_versions_does_report_each_variants_own(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     versions = {"base": "26.12.1", "cand": "26.15.0"}
@@ -173,9 +175,12 @@ async def test_compare_when_runs_report_versions_does_report_each_sides_own(
     install_pipeline(monkeypatch, tmp_path, rounds)
     run = run_options(samples=2, adapter="repset")
 
-    result = await compare(_side_options(run, dict.fromkeys(versions)))
+    result = await compare(_variant_options(run, dict.fromkeys(versions)))
 
-    assert [side.versions for side in result.sides] == [("node 26.12.1",), ("node 26.15.0",)]
+    assert [variant.versions for variant in result.variants] == [
+        ("node 26.12.1",),
+        ("node 26.15.0",),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -183,15 +188,15 @@ async def test_compare_when_runs_report_versions_does_report_each_sides_own(
 # ---------------------------------------------------------------------------
 
 
-async def test_compare_when_sides_run_under_envs_does_report_each_sides_env(
+async def test_compare_when_variants_run_under_envs_does_report_each_variants_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    sides: _Sides = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
-    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 6))
+    variants: _VarsByVariant = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 6))
 
-    result = await compare(_side_options(run_options(samples=6, prepare=None), sides))
+    result = await compare(_variant_options(run_options(samples=6, prepare=None), variants))
 
-    assert [side.env for side in result.sides] == [
+    assert [variant.env for variant in result.variants] == [
         Env(name="base", vars={"MODE": "fast"}),
         Env(name="bare", vars={}),
         None,
@@ -199,19 +204,19 @@ async def test_compare_when_sides_run_under_envs_does_report_each_sides_env(
 
 
 @pytest.mark.parametrize(
-    ("sides", "refused"),
+    ("variants", "refused"),
     [
         pytest.param({"base": {"MODE": "fast"}, "cand": None}, "base", id="baseline"),
         pytest.param({"base": None, "cand": {}}, "cand", id="candidate-without-variables"),
     ],
 )
-async def test_compare_when_side_under_an_env_would_prepare_in_place_does_refuse_before_any_command_runs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, refused: str
+async def test_compare_when_variant_under_an_env_would_prepare_in_place_does_refuse_before_any_command_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variants: _VarsByVariant, refused: str
 ):
-    calls = install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 2))
+    calls = install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 2))
 
     with pytest.raises(GymratError) as caught:
-        await compare(_side_options(run_options(samples=2, prepare="prep"), sides))
+        await compare(_variant_options(run_options(samples=2, prepare="prep"), variants))
 
     assert refused in str(caught.value)
     assert calls == []
@@ -220,15 +225,15 @@ async def test_compare_when_side_under_an_env_would_prepare_in_place_does_refuse
 async def test_compare_when_two_envs_give_equal_environments_does_refuse_naming_both(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    sides: _Sides = {
+    variants: _VarsByVariant = {
         "base": {"MODE": "a"},
         "node-old": {"MODE": "b"},
         "node-new": {"MODE": "b"},
     }
-    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 6))
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 6))
 
     with pytest.raises(GymratError) as caught:
-        await compare(_side_options(run_options(samples=6, prepare=None), sides))
+        await compare(_variant_options(run_options(samples=6, prepare=None), variants))
 
     assert "node-old" in str(caught.value)
     assert "node-new" in str(caught.value)
@@ -238,7 +243,7 @@ async def test_compare_when_the_shell_already_exports_what_sets_envs_apart_does_
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     monkeypatch.setenv("EXPORTED_MODE", "banana")
-    sides: _Sides = {
+    variants: _VarsByVariant = {
         "node-old": {
             "EXPORTED_MODE": "banana",
             "SHARED_FLAG": "cherry",
@@ -246,10 +251,10 @@ async def test_compare_when_the_shell_already_exports_what_sets_envs_apart_does_
         },
         "node-new": {"SHARED_FLAG": "cherry"},
     }
-    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 2))
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 2))
 
     with pytest.raises(GymratError) as caught:
-        await compare(_side_options(run_options(samples=2, prepare=None), sides))
+        await compare(_variant_options(run_options(samples=2, prepare=None), variants))
 
     text = f"{caught.value}\n{caught.value.hint}"
     assert "EXPORTED_MODE" in text
@@ -270,8 +275,8 @@ def _commit_bench(repo: str, value: int) -> None:
 def _e2e_options(baseline: str, candidate: str) -> CompareOptions:
     return CompareOptions(
         run=script_run_options(samples=4),
-        baseline=TargetSpec(label=None, target=baseline),
-        candidates=[TargetSpec(label=None, target=candidate)],
+        baseline=VariantSpec(label=None, target=baseline),
+        candidates=[VariantSpec(label=None, target=candidate)],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
     )
 
@@ -297,9 +302,9 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
 async def test_compare_when_envs_share_a_ref_does_prepare_each_in_its_own_worktree(repo: str):
     write_committed_bench(repo, 'echo "METRIC x=$(cat prepared)"\n')
     run = script_run_options(samples=2, prepare='echo "$LEVEL" > prepared')
-    sides: _Sides = {"low": {"LEVEL": "1"}, "high": {"LEVEL": "2"}}
+    variants: _VarsByVariant = {"low": {"LEVEL": "1"}, "high": {"LEVEL": "2"}}
 
-    result = await compare(_side_options(run, sides, target="main"))
+    result = await compare(_variant_options(run, variants, target="main"))
 
     assert result.metrics["x"].baseline_median == 1.0
     assert result.metrics["x"].candidates[0].median == 2.0
@@ -315,6 +320,6 @@ async def test_compare_when_equal_envs_share_a_ref_does_refuse_before_creating_a
     run = script_run_options(samples=2)
 
     with pytest.raises(GymratError):
-        await compare(_side_options(run, {"low": {}, "high": {}}, target="main"))
+        await compare(_variant_options(run, {"low": {}, "high": {}}, target="main"))
 
     assert not checked_out.exists()

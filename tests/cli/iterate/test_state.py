@@ -69,10 +69,10 @@ def _apply(state: IterateState, *events: ProgressEvent) -> IterateState:
 
 
 # A single round against two targets: the phase total is two passes.
-_FIRST_PASS_STARTED = _pass_started(1, 1, target_count=2, label="baseline", at_ms=0)
-_FIRST_PASS_FINISHED = _pass_finished(1, 1, target_count=2, label="baseline", at_ms=10000)
-_LAST_PASS_STARTED = _pass_started(1, 1, target_count=2, label="experiment", at_ms=10000)
-_LAST_PASS_FINISHED = _pass_finished(1, 1, target_count=2, label="experiment", at_ms=20000)
+_FIRST_PASS_STARTED = _pass_started(1, 1, variant_count=2, label="baseline", at_ms=0)
+_FIRST_PASS_FINISHED = _pass_finished(1, 1, variant_count=2, label="baseline", at_ms=10000)
+_LAST_PASS_STARTED = _pass_started(1, 1, variant_count=2, label="experiment", at_ms=10000)
+_LAST_PASS_FINISHED = _pass_finished(1, 1, variant_count=2, label="experiment", at_ms=20000)
 
 
 # ---------------------------------------------------------------------------
@@ -187,7 +187,7 @@ def test_advance_when_prepare_finished_does_clear_the_target():
 
     result = advance(state, PrepareFinished(label="baseline", at_ms=3000))
 
-    assert (state.nodes.prepare.target, result.nodes.prepare.target) == ("baseline", "")
+    assert (state.nodes.prepare.variant, result.nodes.prepare.variant) == ("baseline", "")
 
 
 def test_advance_when_judge_finished_after_started_does_time_the_judge_row():
@@ -216,11 +216,11 @@ def test_advance_when_confirm_pass_finished_does_count_it_in_the_confirm_phase()
     state = _apply(
         _state(),
         ConfirmStarted(filtered_metrics=None, at_ms=5000),
-        _pass_started(1, 1, target_count=2, label="baseline", at_ms=5000, phase="confirm"),
+        _pass_started(1, 1, variant_count=2, label="baseline", at_ms=5000, phase="confirm"),
     )
 
     result = advance(
-        state, _pass_finished(1, 1, target_count=2, label="baseline", at_ms=10000, phase="confirm")
+        state, _pass_finished(1, 1, variant_count=2, label="baseline", at_ms=10000, phase="confirm")
     )
 
     assert result.confirm_phase.eta.completed == 1
@@ -362,9 +362,11 @@ def test_plain_line_when_milestone_event_does_return_line(
                 _FIRST_PASS_FINISHED,
                 _LAST_PASS_STARTED,
                 _LAST_PASS_FINISHED,
-                _pass_started(1, 1, target_count=2, label="baseline", at_ms=20000, phase="confirm"),
+                _pass_started(
+                    1, 1, variant_count=2, label="baseline", at_ms=20000, phase="confirm"
+                ),
             ),
-            _pass_finished(1, 1, target_count=2, label="baseline", at_ms=30000, phase="confirm"),
+            _pass_finished(1, 1, variant_count=2, label="baseline", at_ms=30000, phase="confirm"),
             id="confirm-pass-finished",
         ),
     ],

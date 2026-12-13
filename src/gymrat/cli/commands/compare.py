@@ -1,6 +1,6 @@
 """The ``gymrat compare`` command: one baseline against one or more candidates.
 
-The sides are either the targets named on the command line, or, with ``--env``,
+The variants are either the targets named on the command line, or, with ``--env``,
 the config's envs, each run on one target.
 
 The action holds the repository lock for the length of the run, stops the
@@ -55,7 +55,7 @@ from gymrat.report.types import (
     RegressedFailOn,
     ReportOptions,
 )
-from gymrat.sampling import Env, RunOptions, TargetSpec
+from gymrat.sampling import Env, RunOptions, VariantSpec
 from gymrat.utils import LINE_TERMINATORS, is_blank, toml_basic_string, warn_to_stderr
 
 _TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -108,7 +108,7 @@ class CompareFlags(SharedFlags):
         verbose: Whether the report names the statistical method behind each verdict.
         fail_on: The conditions that fail the run, OR-ed.
         envs: The names of the config's envs to compare, the baseline first;
-            empty when the sides are targets.
+            empty when the variants are targets.
     """
 
     verbose: bool = False
@@ -116,8 +116,8 @@ class CompareFlags(SharedFlags):
     envs: tuple[str, ...] = ()
 
 
-def _target_sides(baseline: str | None, candidates: list[str]) -> list[TargetSpec]:
-    """Parse the targets to compare, the baseline first, refusing a missing side."""
+def _target_variants(baseline: str | None, candidates: list[str]) -> list[VariantSpec]:
+    """Parse the targets to compare, the baseline first, refusing a missing one."""
     if baseline is None:
         message = "missing; name a baseline and at least one candidate, or pass --env."
         raise typer.BadParameter(message, param_hint=["BASELINE"])
@@ -130,9 +130,9 @@ def _target_sides(baseline: str | None, candidates: list[str]) -> list[TargetSpe
     ]
 
 
-def _env_sides(
+def _env_variants(
     target: str | None, extra_targets: list[str], envs: tuple[str, ...]
-) -> list[TargetSpec]:
+) -> list[VariantSpec]:
     """Label the one target the envs share with each env's name; the envs wait for the config."""
     if extra_targets:
         message = f"'{extra_targets[0]}' is a second target; --env compares on one target."
@@ -149,9 +149,9 @@ def _env_sides(
         raise typer.BadParameter(message, param_hint=["--env"])
     shared = "." if target is None else target
     if parse_positional(shared, "BASELINE").label is not None:
-        message = f"'{shared}' has a label; with --env, each side is labeled with its env."
+        message = f"'{shared}' has a label; with --env, each variant is labeled with its env."
         raise typer.BadParameter(message, param_hint=["BASELINE"])
-    return [TargetSpec(label=name, target=shared) for name in envs]
+    return [VariantSpec(label=name, target=shared) for name in envs]
 
 
 def _defined_env(name: str, defined: dict[str, dict[str, str]]) -> Env:
@@ -225,7 +225,7 @@ def candidates_without_verdict(
     if not conditions:
         return ()
     return tuple(
-        candidate.side.label
+        candidate.variant.label
         for index, candidate in enumerate(result.candidates)
         if not _has_gating_verdict(result, index)
     )
@@ -254,7 +254,7 @@ def warn_empty_geomean_gates(
         gated = [kind.gated_geomean for kind in candidate.kinds if kind.gated_geomean is not None]
         if all(geomean.n == 0 for geomean in gated):
             warn_to_stderr(
-                f'warning: geomean gate for "{candidate.side.label}" '
+                f'warning: geomean gate for "{candidate.variant.label}" '
                 "had no stable gating metrics to measure"
             )
 
@@ -268,9 +268,9 @@ def _nothing_compared_error(labels: tuple[str, ...]) -> GymratError:
     )
 
 
-def _trace_args(flags: CompareFlags, sides: list[TargetSpec]) -> dict[str, object]:
+def _trace_args(flags: CompareFlags, variants: list[VariantSpec]) -> dict[str, object]:
     """The command record's ``args``: what was compared, never an env's variables."""
-    baseline, *candidates = sides
+    baseline, *candidates = variants
     compared: dict[str, object] = (
         {"target": baseline.target, "envs": list(flags.envs)}
         if flags.envs
@@ -286,20 +286,20 @@ def _trace_args(flags: CompareFlags, sides: list[TargetSpec]) -> dict[str, objec
     )
 
 
-async def _compare_body(flags: CompareFlags, sides: list[TargetSpec]) -> ComparisonResult:
+async def _compare_body(flags: CompareFlags, variants: list[VariantSpec]) -> ComparisonResult:
     progress = begin_run(
         flags,
-        len(sides),
-        target_labels=[spec.display_label for spec in sides],
+        len(variants),
+        variant_labels=[spec.display_label for spec in variants],
     )
     try:
         config_resolved = resolve_config(flags)
         if flags.envs:
-            sides = [
+            variants = [
                 replace(spec, env=_defined_env(name, config_resolved.env))
-                for spec, name in zip(sides, flags.envs, strict=True)
+                for spec, name in zip(variants, flags.envs, strict=True)
             ]
-        baseline, *candidates = sides
+        baseline, *candidates = variants
         from gymrat import (  # noqa: PLC0415 -- lazy import keeps CLI startup off the heavy comparison stack
             compare as engine,
         )
@@ -348,17 +348,17 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         fail_on=tuple(fail_on) if fail_on is not None else (),
         envs=tuple(env or ()),
     )
-    sides = (
-        _env_sides(baseline, candidates or [], flags.envs)
+    variants = (
+        _env_variants(baseline, candidates or [], flags.envs)
         if flags.envs
-        else _target_sides(baseline, candidates or [])
+        else _target_variants(baseline, candidates or [])
     )
 
     async def run() -> None:
         warn_duration_over_budget(halve=False)
 
         async def body(trace: CommandTrace) -> tuple[ComparisonResult, tuple[str, ...], bool]:
-            comparison = await _compare_body(flags, sides)
+            comparison = await _compare_body(flags, variants)
             warn_empty_geomean_gates(flags.fail_on, comparison)
             without_verdict = candidates_without_verdict(flags.fail_on, comparison)
             gate_tripped = not without_verdict and should_fail_gate(flags.fail_on, comparison)
@@ -371,7 +371,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             return comparison, without_verdict, gate_tripped
 
         result, without_verdict, gate_tripped = await with_repo_lock(
-            "compare", body, args=_trace_args(flags, sides)
+            "compare", body, args=_trace_args(flags, variants)
         )
         emit_report(
             result,
