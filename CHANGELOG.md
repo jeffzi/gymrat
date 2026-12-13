@@ -38,8 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory with `..`, instead of a file of the same name beside the link.
 - Print names, paths and error text that hold a backslash exactly as given in reports, `keep`
   refusals and command errors, so a copied value is the right one.
-- Print the closing "compared in" or "measured in" line only after a run that succeeded, not after
-  one that was refused or failed.
+- Print the closing "compared in" or "measured in" line only after a run that succeeded, and stop
+  the clock beside the pass count once the last pass finishes.
 - Keep showing the progress of a running `iterate` in the `supervise` dashboard however long one pass
   takes, and drop what a killed run left behind when the next `iterate` starts.
 - Quote a metric name that holds a character special to the Windows command shell when the `filter`
