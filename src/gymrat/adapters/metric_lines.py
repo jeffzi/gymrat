@@ -126,7 +126,7 @@ class _MetricLinesAdapter:
 
         Returns:
             One value per metric name: the median of that name's samples. A
-            ``METRIC`` line states no step and names no runtime, so both are empty.
+            ``METRIC`` line states no step and names no version, so both are empty.
 
         Raises:
             AdapterError: When no line yields a usable metric, or a metric name
@@ -180,7 +180,7 @@ class _MetricLinesAdapter:
             msg = "No valid METRIC lines found"
             raise AdapterError(msg)
 
-        return ParsedOutput(metrics=medians_by_name(readings), steps={}, runtimes=())
+        return ParsedOutput(metrics=medians_by_name(readings), steps={}, versions=())
 
 
 metric_lines_adapter = _MetricLinesAdapter()

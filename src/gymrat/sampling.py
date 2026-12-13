@@ -138,7 +138,7 @@ class TargetSamples:
         samples: One metric record per successful bench run, in round order.
         steps: The largest step any of the target's runs stated for each
             metric. A metric no run stated a step for is absent.
-        runtimes: Each distinct runtime the target's runs named, such as
+        versions: Each distinct version the target's runs named, such as
             ``node 26.12.1``, in first-seen order over the rounds; empty when no
             run named one.
     """
@@ -146,7 +146,7 @@ class TargetSamples:
     ctx: TargetContext
     samples: list[dict[str, float]]
     steps: dict[str, float]
-    runtimes: tuple[str, ...] = ()
+    versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,7 +278,7 @@ async def collect_samples(
     position and runs directly after each other target equally often. Each
     successful bench run contributes one parsed metric record to its target, so
     a target's samples stay in round order whatever the run order, raises the
-    target's step of each metric whose step the run states, and adds the runtimes
+    target's step of each metric whose step the run states, and adds the versions
     the target has not named before.
 
     Args:
@@ -304,7 +304,7 @@ async def collect_samples(
     timeout_ms = int(options.timeout_seconds * MS_PER_SECOND)
     collected = [TargetSamples(ctx=ctx, samples=[], steps={}) for ctx in targets]
     # Dictionaries rather than sets: their keys keep first-seen order.
-    runtimes: list[dict[str, None]] = [{} for _ in targets]
+    versions: list[dict[str, None]] = [{} for _ in targets]
 
     def emit_pass(
         event: type[PassStarted] | type[PassFinished], round_number: int, ctx: TargetContext
@@ -343,11 +343,11 @@ async def collect_samples(
             parsed = adapter.parse(stdout, options.warn)
             target.samples.append(parsed.metrics)
             raise_steps(target.steps, parsed.steps)
-            runtimes[index].update(dict.fromkeys(parsed.runtimes))
+            versions[index].update(dict.fromkeys(parsed.versions))
 
     return [
-        replace(target, runtimes=tuple(seen))
-        for target, seen in zip(collected, runtimes, strict=True)
+        replace(target, versions=tuple(seen))
+        for target, seen in zip(collected, versions, strict=True)
     ]
 
 

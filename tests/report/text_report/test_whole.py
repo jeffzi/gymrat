@@ -9,8 +9,8 @@ a change in how rich encodes a style does not read as a regression. An
 improving geomean row is styled here; verdict-cell colors live in
 ``test_verdicts``.
 
-The comparison table's run header override and label truncation, the runtimes
-listed under that header, the hint for envs that name no runtime, and the
+The comparison table's run header override and label truncation, the versions
+listed under that header, the hint for envs whose runs name no version, and the
 measurement report's golden output are pinned here too.
 """
 
@@ -371,16 +371,16 @@ def test_render_report_when_variant_label_overflows_does_truncate_it():
 
 
 # ---------------------------------------------------------------------------
-# runtimes
+# versions
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_sides_report_runtimes_does_list_each_under_the_header():
+def test_render_report_when_sides_report_versions_does_list_each_under_the_header():
     result = create_comparison_result(
-        baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
+        baseline_versions=["node 26.12.1", "bun 1.3.0"],
         candidates=[
             create_candidate(label="silent"),
-            create_candidate(label="newer", runtimes=["node 26.15.0"]),
+            create_candidate(label="newer", versions=["node 26.15.0"]),
         ],
     )
 
@@ -394,9 +394,9 @@ def test_render_report_when_sides_report_runtimes_does_list_each_under_the_heade
     ]
 
 
-def test_render_report_when_side_with_runtime_has_long_label_does_shorten_it_as_the_table_does():
+def test_render_report_when_side_with_version_has_long_label_does_shorten_it_as_the_table_does():
     result = create_comparison_result(
-        candidates=[create_candidate(label=_OVERFLOWING_LABEL, runtimes=["node 26.12.1"])]
+        candidates=[create_candidate(label=_OVERFLOWING_LABEL, versions=["node 26.12.1"])]
     )
     shown = truncate_labels(["main", _OVERFLOWING_LABEL])[1]
 
@@ -405,9 +405,9 @@ def test_render_report_when_side_with_runtime_has_long_label_does_shorten_it_as_
     assert report.split("\n")[1] == f"{shown}: node 26.12.1"
 
 
-def test_render_report_when_label_or_runtime_holds_markup_does_print_it_literally():
+def test_render_report_when_label_or_version_holds_markup_does_print_it_literally():
     result = create_comparison_result(
-        baseline_label="a\\[1]", baseline_runtimes=["[bold]node", "bun\\"]
+        baseline_label="a\\[1]", baseline_versions=["[bold]node", "bun\\"]
     )
 
     report = render_report(result)
@@ -420,7 +420,7 @@ def test_render_report_when_label_or_runtime_holds_markup_does_print_it_literall
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_no_side_under_an_env_names_a_runtime_does_end_with_a_hint_about_it():
+def test_render_report_when_no_side_under_an_env_names_a_version_does_end_with_a_hint_about_it():
     env = Env(name="bare", vars={})
     result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
     without_envs = render_report(create_comparison_result())
@@ -434,20 +434,20 @@ def test_render_report_when_no_side_under_an_env_names_a_runtime_does_end_with_a
 
 
 @pytest.mark.parametrize(
-    ("baseline_runtimes", "candidate_runtimes"),
+    ("baseline_versions", "candidate_versions"),
     [
         pytest.param(["node 26.12.1"], [], id="only-baseline-names-one"),
         pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
     ],
 )
-def test_render_report_when_a_side_under_an_env_names_a_runtime_does_render_as_without_envs(
-    baseline_runtimes: list[str], candidate_runtimes: list[str]
+def test_render_report_when_a_side_under_an_env_names_a_version_does_render_as_without_envs(
+    baseline_versions: list[str], candidate_versions: list[str]
 ):
     def result_for(env: Env | None) -> ComparisonResult:
         return create_comparison_result(
             baseline_env=env,
-            baseline_runtimes=baseline_runtimes,
-            candidates=[create_candidate(env=env, runtimes=candidate_runtimes)],
+            baseline_versions=baseline_versions,
+            candidates=[create_candidate(env=env, versions=candidate_versions)],
         )
 
     without_envs = render_report(result_for(None))
@@ -457,7 +457,7 @@ def test_render_report_when_a_side_under_an_env_names_a_runtime_does_render_as_w
     assert report == without_envs
 
 
-def test_render_report_when_no_side_under_an_env_names_a_runtime_does_not_print_their_variables():
+def test_render_report_when_no_side_under_an_env_names_a_version_does_not_print_their_variables():
     result = create_comparison_result(
         baseline_env=Env(name="old", vars={"API_TOKEN": "maple"}),
         candidates=[create_candidate(env=Env(name="new", vars={"API_TOKEN": "cedar"}))],

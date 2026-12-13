@@ -247,7 +247,7 @@ def test_parse_when_report_interrupted_does_warn_once_keeping_results():
 
 
 # ---------------------------------------------------------------------------
-# runtime versions
+# one case on two versions
 # ---------------------------------------------------------------------------
 
 
@@ -314,7 +314,7 @@ def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_
 
 
 # ---------------------------------------------------------------------------
-# runtimes
+# versions
 # ---------------------------------------------------------------------------
 
 
@@ -328,10 +328,10 @@ def test_parse_when_results_share_runtimes_does_list_each_version_once_in_first_
         ]
     )
 
-    assert repset_adapter.parse(stdout).runtimes == ("node 26.12.1", "bun 1.3.0", "node 24.1.0")
+    assert repset_adapter.parse(stdout).versions == ("node 26.12.1", "bun 1.3.0", "node 24.1.0")
 
 
-def test_parse_when_result_yields_no_metric_does_still_list_its_runtime():
+def test_parse_when_result_yields_no_metric_does_still_list_its_version():
     without_metric = {
         **repset_result("case/a", runtime="bun", version="1.3.0"),
         "status": "skipped",
@@ -340,17 +340,17 @@ def test_parse_when_result_yields_no_metric_does_still_list_its_runtime():
 
     parsed = repset_adapter.parse(stdout, lambda _: None)
 
-    assert (parsed.metrics, parsed.runtimes) == (_VALID_METRICS, ("bun 1.3.0", "node 1.0.0"))
+    assert (parsed.metrics, parsed.versions) == (_VALID_METRICS, ("bun 1.3.0", "node 1.0.0"))
 
 
-def test_parse_when_version_holds_line_breaks_does_list_the_runtime_on_one_line():
+def test_parse_when_version_holds_line_breaks_does_list_it_on_one_line():
     stdout = build_repset_stdout([repset_result("case/a", version="26.12.1\u2028nightly\n")])
 
-    assert repset_adapter.parse(stdout).runtimes == ("node 26.12.1 nightly",)
+    assert repset_adapter.parse(stdout).versions == ("node 26.12.1 nightly",)
 
 
 @pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
-def test_parse_when_runtime_has_no_string_version_does_list_no_runtime(
+def test_parse_when_runtime_has_no_string_version_does_list_no_version(
     runtime: dict[str, Any],
 ):
     unversioned = {**repset_result("case/a"), "runtime": runtime}
@@ -358,4 +358,4 @@ def test_parse_when_runtime_has_no_string_version_does_list_no_runtime(
 
     parsed = repset_adapter.parse(stdout)
 
-    assert parsed.runtimes == ("node 1.0.0",)
+    assert parsed.versions == ("node 1.0.0",)

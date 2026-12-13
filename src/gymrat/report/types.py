@@ -76,13 +76,13 @@ class ComparedSide:
         label: The side's display label.
         env: The env the side's commands ran under, or ``None`` when they ran
             with the inherited environment alone.
-        runtimes: Each distinct runtime the side's runs named, such as
+        versions: Each distinct version the side's runs named, such as
             ``node 26.12.1``, in first-seen order; empty when the report names none.
     """
 
     label: str
     env: Env | None
-    runtimes: tuple[str, ...]
+    versions: tuple[str, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +90,7 @@ class CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
     Attributes:
-        side: The candidate's label, env and runtimes.
+        side: The candidate's label, env and versions.
         kinds: One entry per kind the run reported, in first-appearance order.
     """
 

@@ -151,7 +151,7 @@ def _serialize_side(side: ComparedSide) -> dict[str, object]:
     return {
         "label": side.label,
         "env": None if side.env is None else _serialize_env(side.env),
-        "runtimes": list(side.runtimes),
+        "versions": list(side.versions),
     }
 
 

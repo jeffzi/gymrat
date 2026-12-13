@@ -151,7 +151,7 @@ class JsonArrayAdapter:
         check: Inspects the winning payload object and its ``key`` array before any
             entry is extracted, warning through the sink or raising :class:`AdapterError`
             to abort the parse; ``None`` for no check.
-        runtimes: Lists each distinct runtime and version the ``key`` array names, in
+        versions: Lists each distinct version the ``key`` array names, in
             the order it first names them; ``None`` for a harness that names none.
     """
 
@@ -161,14 +161,14 @@ class JsonArrayAdapter:
     extract: Callable[[object, dict[str, float], dict[str, float], WarnSink], None]
     empty_msg: str
     check: Callable[[dict[str, object], list[object], WarnSink], None] | None = None
-    runtimes: Callable[[list[object]], tuple[str, ...]] | None = None
+    versions: Callable[[list[object]], tuple[str, ...]] | None = None
 
     def parse(self, stdout: str, warn: WarnSink = warn_to_stderr) -> ParsedOutput:
         """Parse the ``key`` array in ``stdout``.
 
         ``check``, when set, sees the winning payload object and its array once,
         before any entry. Every array entry then goes through ``extract``, which skips a
-        malformed entry with a warning rather than failing the parse. ``runtimes``,
+        malformed entry with a warning rather than failing the parse. ``versions``,
         when set, sees the whole array, skipped entries included.
 
         Args:
@@ -178,7 +178,7 @@ class JsonArrayAdapter:
 
         Returns:
             One value per metric name, the step ``extract`` stated for each
-            metric that has one, and the runtimes the array names.
+            metric that has one, and the versions the array names.
 
         Raises:
             AdapterError: When no JSON object is found, the JSON is malformed, the
@@ -198,8 +198,8 @@ class JsonArrayAdapter:
         if not metrics:
             raise AdapterError(self.empty_msg)
 
-        runtimes = () if self.runtimes is None else self.runtimes(array)
-        return ParsedOutput(metrics=metrics, steps=steps, runtimes=runtimes)
+        versions = () if self.versions is None else self.versions(array)
+        return ParsedOutput(metrics=metrics, steps=steps, versions=versions)
 
 
 @dataclass(frozen=True, slots=True)

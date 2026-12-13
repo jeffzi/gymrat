@@ -2,7 +2,7 @@
 
 An adapter turns a bench harness's stdout into a :class:`ParsedOutput`: gymrat's
 metric map, plus the step of each metric whose step the output states and the
-runtimes the output names. Every adapter satisfies the :class:`Adapter` contract.
+versions the output names. Every adapter satisfies the :class:`Adapter` contract.
 :class:`MetricDefaults` is what a metric's name alone says about it, derived from
 one suffix table through :func:`defaults_from_suffixes`.
 
@@ -69,14 +69,14 @@ class ParsedOutput:
             smallest amount by which its value can change, a positive number in
             the metric's unit. A metric absent from it has no step stated by the
             output.
-        runtimes: Each distinct runtime and version the output names, such as
+        versions: Each distinct version the output names, such as
             ``node 26.12.1``, in the order it first names them; empty when the
             output names none.
     """
 
     metrics: dict[str, float]
     steps: dict[str, float]
-    runtimes: tuple[str, ...]
+    versions: tuple[str, ...]
 
 
 class Adapter(Protocol):
@@ -100,7 +100,7 @@ class Adapter(Protocol):
 
         Returns:
             One value per metric name, the step of each metric whose step the
-            output states, and the runtimes the output names.
+            output states, and the versions the output names.
 
         Raises:
             AdapterError: When ``stdout`` yields no usable metric, or yields a

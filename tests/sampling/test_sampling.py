@@ -2,7 +2,7 @@
 
 They cover how ``collect_samples`` orders and credits runs across targets,
 which environment it hands each target's commands, how it reports a failed or
-overrun command, which resolution step it keeps per metric, which runtimes it
+overrun command, which resolution step it keeps per metric, which versions it
 keeps per target, and how ``run_options_from_config`` applies an override.
 """
 
@@ -500,24 +500,24 @@ async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_larg
     assert [ts.steps for ts in result] == expected
 
 
-def _run_under_two_runtimes(call: int) -> ExecResult:
-    """Name runtimes whose first-seen order is neither sorted nor last-seen order."""
+def _run_on_two_versions(call: int) -> ExecResult:
+    """Name versions whose first-seen order is neither sorted nor last-seen order."""
     first = "deno" if call == 1 else "bun"
     return expected_result(
         build_repset_stdout([repset_result("case", first), repset_result("case", "node")])
     )
 
 
-async def test_collect_samples_when_runs_report_runtimes_does_keep_each_once_in_first_seen_order(
+async def test_collect_samples_when_runs_report_versions_does_keep_each_once_in_first_seen_order(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    install_exec(monkeypatch, SAMPLING_EXEC, _run_under_two_runtimes)
+    install_exec(monkeypatch, SAMPLING_EXEC, _run_on_two_versions)
 
     (collected,) = await collect_samples(
         get_adapter("repset"), one_in_place_target(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
-    assert collected.runtimes == ("deno 1.0.0", "node 1.0.0", "bun 1.0.0")
+    assert collected.versions == ("deno 1.0.0", "node 1.0.0", "bun 1.0.0")
 
 
 def _prepare_overruns_the_cap(call: int) -> ExecResult:

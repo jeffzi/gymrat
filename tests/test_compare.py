@@ -162,7 +162,7 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
     assert str(caught.value) == expected
 
 
-async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
+async def test_compare_when_runs_report_versions_does_report_each_sides_own(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     versions = {"base": "26.12.1", "cand": "26.15.0"}
@@ -175,7 +175,7 @@ async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
 
     result = await compare(_side_options(run, dict.fromkeys(versions)))
 
-    assert [side.runtimes for side in result.sides] == [("node 26.12.1",), ("node 26.15.0",)]
+    assert [side.versions for side in result.sides] == [("node 26.12.1",), ("node 26.15.0",)]
 
 
 # ---------------------------------------------------------------------------

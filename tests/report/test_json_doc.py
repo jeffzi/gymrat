@@ -134,12 +134,12 @@ def test_render_json_when_side_has_an_env_or_none_does_emit_object_or_null():
     result = create_comparison_result(
         baseline_label="main",
         baseline_env=Env(name="bare", vars={}),
-        baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
+        baseline_versions=["node 26.12.1", "bun 1.3.0"],
         candidates=[
             create_candidate(
                 label="tuned", env=Env(name="release", vars={"NODE_ENV": "production"})
             ),
-            create_candidate(label="plain", runtimes=["node 26.15.0"]),
+            create_candidate(label="plain", versions=["node 26.15.0"]),
         ],
     )
 
@@ -148,15 +148,15 @@ def test_render_json_when_side_has_an_env_or_none_does_emit_object_or_null():
     assert doc["baseline"] == {
         "label": "main",
         "env": {"name": "bare", "vars": {}},
-        "runtimes": ["node 26.12.1", "bun 1.3.0"],
+        "versions": ["node 26.12.1", "bun 1.3.0"],
     }
     assert doc["candidates"] == [
         {
             "label": "tuned",
             "env": {"name": "release", "vars": {"NODE_ENV": "production"}},
-            "runtimes": [],
+            "versions": [],
         },
-        {"label": "plain", "env": None, "runtimes": ["node 26.15.0"]},
+        {"label": "plain", "env": None, "versions": ["node 26.15.0"]},
     ]
 
 

@@ -7,8 +7,8 @@ array with one entry per case and runtime. Each ok result becomes
 ``memory.median``, in bytes, when repset measured memory. The runtime always leads
 the name, so a case keeps one metric name whatever runtimes a revision runs. The
 runtime's version stays out of the name, so a report measuring one case on two
-versions of a runtime is refused: both would land on the same metric. Each runtime
-and version the results name is listed beside the metrics instead. The last
+versions of a runtime is refused: both would land on the same metric. Each version
+the results name is listed with its runtime beside the metrics instead. The last
 object carrying a ``results`` list wins: repset writes its report once, when
 the run ends, after anything a wrapper such as ``npm run`` prints.
 """
@@ -124,7 +124,7 @@ def _check_report(payload: dict[str, object], results: list[object], warn: WarnS
         )
 
 
-def _named_runtimes(results: list[Any]) -> tuple[str, ...]:
+def _named_versions(results: list[Any]) -> tuple[str, ...]:
     # A dict rather than a set: it keeps the order the report first names them in.
     labels: dict[str, None] = {}
     for entry in results:
@@ -222,7 +222,7 @@ repset_adapter = JsonArrayAdapter(
     extract=_extract_result_metrics,
     empty_msg="No valid repset results found",
     check=_check_report,
-    runtimes=_named_runtimes,
+    versions=_named_versions,
 )
 """A result that failed, carries a malformed ``id``/``runtime``/``status``/``time``
 shape, lacks its ``time`` or ``memory`` key, or whose metric name holds a line

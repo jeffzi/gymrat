@@ -1,6 +1,6 @@
 """The human-readable text reports: the compare report and the measure report.
 
-A compare report is the run header, the runtimes each side reported, the
+A compare report is the run header, the versions each side reported, the
 comparison table, a one-line verdict summary per candidate, a highlights block,
 the ``--fail-on`` gate trips, the footer of method lines and hints, and the
 worktree-cleanup footer. A measure report is the run header, the measurement
@@ -165,13 +165,13 @@ def _compare_header(display: ComparisonResult) -> str:
     )
 
 
-def _runtime_lines(display: ComparisonResult) -> list[str]:
-    """One markup line per side that reported a runtime, the baseline first."""
+def _version_lines(display: ComparisonResult) -> list[str]:
+    """One markup line per side that reported a version, the baseline first."""
     return [
         f"{markup(side.label, VARIANT_NAME_STYLE)}: "
-        f"{escape_literal(', '.join(side.runtimes), before_tag=False)}"
+        f"{escape_literal(', '.join(side.versions), before_tag=False)}"
         for side in display.sides
-        if side.runtimes
+        if side.versions
     ]
 
 
@@ -514,8 +514,8 @@ _DROPPED_ROUNDS_HINT = (
     "some rounds were dropped — not all samples produced paired measurements for every metric"
 )
 
-_NO_RUNTIME_HINT = (
-    "the bench output names no runtime, so gymrat cannot tell whether the envs took effect"
+_NO_VERSION_HINT = (
+    "the bench output names no version, so gymrat cannot tell whether the env took effect"
 )
 
 _BAND_METHOD = f"noise band {PLUS_MINUS}(half-range × K)"
@@ -677,12 +677,12 @@ def footer_lines(
 
 
 def _env_hints(result: ComparisonResult) -> list[str]:
-    """The hint that nothing shows the envs took effect, when no side named a runtime."""
+    """The hint that nothing shows the envs took effect, when no side named a version."""
     if all(side.env is None for side in result.sides):
         return []
-    if any(side.runtimes for side in result.sides):
+    if any(side.versions for side in result.sides):
         return []
-    return [format_hint(_NO_RUNTIME_HINT)]
+    return [format_hint(_NO_VERSION_HINT)]
 
 
 def format_cleanup_failures(
@@ -778,7 +778,7 @@ def render_measure_table(
 def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REPORT_OPTIONS) -> str:
     """Render a full comparison report.
 
-    The report is the run header, one line per side that reported a runtime, the
+    The report is the run header, one line per side that reported a version, the
     comparison table (single- or multi-candidate), a one-line verdict summary per
     candidate, the highlights block with any ``--fail-on`` gate trips, and — when
     non-empty — the footer of method lines and hints and the worktree-cleanup
@@ -802,7 +802,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
         lines = [options.header]
     else:
         lines = [render_lines(_compare_header(display), color=color)]
-    lines.extend(render_line_list(*_runtime_lines(display), color=color))
+    lines.extend(render_line_list(*_version_lines(display), color=color))
 
     if len(display.candidates) > 1:
         lines.extend(render_comparison_table(display, color=color))

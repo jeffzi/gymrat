@@ -131,7 +131,7 @@ class CandidateMeasurement:
     """One candidate's samples and the verdicts they earned against the baseline.
 
     Attributes:
-        side: The candidate's label, env and runtimes.
+        side: The candidate's label, env and versions.
         samples: Per-round metric samples collected for the candidate.
         verdicts: The candidate's verdicts keyed by metric name.
     """
@@ -149,7 +149,7 @@ class ComparisonMeasurement:
     assembled after worktree cleanup has already run.
 
     Attributes:
-        baseline: The baseline's label, env and runtimes.
+        baseline: The baseline's label, env and versions.
         baseline_samples: Per-round metric samples collected for the baseline.
         candidates: Measured candidates, each with its own verdicts.
         metric_meta: Resolved metric metadata keyed by metric name.
@@ -223,7 +223,7 @@ def build_comparison_result(
 
     Returns:
         The assembled :class:`ComparisonResult` with per-metric baselines,
-        candidate verdicts, each side's variables and runtimes, and worktree
+        candidate verdicts, each side's env and versions, and worktree
         cleanup status.
     """
     baseline_samples = measurement.baseline_samples
@@ -274,7 +274,7 @@ def build_comparison_result(
 
 
 def _compared_side(target: TargetSamples) -> ComparedSide:
-    return ComparedSide(label=target.ctx.label, env=target.ctx.env, runtimes=target.runtimes)
+    return ComparedSide(label=target.ctx.label, env=target.ctx.env, versions=target.versions)
 
 
 async def _compare_phase(

@@ -167,8 +167,8 @@ def build_iteration_comparison(
 
 
 def _session_side(target: TargetSamples) -> ComparedSide:
-    """One session worktree as a report side, which names no variables and no runtimes."""
-    return ComparedSide(label=target.ctx.label, env=None, runtimes=())
+    """One session worktree as a report side, which names no variables and no versions."""
+    return ComparedSide(label=target.ctx.label, env=None, versions=())
 
 
 async def bench_and_judge(
