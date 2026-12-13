@@ -9,7 +9,6 @@ what is left of the budget.
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from typing import Protocol
 
 from gymrat import utils
 from gymrat.cli import console
@@ -17,7 +16,7 @@ from gymrat.cli.exit import write_stdout
 from gymrat.cli.options import OutputFormat
 from gymrat.cli.run_setup import SharedFlags
 from gymrat.errors import GymratError
-from gymrat.report.json_doc import BudgetSummary
+from gymrat.report.json_doc import BudgetSummary, render_document
 from gymrat.report.types import ReportOptions
 from gymrat.session.budget import (
     SIDES_PER_ITERATE,
@@ -60,24 +59,19 @@ def render_budget_report(
     root: str | None,
     flags: SharedFlags,
     *,
-    render_json: Callable[[BudgetSummary | None], str],
+    document: Callable[[], dict[str, object]],
     render_text: Callable[[], str],
 ) -> str:
     """Render the JSON or text report from a single budget read.
 
-    The budget is read before either renderer runs, and only the renderer the
-    format selects is called.
+    The budget is read first, and only the callable the format selects is called.
 
     Args:
         root: The repository root whose session budget to read, or ``None``
             outside a git repository, where the report carries no budget.
-        flags: The command's flags; when they select JSON, delegate to
-            *render_json*, otherwise follow *render_text*'s report with the
-            budget trailer.
-        render_json: Callable that turns an optional ``BudgetSummary`` into a
-            complete JSON string.
-        render_text: Callable that renders the text body used in plain-text
-            mode.
+        flags: The command's flags, whose format selects the report.
+        document: Builds the JSON document, which the budget summary is appended to.
+        render_text: Renders the text body, which the budget trailer follows.
 
     Returns:
         The report, without a trailing newline.
@@ -88,7 +82,7 @@ def render_budget_report(
     """
     trailer, summary = budget_snapshot(root) if root is not None else ("", None)
     if wants_json(flags):
-        return render_json(summary)
+        return render_document(document(), summary)
     return render_text() + trailer
 
 
@@ -96,49 +90,24 @@ def write_budget_report(
     root: str,
     flags: SharedFlags,
     *,
-    render_json: Callable[[BudgetSummary | None], str],
+    document: Callable[[], dict[str, object]],
     text_report: str,
 ) -> None:
     """Render the JSON or text report from a single budget read, then write it once.
 
     Args:
         root: The repository root whose session budget to read.
-        flags: The command's flags; when they select JSON, delegate to
-            *render_json*, otherwise concatenate *text_report* with the budget
-            trailer.
-        render_json: Callable that turns an optional ``BudgetSummary`` into a
-            complete JSON string.
-        text_report: Pre-rendered text body used in plain-text mode.
+        flags: The command's flags, whose format selects the report.
+        document: Builds the JSON document, which the budget summary is appended to.
+        text_report: Pre-rendered text body, which the budget trailer follows.
 
     Raises:
         OSError: When the stdout write fails for any reason other than a closed pipe.
         GymratError: When the supervise lock file cannot be opened, so whether
             the budget is live is unknown.
     """
-    report = render_budget_report(
-        root, flags, render_json=render_json, render_text=lambda: text_report
-    )
+    report = render_budget_report(root, flags, document=document, render_text=lambda: text_report)
     write_stdout(report + "\n")
-
-
-class JsonRenderer[T](Protocol):
-    """A JSON renderer for a report result type.
-
-    Implementations omit the ``budget`` field from the document entirely when *budget*
-    is ``None``, rather than serializing it as ``null``.
-    """
-
-    def __call__(self, result: T, /, *, budget: BudgetSummary | None = None) -> str:
-        """Render *result* as a JSON document.
-
-        Args:
-            result: The report result to serialize.
-            budget: The session budget summary to embed, or ``None`` to omit the field.
-
-        Returns:
-            The JSON document text.
-        """
-        ...
 
 
 def wants_json(flags: SharedFlags) -> bool:
@@ -162,7 +131,7 @@ def emit_report[T](
     render_opts: ReportOptions,
     *,
     text: Callable[[T, ReportOptions], str],
-    json: JsonRenderer[T],
+    document: Callable[[T], dict[str, object]],
 ) -> None:
     """Render ``result`` per ``flags.format`` and write it to stdout with the live budget.
 
@@ -182,7 +151,7 @@ def emit_report[T](
         flags: CLI flags selecting ``text`` or ``json`` output format.
         render_opts: Styling options forwarded to the text renderer.
         text: Renders the text report, which the time-left trailer follows.
-        json: Renders the JSON document, which embeds the budget summary.
+        document: Builds the JSON document, which the budget summary is appended to.
 
     Raises:
         OSError: When the stdout write fails for any reason other than a closed pipe.
@@ -198,7 +167,7 @@ def emit_report[T](
     report = render_budget_report(
         _repo_root_or_none(),
         flags,
-        render_json=lambda summary: json(result, budget=summary),
+        document=lambda: document(result),
         render_text=render_text,
     )
     write_stdout(report + "\n")

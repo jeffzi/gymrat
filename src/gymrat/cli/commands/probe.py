@@ -36,7 +36,7 @@ from gymrat.command_run import with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
 from gymrat.loop.judge import EXPERIMENT_LABEL
 from gymrat.loop.probe import ProbeOptions, ProbeResult, probe_session
-from gymrat.report.json_doc import render_probe_json
+from gymrat.report.json_doc import probe_document
 from gymrat.report.probe_report import render_probe_report
 from gymrat.report.types import DEFAULT_REPORT_OPTIONS
 from gymrat.session.paths import repo_root
@@ -103,7 +103,7 @@ def probe(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the shared 
             flags,
             DEFAULT_REPORT_OPTIONS,
             text=render_probe_report,
-            json=render_probe_json,
+            document=probe_document,
         )
 
     run_cli(run)

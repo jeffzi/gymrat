@@ -18,6 +18,7 @@ from gymrat.report.comparison_rows import (
     shown_verdict,
 )
 from gymrat.report.table_grid import AggregateLine
+from gymrat.report.types import CandidateMetric
 from tests.report._comparisons import (
     create_candidate,
     gating_kind,
@@ -170,8 +171,15 @@ def _rows() -> list[ComparisonRow]:
             permutation_candidate(verdict="regressed", delta=3, median=103),
         ],
     )
+    # A row with no verdict leaves every candidate's outcomes as they were.
+    unmeasured = n_way_kind_metric(
+        kind="time",
+        short_name="decode",
+        candidates=[CandidateMetric(), CandidateMetric()],
+    )
     return [
         build("entity/spawn#time", "entity", gating),
+        build("decode#time", None, unmeasured),
         build("encode#time", None, informational),
     ]
 

@@ -296,28 +296,11 @@ def highlight_label(name: str, meta: ResolvedMetricMeta, *, qualify: bool) -> st
     return format_inline(parse_metric_name(name))
 
 
-@dataclass(frozen=True, slots=True)
-class HighlightBlock:
-    """One candidate's highlight entries, and whether the noise swamped any of them.
-
-    Attributes:
-        entries: The rendered highlight lines, gate trips included.
-        unstable: Whether any entry is an unstable metric, so the block earns the
-            futility note.
-        label: The candidate sub-label the block sits under, or ``None`` for a
-            single-candidate report that lists its entries directly.
-    """
-
-    entries: tuple[str, ...]
-    unstable: bool
-    label: str | None = None
-
-
-def _highlight_entries(metrics: MetricComparisons, candidate_index: int) -> HighlightBlock:
+def _highlight_entries(metrics: MetricComparisons, candidate_index: int) -> tuple[list[str], bool]:
     """The highlight entries one candidate earned, and whether the noise swamped any."""
     highlights = select_highlights(metrics, candidate_index)
     if not highlights:
-        return HighlightBlock(entries=(), unstable=False)
+        return [], False
 
     qualify = spans_many_kinds(metrics)
     labels = [
@@ -340,7 +323,7 @@ def _highlight_entries(metrics: MetricComparisons, candidate_index: int) -> High
             verdict,
             highlight.metric.meta.unit,
             highlight.metric.baseline_median,
-            highlight.metric.candidates[candidate_index].median,
+            highlight.candidate.median,
         )
 
         label_field = f"{label}{' ' * (name_width - width)}"
@@ -350,7 +333,7 @@ def _highlight_entries(metrics: MetricComparisons, candidate_index: int) -> High
         suffix = "" if evidence == "" else f"  {markup(evidence, 'dim')}"
         entries.append(f"  {markup(GLYPHS[shown], style)} {label_field}{delta_field}{suffix}")
 
-    return HighlightBlock(entries=tuple(entries), unstable=unstable)
+    return entries, unstable
 
 
 def gated_geomean_trips(geomean: GeomeanResult | None, pct: float) -> bool:
@@ -452,42 +435,15 @@ def _hidden_regression_lines(
     return lines
 
 
-def _highlight_section(blocks: Sequence[HighlightBlock]) -> list[str]:
-    """The highlights block: a heading, each candidate's entries, and the futility note.
-
-    A block with a label heads its entries with the bold label and indents them
-    under it; a block with no label lists its entries directly.
-
-    Args:
-        blocks: One highlight block per candidate.
-
-    Returns:
-        The heading, highlight entries, and futility note, or an empty list
-        when nothing highlighted.
-    """
-    non_empty = [block for block in blocks if block.entries]
-    if not non_empty:
-        return []
-
-    lines = [markup(_HIGHLIGHTS_HEADING, "bold")]
-    for block in non_empty:
-        if block.label is None:
-            lines.extend(block.entries)
-        else:
-            lines.append(f"  {markup(block.label, 'bold')}")
-            lines.extend(f"  {entry}" for entry in block.entries)
-    if any(block.unstable for block in non_empty):
-        lines.append(f"  {markup(UNSTABLE_FUTILITY_NOTE, 'dim')}")
-    return lines
-
-
 def _render_highlights(
     result: ComparisonResult,
     conditions: Sequence[FailOnCondition],
 ) -> list[str]:
-    """The highlights block, gate trips folded in: one labeled subsection per candidate.
+    """The highlights block, gate trips folded in: a heading, each candidate's entries, a note.
 
-    A single-candidate report lists its entries directly, with no sub-label.
+    A multi-candidate report heads each candidate's entries with its bold label and
+    indents them under it; a single-candidate report lists its entries directly. The
+    futility note closes the block when any highlighted metric was unstable.
 
     Args:
         result: The comparison whose candidates to highlight.
@@ -497,21 +453,22 @@ def _render_highlights(
         The highlights block lines, or an empty list when nothing highlighted.
     """
     multi = len(result.candidates) > 1
-    blocks: list[HighlightBlock] = []
+    lines: list[str] = []
+    any_unstable = False
     for index, candidate in enumerate(result.candidates):
-        block = _highlight_entries(result.metrics, index)
-        blocks.append(
-            HighlightBlock(
-                entries=(
-                    *block.entries,
-                    *_hidden_regression_lines(result.metrics, index, conditions),
-                    *_gate_trip_lines(candidate, conditions),
-                ),
-                unstable=block.unstable,
-                label=candidate.variant.label if multi else None,
-            )
-        )
-    return _highlight_section(blocks)
+        entries, unstable = _highlight_entries(result.metrics, index)
+        entries += _hidden_regression_lines(result.metrics, index, conditions)
+        entries += _gate_trip_lines(candidate, conditions)
+        any_unstable = any_unstable or unstable
+        if entries and multi:
+            lines.append(f"  {markup(candidate.variant.label, 'bold')}")
+            entries = [f"  {entry}" for entry in entries]
+        lines += entries
+    if not lines:
+        return []
+    if any_unstable:
+        lines.append(f"  {markup(UNSTABLE_FUTILITY_NOTE, 'dim')}")
+    return [markup(_HIGHLIGHTS_HEADING, "bold"), *lines]
 
 
 # ---------------------------------------------------------------------------

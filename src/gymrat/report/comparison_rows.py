@@ -8,11 +8,9 @@ rows decide its color, are settled here as well.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from gymrat.model import GeomeanResult
 from gymrat.report.display import GLYPHS, VERDICT_GLOSSES, display_class
 from gymrat.report.format import (
     format_metric_cell_parts,
@@ -26,18 +24,12 @@ from gymrat.report.table_grid import AggregateRows
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from gymrat.model import MetricVerdict
+    from gymrat.model import GeomeanResult, MetricVerdict
     from gymrat.report.display import DisplayClass
     from gymrat.report.format import MetricCellParts
     from gymrat.report.table_grid import AggregateLine
     from gymrat.report.types import CandidateComparison, MetricComparison
     from gymrat.verdict import KindAggregate
-
-
-# The aggregate a flat table closes on when the candidate reported no kind at all:
-# a run with no metrics, so the row says it aggregated nothing rather than
-# inventing a figure.
-NO_AGGREGATE: GeomeanResult = GeomeanResult(value=math.nan, n=0, band=0, excluded=())
 
 
 def _kind_aggregate_of(candidate: CandidateComparison, kind: str) -> KindAggregate | None:
@@ -110,11 +102,9 @@ def flat_geomean_of(candidate: CandidateComparison) -> GeomeanResult:
         candidate: The candidate whose geomean to read.
 
     Returns:
-        The single kind's gated geomean, its whole geomean when it gates
-        nothing, or :data:`NO_AGGREGATE` when the candidate reported no kind.
+        The single kind's gated geomean, or its whole geomean when it gates
+        nothing.
     """
-    if not candidate.kinds:
-        return NO_AGGREGATE
     aggregate = candidate.kinds[0]
     return aggregate.geomean if aggregate.gated_geomean is None else aggregate.gated_geomean
 
@@ -241,19 +231,18 @@ def comparison_row_builder(
     return build
 
 
-def candidate_outcomes(rows: Sequence[ComparisonRow], index: int) -> list[DisplayClass | None]:
-    """The display class of one candidate's verdict on each row, for vetoing a geomean's color.
+def candidate_outcomes(rows: Sequence[ComparisonRow], index: int) -> list[DisplayClass]:
+    """The display class of one candidate's verdicts, for vetoing a geomean's color.
 
     Args:
         rows: The metric rows a geomean covers.
         index: The candidate column to read.
 
     Returns:
-        Each row's verdict outcome for that candidate, or ``None`` where it has none.
+        The candidate's verdict outcome on each row that has one, in row order.
     """
     return [
-        verdict.outcome if (verdict := row.candidates[index].verdict) is not None else None
-        for row in rows
+        verdict.outcome for row in rows if (verdict := row.candidates[index].verdict) is not None
     ]
 
 
@@ -263,11 +252,11 @@ class ScopeAggregate:
 
     Attributes:
         geomean: The candidate's aggregate over the scope's metrics.
-        outcomes: The display class of each metric behind the figure.
+        outcomes: The display class of each verdict behind the figure.
     """
 
     geomean: GeomeanResult
-    outcomes: list[DisplayClass | None]
+    outcomes: list[DisplayClass]
 
 
 def comparison_aggregate_rows[Cell](

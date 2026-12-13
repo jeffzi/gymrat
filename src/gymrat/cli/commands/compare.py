@@ -45,7 +45,7 @@ from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import can_name_env, config_trace_args, resolve_config
 from gymrat.errors import GATE_EXIT_CODE, GymratError
-from gymrat.report.json_doc import render_json
+from gymrat.report.json_doc import compare_document
 from gymrat.report.tally import count_verdicts, each_candidate_verdict
 from gymrat.report.text_report import gated_geomean_trips, render_report
 from gymrat.report.types import (
@@ -405,7 +405,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             # A refused run has no gate outcome, so its report names no gate trip.
             ReportOptions(verbose=flags.verbose, fail_on=() if without_verdict else flags.fail_on),
             text=render_report,
-            json=render_json,
+            document=compare_document,
         )
         if without_verdict:
             raise _nothing_compared_error(without_verdict)

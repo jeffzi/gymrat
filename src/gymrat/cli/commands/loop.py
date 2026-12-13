@@ -58,11 +58,12 @@ from gymrat.loop.keep import KeepOptions, KeepResult, keep_session
 from gymrat.loop.status import status_data, status_session
 from gymrat.loop.stop_condition import LoopStopError
 from gymrat.report.json_doc import (
-    render_discard_json,
-    render_iterate_json,
-    render_iterate_stop_json,
-    render_keep_json,
-    render_status_json,
+    discard_document,
+    iterate_document,
+    iterate_stop_document,
+    keep_document,
+    render_document,
+    status_document,
 )
 from gymrat.session.paths import repo_root
 from gymrat.session.progress_file import SidecarWriter, clear_progress
@@ -217,7 +218,7 @@ def iterate(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         except LoopStopError as error:
             trailer, summary = budget_snapshot(root)
             if wants_json(flags):
-                write_stdout(render_iterate_stop_json(str(error), budget=summary) + "\n")
+                write_stdout(render_document(iterate_stop_document(str(error)), summary) + "\n")
                 raise typer.Exit(GATE_EXIT_CODE) from None
             if trailer:
                 write_and_flush(sys.stderr, trailer.lstrip("\n") + "\n")
@@ -225,7 +226,7 @@ def iterate(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_iterate_json(result, budget=summary),
+            document=lambda: iterate_document(result.record),
             text_report=result.report,
         )
 
@@ -285,7 +286,7 @@ def keep(  # noqa: PLR0913 -- one parameter per CLI flag
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_keep_json(result, budget=summary),
+            document=lambda: keep_document(result),
             text_report=result.report,
         )
         if result.record.status == "blocked":
@@ -351,7 +352,7 @@ def discard(
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_discard_json(result, budget=summary),
+            document=lambda: discard_document(result),
             text_report=result.report,
         )
 
@@ -383,7 +384,7 @@ def status(
             return render_budget_report(
                 root,
                 flags,
-                render_json=lambda summary: render_status_json(status_data(root), budget=summary),
+                document=lambda: status_document(status_data(root)),
                 render_text=lambda: status_session(
                     root, resolve_benchless_config(flags, root), color=resolved_color
                 ),

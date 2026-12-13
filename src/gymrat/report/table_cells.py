@@ -125,23 +125,9 @@ def geomean_count(geomean: GeomeanResult) -> str:
     return f"({geomean.n}/{geomean.n + len(geomean.excluded)})"
 
 
-def _is_quiet_row(outcomes: Sequence[DisplayClass | None]) -> bool:
-    """Whether every defined display class in a row is a quiet one.
-
-    Args:
-        outcomes: The display class of each metric behind the row, in order.
-
-    Returns:
-        Whether every defined outcome is quiet, and at least one is defined:
-        a row with no verdicts at all is not counted as quiet.
-    """
-    defined = [outcome for outcome in outcomes if outcome is not None]
-    return len(defined) > 0 and all(outcome in QUIET_VERDICTS for outcome in defined)
-
-
 def geomean_value_style(
     geomean: GeomeanResult,
-    outcomes: Sequence[DisplayClass | None],
+    outcomes: Sequence[DisplayClass],
 ) -> str:
     """How a geomean's figure is styled: bold always, colored once it clears the noise band.
 
@@ -151,7 +137,7 @@ def geomean_value_style(
 
     Args:
         geomean: The aggregate whose figure is being styled.
-        outcomes: The display class of each metric behind the figure; empty
+        outcomes: The display class of each verdict behind the figure; empty
             leaves the band deciding alone.
 
     Returns:
@@ -159,7 +145,7 @@ def geomean_value_style(
         once the figure clears the band, ``"bold"`` alone when it sits inside
         the band or every metric behind it is quiet.
     """
-    if _is_quiet_row(outcomes):
+    if outcomes and all(outcome in QUIET_VERDICTS for outcome in outcomes):
         return "bold"
     if geomean.value < -geomean.band:
         return EMPHASIZED_DIRECTION_STYLES["improved"]

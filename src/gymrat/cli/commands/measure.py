@@ -33,7 +33,7 @@ from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
 from gymrat.loop.baseline import measure_baseline
-from gymrat.report.json_doc import render_measure_json
+from gymrat.report.json_doc import measure_document
 from gymrat.report.text_report import render_measure_report
 from gymrat.report.types import DEFAULT_REPORT_OPTIONS, MeasurementResult
 from gymrat.sampling import RunOptions, VariantSpec
@@ -131,7 +131,7 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             flags,
             DEFAULT_REPORT_OPTIONS,
             text=render_measure_report,
-            json=render_measure_json,
+            document=measure_document,
         )
         if recording is not None:
             note = f'baseline "{result.label}" recorded to session {recording.session.session_id}\n'
