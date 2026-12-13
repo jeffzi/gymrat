@@ -554,27 +554,6 @@ def refuse_resume(_pid: int) -> bool:
     return False
 
 
-def fake_install(
-    registered: list[Callable[[], None]],
-) -> Callable[[Callable[[], None]], Callable[[], None]]:
-    """A fake ``install_termination_cleanup`` that records each cleanup it is handed.
-
-    Args:
-        registered: The list each installed cleanup is appended to, so a test
-            can call one directly to drive the termination path without a
-            real signal.
-
-    Returns:
-        An installer whose uninstall callable does nothing.
-    """
-
-    def install(cleanup: Callable[[], None]) -> Callable[[], None]:
-        registered.append(cleanup)
-        return lambda: None
-
-    return install
-
-
 @dataclasses.dataclass(slots=True)
 class CleanupRegistry:
     """The termination cleanups installed through a patched seam and not yet uninstalled.

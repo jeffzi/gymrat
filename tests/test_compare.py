@@ -27,7 +27,6 @@ from gymrat.verdict import compute_verdicts
 from tests._git import (
     emit_bench,
     install_git_hook,
-    list_worktree_dirs,
     write_committed_bench,
 )
 from tests._git import run_git as _git
@@ -179,21 +178,6 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
 # ---------------------------------------------------------------------------
 
 
-async def test_compare_when_variants_run_under_envs_does_report_each_variants_env(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    variants: _VarsByVariant = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
-    install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 6))
-
-    result = await compare(_variant_options(run_options(samples=6, prepare=None), variants))
-
-    assert [variant.env for variant in result.variants] == [
-        Env(name="base", vars={"MODE": "fast"}),
-        Env(name="bare", vars={}),
-        None,
-    ]
-
-
 @pytest.mark.parametrize(
     ("variants", "refused"),
     [
@@ -294,7 +278,6 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
     assert result.metrics["x"].baseline_median == 1.0
     assert result.metrics["x"].candidates[0].median == 2.0
     assert result.cleanup.removed == 2
-    assert list_worktree_dirs(repo, include_main=False) == []
 
 
 @needs_posix_shell

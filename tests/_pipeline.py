@@ -17,15 +17,13 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from gymrat import sampling, worktree_sweep
+from gymrat import sampling
 from gymrat.exec import ExecOptions, ExecResult
 from gymrat.exec import exec as run_exec
 from gymrat.sampling import RunOptions, SamplingOptions
-from gymrat.signals import install_termination_cleanup
 from gymrat.utils import warn_to_stderr
 from gymrat.worktree_sweep import CleanupResult
 from tests._exec_fixtures import expected_result
-from tests._process_helpers import fake_install
 
 CLEAN_RESULT = CleanupResult(removed=0, failures=(), prune_error=None)
 
@@ -36,7 +34,7 @@ QUANTIZED_GAP = f"{QUANTIZED_STEP_NS:g}ns"
 """:data:`QUANTIZED_STEP_NS` as the quantized-readings warning names it."""
 
 # A duration the warning would insert as the step, such as ``42ns`` or ``1.5 µs``.
-_STEP_VALUE = re.compile(r"\d(?:\.\d+)?\s*[nµm]?s\b")
+_STEP_VALUE = re.compile(r"\d+(?:\.\d+)?\s*[nµm]?s\b")
 
 
 def is_quantized_warning(text: str, name: str, gap: str | None) -> bool:
@@ -54,8 +52,8 @@ def is_quantized_warning(text: str, name: str, gap: str | None) -> bool:
     Returns:
         ``True`` when ``text`` opens on ``name`` and names exactly that step.
     """
-    names_step = _STEP_VALUE.search(text) is None if gap is None else gap in text
-    return text.startswith(f"warning: {name}:") and names_step
+    named_steps: list[str] = [] if gap is None else [gap]
+    return text.startswith(f"warning: {name}:") and _STEP_VALUE.findall(text) == named_steps
 
 
 def run_options(
@@ -146,9 +144,4 @@ def install_pipeline(
         )
 
     monkeypatch.setattr(sampling, "exec", create_autospec(run_exec, side_effect=run))
-    monkeypatch.setattr(
-        worktree_sweep,
-        "install_termination_cleanup",
-        create_autospec(install_termination_cleanup, side_effect=fake_install([])),
-    )
     return calls
