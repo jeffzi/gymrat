@@ -51,8 +51,11 @@ def begin_run(
     Args:
         flags: The command's flags; ``samples`` sizes the progress display.
         variant_count: How many variants the run measures.
-        command: The command name the reporter labels its output with.
-        variant_labels: The display label of each variant, in run order.
+        command: The command name the reporter labels its output with. ``None``
+            shows no header.
+        variant_labels: The display label of each variant, in run order, listed
+            after ``command`` in the live header; unused when ``command`` is
+            ``None``, and ``None`` lists no labels.
 
     Returns:
         A progress reporter writing to a stderr console in the render mode

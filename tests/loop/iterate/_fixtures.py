@@ -158,7 +158,7 @@ class CollectSamplesRecorder:
     async def __call__(
         self,
         adapter: object,
-        targets: Any,
+        variants: Any,
         options: SamplingOptions,
         abort: object,
     ) -> list[VariantSamples]:
@@ -166,22 +166,22 @@ class CollectSamplesRecorder:
 
         Args:
             adapter: The adapter the caller passed; ignored.
-            targets: The targets to sample; handed to the stub.
+            variants: The variants to sample; handed to the stub.
             options: The sampling options; recorded.
             abort: The caller's abort signal; ignored.
 
         Returns:
-            The stub's samples for the recorded targets.
+            The stub's samples for the recorded variants.
 
         Raises:
             AssertionError: No stub has been installed yet.
         """
-        target_list = list(targets)
+        variant_list = list(variants)
         self.calls.append(options)
         if self._answer is None:
             message = "collect_samples was called before a stub was installed"
             raise AssertionError(message)
-        return self._answer(target_list)
+        return self._answer(variant_list)
 
     @property
     def call_count(self) -> int:
@@ -234,12 +234,12 @@ def run_before_each_call(
 
     async def sample_after_before(
         adapter: object,
-        targets: Sequence[VariantContext],
+        variants: Sequence[VariantContext],
         options: SamplingOptions,
         abort: object,
     ) -> list[VariantSamples]:
         await before(options)
-        return await recorder(adapter, targets, options, abort)
+        return await recorder(adapter, variants, options, abort)
 
     monkeypatch.setattr(COLLECT_SAMPLES_TARGET, sample_after_before)
 
@@ -268,11 +268,11 @@ def report_a_pass_per_call(
 
 
 def _samples_by_dir(
-    targets: list[VariantContext], by_dir: dict[str, list[dict[str, float]]], stub: str
+    variants: list[VariantContext], by_dir: dict[str, list[dict[str, float]]], stub: str
 ) -> list[VariantSamples]:
-    """Answer each target with the rounds ``by_dir`` holds for its worktree directory."""
+    """Answer each variant with the rounds ``by_dir`` holds for its worktree directory."""
     collected: list[VariantSamples] = []
-    for ctx in targets:
+    for ctx in variants:
         try:
             samples = by_dir[ctx.dir]
         except KeyError as error:
@@ -292,8 +292,8 @@ def stub_samples(
     worktrees = iterate_session_header(root).worktrees
     by_dir = {worktrees.experiment: experiment, worktrees.baseline: baseline}
 
-    def answer(targets: list[VariantContext]) -> list[VariantSamples]:
-        return _samples_by_dir(targets, by_dir, "stub_samples")
+    def answer(variants: list[VariantContext]) -> list[VariantSamples]:
+        return _samples_by_dir(variants, by_dir, "stub_samples")
 
     mock._answer = answer
 
@@ -338,7 +338,7 @@ def stub_runs(
     worktrees = iterate_session_header(root).worktrees
     state = {"index": 0}
 
-    def answer(targets: list[VariantContext]) -> list[VariantSamples]:
+    def answer(variants: list[VariantContext]) -> list[VariantSamples]:
         index = state["index"]
         state["index"] = index + 1
         try:
@@ -349,7 +349,7 @@ def stub_runs(
         if isinstance(run, GymratError):
             raise run
         by_dir = {worktrees.experiment: run.experiment, worktrees.baseline: run.baseline}
-        return _samples_by_dir(targets, by_dir, "stub_runs")
+        return _samples_by_dir(variants, by_dir, "stub_runs")
 
     mock._answer = answer
 

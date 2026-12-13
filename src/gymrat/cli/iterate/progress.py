@@ -118,7 +118,7 @@ def render_row(
 def render_running_row(
     node: NodeState, spinner: Spinner, running_ms: float | None
 ) -> RenderableType:
-    """Render a running checklist row: verb, note, target, and live timer.
+    """Render a running checklist row: verb, note, variant, and live timer.
 
     Args:
         node: The row's state.
@@ -381,7 +381,6 @@ class IterateRenderer(LiveDisplayMixin):
 
     def _sync_pass_started(self, event: PassStarted) -> None:
         is_confirm = event.phase == "confirm"
-        completed = self._counters(is_confirm=is_confirm).eta.completed
 
         compact = self._compact_view
         if compact.bar is not None:
@@ -389,10 +388,8 @@ class IterateRenderer(LiveDisplayMixin):
                 compact.task_id = compact.bar.add_task(
                     self._state.nodes.passes.gerund, total=self._state.total, variant=event.label
                 )
-            elif is_confirm:
-                compact.bar.update(compact.task_id, variant=event.label)
             else:
-                compact.bar.update(compact.task_id, variant=event.label, completed=completed)
+                compact.bar.update(compact.task_id, variant=event.label)
             return
 
         view = self._confirm_view if is_confirm else self._pass_view

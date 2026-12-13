@@ -24,8 +24,7 @@ def parse_positional(positional: str, name: str) -> VariantSpec:
     """Parse the ``label=target`` syntax of a positional, splitting on the first ``=`` only.
 
     A target containing its own ``=`` survives intact — ``a=b=c`` parses to label
-    ``a``, target ``b=c``. An empty half is always a typo, so each raises its own
-    usage error rather than resolving to a silent default.
+    ``a``, target ``b=c``.
 
     Commands declare these positionals as plain text and call this before any
     work starts: typer labels a positional in the help by its annotated type,
@@ -41,7 +40,8 @@ def parse_positional(positional: str, name: str) -> VariantSpec:
         The parsed label and target.
 
     Raises:
-        typer.BadParameter: When the label or target half is empty.
+        typer.BadParameter: When the label or target half is empty, which is
+            always a typo.
     """
     head, sep, tail = positional.partition("=")
     label: str | None = head if sep else None
@@ -151,9 +151,9 @@ BenchOption = Annotated[str | None, typer.Option("--bench", "-b", help="bench co
 """--bench/-b: the bench command; None defers to config."""
 PrepareOption = Annotated[
     str | None,
-    typer.Option("--prepare", "-p", help="preparation script to run before each revision"),
+    typer.Option("--prepare", "-p", help="preparation script to run once per variant"),
 ]
-"""--prepare/-p: preparation script to run before each revision; None defers to config."""
+"""--prepare/-p: preparation script to run once per variant; None defers to config."""
 AdapterOption = Annotated[
     str | None, typer.Option("--adapter", "-a", help="adapter type for parsing benchmark output")
 ]

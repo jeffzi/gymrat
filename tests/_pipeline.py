@@ -64,7 +64,6 @@ def run_options(
     bench: str = "run",
     prepare: str | None = "prep",
     timeout_seconds: float = 1.0,
-    adapter: str = "metric-lines",
 ) -> RunOptions:
     """Build run options; the defaults suit a stubbed pipeline.
 
@@ -73,7 +72,6 @@ def run_options(
         bench: The command run once per target per round.
         prepare: The command run once per target before sampling, or ``None``.
         timeout_seconds: The per-command wall-clock budget.
-        adapter: The name of the adapter that parses the bench output.
 
     Returns:
         The run options.
@@ -87,7 +85,7 @@ def run_options(
             on_progress=None,
             warn=warn_to_stderr,
         ),
-        adapter=adapter,
+        adapter="metric-lines",
         config_metrics=None,
         config_kinds=None,
     )
@@ -109,7 +107,7 @@ def script_run_options(*, samples: int, prepare: str | None = None) -> RunOption
 def install_pipeline(
     monkeypatch: pytest.MonkeyPatch,
     root: Path,
-    rounds: Mapping[str, Sequence[dict[str, float] | str]],
+    rounds: Mapping[str, Sequence[dict[str, float]]],
 ) -> list[tuple[str, ExecOptions]]:
     """Bench in-place directory targets whose bench run reports canned metrics.
 
@@ -124,8 +122,7 @@ def install_pipeline(
         monkeypatch: The fixture the stand-ins and working directory go through.
         root: The directory the target directories are created under.
         rounds: Each target's rounds, keyed by the target name the options name.
-            A round given as metrics is printed as metric lines; a round given
-            as text is printed as it stands.
+            Each round is printed as metric lines.
 
     Returns:
         Each command run so far with its options, in run order; it grows as the
@@ -144,8 +141,6 @@ def install_pipeline(
         target = Path(options.cwd).name
         reported = rounds[target][benched[target]]
         benched[target] += 1
-        if isinstance(reported, str):
-            return expected_result(reported)
         return expected_result(
             "".join(f"METRIC {key}={value}\n" for key, value in reported.items())
         )

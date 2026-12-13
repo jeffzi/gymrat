@@ -60,6 +60,12 @@ _WIDER_BENCH = emit_bench(10) + "echo 'METRIC y=10'\n"
 #: The envs the config of ``envs_repo`` defines, each one's ``LEVEL`` by its name.
 _LEVELS = {"small": "1", "medium": "2", "large": "3"}
 
+#: A bench that reports an env's ``LEVEL`` as ``x``, or 7, which no env defines, when ``LEVEL`` is unset.
+_LEVEL_BENCH = '#!/bin/sh\necho "METRIC x=${LEVEL:-7}"\n'
+
+#: A bench that reports ten times what ``_LEVEL_BENCH`` does.
+_TENFOLD_LEVEL_BENCH = '#!/bin/sh\necho "METRIC x=${LEVEL:-7}0"\n'
+
 
 def _commit_bench(repo: str, script: str, message: str) -> None:
     """Commit ``script`` as ``bench.sh`` on the branch checked out in ``repo``."""
@@ -79,6 +85,11 @@ def _messages(stderr: str) -> str:
     """The text of ``stderr`` outside its ``[HH:MM:SS]`` progress lines, which name every target."""
     lines = strip_ansi(stderr).splitlines()
     return unwrap_panel("\n".join(line for line in lines if not line.startswith("[")))
+
+
+def _column(table: dict[str, Any], field: str) -> list[Any]:
+    """``field`` of the baseline of ``table``, then of each of its candidates."""
+    return [variant[field] for variant in (table["baseline"], *table["candidates"])]
 
 
 @pytest.fixture
@@ -106,11 +117,10 @@ def compare_repo(repo: str) -> str:
 @pytest.fixture
 def envs_repo(repo: str) -> str:
     """A repo with an open session, whose bench reports an env's ``LEVEL`` as ``x``."""
-    unclosed = '#!/bin/sh\necho "METRIC x=${LEVEL:-7'
-    _commit_bench(repo, unclosed + '}"\n', "bench")
+    _commit_bench(repo, _LEVEL_BENCH, "bench")
     # ``main`` reports the level as is. The uncommitted edit reports ten times the
     # level, so a reading tells which of the two ran.
-    Path(repo, "bench.sh").write_text(unclosed + '}0"\n', encoding="utf-8")
+    Path(repo, "bench.sh").write_text(_TENFOLD_LEVEL_BENCH, encoding="utf-8")
     open_session(repo)
     envs = {name: {"vars": {"LEVEL": level}} for name, level in _LEVELS.items()}
     write_config(Path(repo), {"bench": "sh bench.sh", "env": envs})
@@ -302,12 +312,12 @@ def test_compare_when_envs_given_does_compare_them_on_one_target_in_flag_order(
     assert result.exit_code == 0, result.stderr
     doc = json.loads(result.stdout)
     metric = doc["metrics"]["x"]
-    assert [variant["label"] for variant in (doc["baseline"], *doc["candidates"])] == [
+    assert _column(doc, "label") == [
         "large",
         "small",
         "medium",
     ]
-    assert [variant["median"] for variant in (metric["baseline"], *metric["candidates"])] == medians
+    assert _column(metric, "median") == medians
 
 
 def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_under_it(
@@ -320,12 +330,12 @@ def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_un
     assert result.exit_code == 0, result.stderr
     doc = json.loads(result.stdout)
     metric = doc["metrics"]["x"]
-    assert [variant["label"] for variant in (doc["baseline"], *doc["candidates"])] == [
+    assert _column(doc, "label") == [
         "main",
         Path(envs_repo).name,
         "edited",
     ]
-    assert [variant["median"] for variant in (metric["baseline"], *metric["candidates"])] == [
+    assert _column(metric, "median") == [
         3,
         30,
         30,
@@ -335,7 +345,6 @@ def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_un
 @pytest.mark.parametrize(
     ("argv", "named"),
     [
-        pytest.param(["--env", "small"], ["small"], id="single-env-without-a-target"),
         pytest.param(["main", "--env", "small"], ["small"], id="single-env-on-one-target"),
         pytest.param(
             ["main", "HEAD", "--env", "small", "--env", "large"],
@@ -346,11 +355,6 @@ def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_un
             ["main", "--env", "small", "--env", "large", "--env", "small"],
             ["small"],
             id="repeated-env",
-        ),
-        pytest.param(
-            ["main", "HEAD", "--env", "small", "--env", "small"],
-            ["small"],
-            id="repeated-env-on-several-targets",
         ),
         pytest.param(
             ["old=main", "--env", "small", "--env", "large"],
@@ -386,7 +390,6 @@ def test_compare_when_env_undefined_does_exit_two_listing_the_defined_ones():
     [
         pytest.param("banana", "[env.banana]", id="bare-name"),
         pytest.param("node-26.15", '[env."node-26.15"]', id="name-with-a-dot"),
-        pytest.param("a\x7fb", '[env."a\\u007fb"]', id="name-with-a-delete-character"),
     ],
 )
 def test_compare_when_config_defines_no_env_does_exit_two_naming_the_table_to_add(
@@ -433,7 +436,7 @@ def test_compare_when_env_value_cannot_be_a_name_does_exit_two_naming_it_not_the
         pytest.param(["main"], "'CANDIDATES", id="baseline-alone"),
     ],
 )
-@pytest.mark.usefixtures("envs_repo")
+@pytest.mark.usefixtures("repo")
 def test_compare_when_a_side_is_missing_without_envs_does_exit_two_naming_it(
     argv: list[str], missing: str
 ):

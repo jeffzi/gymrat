@@ -49,6 +49,11 @@ class _PassEvent:
     at_ms: float
     phase: Literal["measure", "confirm"] = "measure"
 
+    @property
+    def total_passes(self) -> int:
+        """Passes the schedule runs across all variants and rounds."""
+        return self.total_rounds * self.variant_count
+
 
 @dataclass(frozen=True, slots=True)
 class PassStarted(_PassEvent):

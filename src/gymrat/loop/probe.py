@@ -153,6 +153,8 @@ async def probe_session(
             or the experiment worktree cannot be resolved.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
+        AdapterError: When a bench run's output yields no usable metric or an
+            unacceptable metric name.
     """
     required = require_open_session(root, "probing")
     names = tuple(options.names)

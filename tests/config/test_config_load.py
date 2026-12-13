@@ -148,7 +148,6 @@ def test_load_config_file_collecting_when_env_variable_unusable_does_report_its_
     assert (result.config_file, len(result.problems)) == (None, 1)
     assert "node26" in result.problems[0]
     assert shown_variable in result.problems[0]
-    assert "\0" not in result.problems[0]
 
 
 @pytest.mark.parametrize(

@@ -108,6 +108,10 @@ class VariantSpec:
         return self.label or self.target
 
 
+type VariantRole = Literal["baseline", "candidate"]
+"""The side of a comparison a variant stands on."""
+
+
 @dataclass(frozen=True, slots=True)
 class VariantContext:
     """A variant whose target is resolved, with where and how it is run.
@@ -125,7 +129,7 @@ class VariantContext:
     target: Target
     dir: str
     label: str
-    role: Literal["baseline", "candidate"] | None = None
+    role: VariantRole | None = None
     env: Env | None = None
 
 
@@ -333,21 +337,21 @@ async def collect_samples(
     run_orders = _williams_order(len(variants))
     for round_number in range(1, options.samples + 1):
         for index in run_orders[(round_number - 1) % len(run_orders)]:
-            variant = collected[index]
-            emit_pass(PassStarted, round_number, variant.ctx)
+            collecting = collected[index]
+            emit_pass(PassStarted, round_number, collecting.ctx)
             result = await _run_command(
-                "bench", round_number, options.bench, variant.ctx, timeout_ms, abort
+                "bench", round_number, options.bench, collecting.ctx, timeout_ms, abort
             )
-            stdout = _require_whole_stdout(round_number, options.bench, variant.ctx, result)
-            emit_pass(PassFinished, round_number, variant.ctx)
+            stdout = _require_whole_stdout(round_number, options.bench, collecting.ctx, result)
+            emit_pass(PassFinished, round_number, collecting.ctx)
             parsed = adapter.parse(stdout, options.warn)
-            variant.samples.append(parsed.metrics)
-            raise_steps(variant.steps, parsed.steps)
+            collecting.samples.append(parsed.metrics)
+            raise_steps(collecting.steps, parsed.steps)
             versions[index].update(dict.fromkeys(parsed.versions))
 
     return [
-        replace(variant, versions=tuple(seen))
-        for variant, seen in zip(collected, versions, strict=True)
+        replace(collecting, versions=tuple(seen))
+        for collecting, seen in zip(collected, versions, strict=True)
     ]
 
 
@@ -627,7 +631,7 @@ def to_context(
     target: Target,
     repo_dir: str,
     worktrees: list[WorktreeInfo],
-    role: Literal["baseline", "candidate"] | None = None,
+    role: VariantRole | None = None,
 ) -> VariantContext:
     """Pair a variant's resolved target with the directory it runs in and its display label.
 

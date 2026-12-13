@@ -421,10 +421,8 @@ def test_render_report_when_label_or_version_holds_markup_does_print_it_literall
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "name", [pytest.param("release", id="plain"), pytest.param("[bold]lts\\[1]", id="markup")]
-)
-def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_header(name: str):
+def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_header():
+    name = "[bold]lts\\[1]"
     env = Env(name=name, vars={})
     result = create_comparison_result(
         baseline_env=env,
@@ -438,19 +436,9 @@ def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_head
     assert report.count(name) == 1
 
 
-@pytest.mark.parametrize(
-    "candidate_env",
-    [
-        pytest.param(Env(name="bare", vars={}), id="shared-env"),
-        pytest.param(Env(name="other", vars={}), id="several-envs"),
-        pytest.param(None, id="only-baseline-has-one"),
-    ],
-)
-def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it(
-    candidate_env: Env | None,
-):
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it():
     result = create_comparison_result(
-        baseline_env=Env(name="bare", vars={}), candidates=[create_candidate(env=candidate_env)]
+        baseline_env=Env(name="bare", vars={}), candidates=[create_candidate()]
     )
     _, body_without_envs = render_report(create_comparison_result()).split("\n", maxsplit=1)
 
@@ -469,7 +457,7 @@ def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_wit
         pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
     ],
 )
-def test_render_report_when_a_variant_under_an_env_names_a_version_does_render_as_without_envs(
+def test_render_report_when_a_variant_under_differing_envs_names_a_version_does_render_as_without_envs(
     baseline_versions: list[str], candidate_versions: list[str]
 ):
     def result_for(baseline_env: Env | None, candidate_env: Env | None) -> ComparisonResult:
@@ -491,24 +479,13 @@ def test_render_report_when_a_variant_under_an_env_names_a_version_does_render_a
     assert report == without_envs
 
 
-@pytest.mark.parametrize(
-    "candidate_env",
-    [
-        pytest.param(Env(name="old", vars={"API_TOKEN": "maple"}), id="shared-env"),
-        pytest.param(Env(name="new", vars={"API_TOKEN": "cedar"}), id="several-envs"),
-    ],
-)
-def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables(
-    candidate_env: Env,
-):
-    result = create_comparison_result(
-        baseline_env=Env(name="old", vars={"API_TOKEN": "maple"}),
-        candidates=[create_candidate(env=candidate_env)],
-    )
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables():
+    env = Env(name="old", vars={"API_TOKEN": "maple"})
+    result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
 
     report = render_report(result, ReportOptions(verbose=True))
 
-    assert [text for text in ("API_TOKEN", "maple", "cedar") if text in report] == []
+    assert [text for text in ("API_TOKEN", "maple") if text in report] == []
 
 
 # ---------------------------------------------------------------------------

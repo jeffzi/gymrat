@@ -244,8 +244,8 @@ def _fitted_step(gaps: list[float], min_step: float, tolerance: float) -> float 
     return step if fits and step > min_step else None
 
 
-def _quantized_readings_warning(name: str, per_target: list[list[float]]) -> str | None:
-    pooled = sorted(value for values in per_target for value in values)
+def _quantized_readings_warning(name: str, per_variant: list[list[float]]) -> str | None:
+    pooled = sorted(value for values in per_variant for value in values)
     middle = median(pooled)
     tolerance = abs(middle) * _SAME_VALUE_FRACTION
     min_step = abs(middle) * _QUANTIZED_GAP_FRACTION
@@ -264,7 +264,7 @@ def _quantized_readings_warning(name: str, per_target: list[list[float]]) -> str
 
     repeats = any(
         later - earlier <= tolerance
-        for values in per_target
+        for values in per_variant
         for earlier, later in itertools.pairwise(sorted(values))
     )
     if not repeats:

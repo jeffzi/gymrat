@@ -275,10 +275,24 @@ class EnvEntry:
     )
 
 
+def can_name_env(name: str) -> bool:
+    """Tell whether ``--env`` could select an env called ``name``.
+
+    ``--env`` refuses a value with ``=`` as an assignment, so it could never select
+    such a name. A blank name or one holding a line break cannot be given either.
+
+    Args:
+        name: The candidate env name.
+
+    Returns:
+        ``True`` when the name is not blank and holds neither ``=`` nor a line terminator.
+    """
+    return not (is_blank(name) or "=" in name or LINE_TERMINATORS.search(name))
+
+
 def _reject_unusable_env_names(envs: dict[str, EnvEntry]) -> dict[str, EnvEntry]:
     for name in envs:
-        # ``--env`` refuses a value with ``=`` as an assignment, so it could never select this env.
-        if is_blank(name) or "=" in name:
+        if not can_name_env(name):
             msg = f'env name {json.dumps(name)} must not be blank or contain "="'
             raise ValueError(msg)
     return envs

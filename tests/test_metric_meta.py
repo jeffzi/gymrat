@@ -120,7 +120,7 @@ def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_s
 # ---------------------------------------------------------------------------
 
 
-def _targets(
+def _variant_samples(
     sample_sets: list[list[dict[str, float]]], step_sets: list[dict[str, float]] | None = None
 ) -> list[VariantSamples]:
     steps = step_sets if step_sets is not None else [{} for _ in sample_sets]
@@ -128,9 +128,9 @@ def _targets(
         VariantSamples(
             ctx=VariantContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
             samples=samples,
-            steps=target_steps,
+            steps=variant_steps,
         )
-        for samples, target_steps in zip(sample_sets, steps, strict=True)
+        for samples, variant_steps in zip(sample_sets, steps, strict=True)
     ]
 
 
@@ -138,7 +138,7 @@ def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_rais
     sample_sets = [[{}, {}], [{}, {}]]
 
     with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(_targets(sample_sets), None, None)
+        resolve_metric_meta_from_samples(_variant_samples(sample_sets), None, None)
 
 
 _RESPONSE_TIME = f"response{TIME_SUFFIX}"
@@ -180,7 +180,7 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
     expected: dict[str, ResolvedMetricMeta],
 ):
     result = resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         config_metrics,
         config_kinds,
     )
@@ -212,7 +212,9 @@ def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_betwe
 ):
     sample_sets = [[{_HEAP_METRIC: 1.0}] for _ in step_sets]
 
-    result = resolve_metric_meta_from_samples(_targets(sample_sets, step_sets), None, config_kinds)
+    result = resolve_metric_meta_from_samples(
+        _variant_samples(sample_sets, step_sets), None, config_kinds
+    )
 
     assert result[_HEAP_METRIC].resolution == expected
 
@@ -268,7 +270,7 @@ def test_resolve_metric_meta_from_samples_when_time_readings_look_quantized_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         None,
         None,
         warn=warnings.append,
@@ -292,7 +294,7 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         config_metrics,
         None,
         warn=warnings.append,
@@ -326,7 +328,7 @@ def test_resolve_metric_meta_from_samples_when_readings_not_quantized_does_not_w
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         None,
         None,
         warn=warnings.append,

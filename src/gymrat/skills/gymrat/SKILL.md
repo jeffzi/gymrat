@@ -24,8 +24,9 @@ Every command runs from the repository root. Never `cd` into a worktree. Reach a
 `bench` must be resolvable — from `gymrat.toml` or `--bench`. `gymrat.toml` is where `checks`,
 `filter`, `primary`, `runbook`, `stop`, and `hooks` live. `adapter` defaults to `metric-lines`;
 `samples` defaults to `12`, and `start`, `iterate` and `compare` refuse an odd count before any
-bench or hook runs; a `compare` with more candidates needs a multiple of its cycle (6 for three
-variants). Without `checks`, `keep` commits with the gate off and only warns.
+bench or hook runs; a `compare` of three or more variants (the baseline plus each candidate) needs a
+multiple of its cycle (6 for three variants). Without `checks`, `keep` commits with the gate off and
+only warns.
 
 Load the per-repo runbook before your first edit. `gymrat start` prints the path. No runbook line
 → ask which metrics gate and what to optimize.

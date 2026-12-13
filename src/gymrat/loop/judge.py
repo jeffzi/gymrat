@@ -20,7 +20,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from gymrat import utils
 from gymrat.adapters.registry import get_adapter
@@ -44,7 +44,13 @@ from gymrat.report.loop import (
     MetricPrimary,
 )
 from gymrat.report.types import MeasuredVariant
-from gymrat.sampling import RunOptions, VariantContext, VariantSamples, collect_samples
+from gymrat.sampling import (
+    RunOptions,
+    VariantContext,
+    VariantRole,
+    VariantSamples,
+    collect_samples,
+)
 from gymrat.session.records import PairedSamples, SessionRecord
 from gymrat.targets import InPlaceTarget
 from gymrat.utils import finite_or_none
@@ -67,6 +73,9 @@ if TYPE_CHECKING:
 
 EXPERIMENT_INDEX = 0
 """The candidate an iteration measures: the experiment, judged against the baseline."""
+
+BASELINE_LABEL = "baseline"
+"""The label the baseline worktree's variant carries in progress and reports."""
 
 EXPERIMENT_LABEL = "experiment"
 """The label the experiment worktree's variant carries in progress and reports."""
@@ -269,8 +278,8 @@ async def _measure(
     worktrees = ctx.session.worktrees
     options = ctx.options
     contexts: list[VariantContext] = [
-        _worktree_context(worktrees.baseline, "baseline", "baseline"),
-        _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, "candidate"),
+        _worktree_context(worktrees.baseline, BASELINE_LABEL, role="baseline"),
+        _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, role="candidate"),
     ]
     sampling_options = RunOptions.from_config(
         ctx.config, bench=bench, on_progress=options.on_progress, warn=options.warn
@@ -280,9 +289,7 @@ async def _measure(
     return baseline, experiment
 
 
-def _worktree_context(
-    directory: str, label: str, role: Literal["baseline", "candidate"]
-) -> VariantContext:
+def _worktree_context(directory: str, label: str, role: VariantRole) -> VariantContext:
     """A session worktree, benched where it sits: it is checked out for the whole session."""
     return VariantContext(
         target=InPlaceTarget(dir=directory), dir=directory, label=label, role=role

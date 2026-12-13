@@ -143,7 +143,7 @@ def _only_cell(row: ComparisonRow) -> CandidateCell:
 
 
 def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
-    """Render a two-revision comparison table (one baseline vs. one candidate).
+    """Render a two-variant comparison table (one baseline vs. one candidate).
 
     Args:
         result: The comparison to draw; its first candidate is the one shown.

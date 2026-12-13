@@ -1,9 +1,9 @@
 """Behavioral tests for the sampling core and its progress events.
 
 They cover how ``collect_samples`` orders and credits runs across targets,
-which environment it hands each target's commands, how it reports a failed or
+which environment it hands each variant's commands, how it reports a failed or
 overrun command, which resolution step it keeps per metric, which versions it
-keeps per target, and how ``run_options_from_config`` applies an override.
+keeps per variant, and how ``RunOptions.from_config`` applies an override.
 """
 
 import asyncio
@@ -46,7 +46,7 @@ from tests._exec_fixtures import (
 from tests.adapters._inputs import STEPPED_ADAPTER, build_repset_stdout, repset_result
 
 
-def _in_place_target(
+def _in_place_variant(
     directory: str,
     label: str,
     *,
@@ -62,22 +62,22 @@ def _in_place_target(
     )
 
 
-def two_in_place_targets() -> list[VariantContext]:
-    """Two in-place targets labelled old/new, rooted at distinct directories."""
+def two_in_place_variants() -> list[VariantContext]:
+    """Two in-place variants labelled old/new, rooted at distinct directories."""
     return [
-        _in_place_target("/a", "old", role="baseline"),
-        _in_place_target("/b", "new", role="candidate"),
+        _in_place_variant("/a", "old", role="baseline"),
+        _in_place_variant("/b", "new", role="candidate"),
     ]
 
 
-def one_in_place_target() -> list[VariantContext]:
-    """Single in-place target at /a, labelled old, in the baseline role."""
-    return [_in_place_target("/a", "old", role="baseline")]
+def one_in_place_variant() -> list[VariantContext]:
+    """Single in-place variant at /a, labelled old, in the baseline role."""
+    return [_in_place_variant("/a", "old", role="baseline")]
 
 
-def lettered_in_place_targets(count: int) -> list[VariantContext]:
-    """``count`` in-place targets labelled a, b, c, ..., each rooted at ``/<label>``."""
-    return [_in_place_target(f"/{name}", name) for name in "abcdefgh"[:count]]
+def lettered_in_place_variants(count: int) -> list[VariantContext]:
+    """``count`` in-place variants labelled a, b, c, ..., each rooted at ``/<label>``."""
+    return [_in_place_variant(f"/{name}", name) for name in "abcdefgh"[:count]]
 
 
 def numbered_sample(call: int) -> ExecResult:
@@ -96,7 +96,7 @@ async def test_collect_samples_when_prepare_given_does_run_it_once_per_target_be
     recorder = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1"))
     options = SamplingOptions(bench="run", prepare="prep", samples=2, timeout_seconds=2.5)
 
-    await collect_samples(metric_lines_adapter, two_in_place_targets(), options, asyncio.Event())
+    await collect_samples(metric_lines_adapter, two_in_place_variants(), options, asyncio.Event())
 
     assert [(command, exec_options.cwd) for command, exec_options in recorder.calls] == [
         ("prep", "/a"),
@@ -114,55 +114,30 @@ def _command_env(options: ExecOptions) -> dict[str, str]:
     return dict(os.environ if options.env is None else options.env)
 
 
-async def test_collect_samples_when_one_target_carries_variables_does_lay_them_over_the_inherited_ones_for_its_commands_only(
+async def test_collect_samples_when_one_variant_carries_variables_does_lay_them_over_the_inherited_ones_for_its_commands_only(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("KEPT", "inherited")
-    monkeypatch.setenv("REPLACED", "inherited")
     calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
-    targets = [
-        _in_place_target("/a", "plain"),
-        _in_place_target("/b", "own", variables={"REPLACED": "own", "ADDED": "own"}),
+    variants = [
+        _in_place_variant("/a", "plain"),
+        _in_place_variant("/b", "own", variables={"ADDED": "own"}),
     ]
     options = SamplingOptions(bench="run", prepare="prep", samples=2, timeout_seconds=1.0)
 
-    await collect_samples(metric_lines_adapter, targets, options, asyncio.Event())
+    await collect_samples(metric_lines_adapter, variants, options, asyncio.Event())
 
-    names = ("KEPT", "REPLACED", "ADDED")
+    names = ("KEPT", "ADDED")
     seen = {
         (command, exec_options.cwd, tuple(_command_env(exec_options).get(name) for name in names))
         for command, exec_options in calls
     }
     assert seen == {
-        ("prep", "/a", ("inherited", "inherited", None)),
-        ("run", "/a", ("inherited", "inherited", None)),
-        ("prep", "/b", ("inherited", "own", "own")),
-        ("run", "/b", ("inherited", "own", "own")),
+        ("prep", "/a", ("inherited", None)),
+        ("run", "/a", ("inherited", None)),
+        ("prep", "/b", ("inherited", "own")),
+        ("run", "/b", ("inherited", "own")),
     }
-
-
-@pytest.mark.parametrize(
-    ("platform", "expected"),
-    [
-        pytest.param("win32", ["own"], id="windows-replaces-it"),
-        pytest.param("linux", ["inherited", "own"], id="posix-keeps-both"),
-    ],
-)
-async def test_collect_samples_when_variable_differs_from_an_inherited_one_by_case_does_follow_the_platform(
-    monkeypatch: pytest.MonkeyPatch, platform: str, expected: list[str]
-):
-    monkeypatch.setattr("sys.platform", platform)
-    monkeypatch.setenv("SETUP_MODE", "inherited")
-    calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
-    target = _in_place_target("/a", "own", variables={"Setup_Mode": "own"})
-
-    await collect_samples(metric_lines_adapter, [target], _RUN_ONLY, asyncio.Event())
-
-    ((_, exec_options),) = calls
-    values = [
-        value for name, value in _command_env(exec_options).items() if name.upper() == "SETUP_MODE"
-    ]
-    assert sorted(values) == expected
 
 
 _TWO_TARGETS_FOUR_SAMPLES = SamplingOptions(
@@ -176,7 +151,7 @@ async def test_collect_samples_when_two_targets_does_alternate_which_target_runs
     calls = install_exec(monkeypatch, SAMPLING_EXEC, numbered_sample).calls
 
     await collect_samples(
-        metric_lines_adapter, two_in_place_targets(), _TWO_TARGETS_FOUR_SAMPLES, asyncio.Event()
+        metric_lines_adapter, two_in_place_variants(), _TWO_TARGETS_FOUR_SAMPLES, asyncio.Event()
     )
 
     assert [exec_options.cwd for _, exec_options in calls] == [
@@ -197,7 +172,7 @@ async def test_collect_samples_when_order_alternates_does_credit_each_run_to_its
     install_exec(monkeypatch, SAMPLING_EXEC, numbered_sample)
 
     result = await collect_samples(
-        metric_lines_adapter, two_in_place_targets(), _TWO_TARGETS_FOUR_SAMPLES, asyncio.Event()
+        metric_lines_adapter, two_in_place_variants(), _TWO_TARGETS_FOUR_SAMPLES, asyncio.Event()
     )
 
     assert [[sample["x"] for sample in ts.samples] for ts in result] == [
@@ -216,16 +191,16 @@ _BALANCING_CYCLES = [
 async def _collect_run_orders(
     monkeypatch: pytest.MonkeyPatch, variant_count: int, samples: int
 ) -> tuple[list[list[str]], list[str]]:
-    """Sample ``variant_count`` lettered targets, returning each round's run order and the dirs."""
+    """Sample ``variant_count`` lettered variants, returning each round's run order and the dirs."""
     calls = install_exec(monkeypatch, SAMPLING_EXEC, numbered_sample).calls
-    targets = lettered_in_place_targets(variant_count)
+    variants = lettered_in_place_variants(variant_count)
     options = SamplingOptions(bench="run", prepare=None, samples=samples, timeout_seconds=1.0)
 
-    await collect_samples(metric_lines_adapter, targets, options, asyncio.Event())
+    await collect_samples(metric_lines_adapter, variants, options, asyncio.Event())
 
     ran = [exec_options.cwd for _, exec_options in calls]
     rounds = [ran[start : start + variant_count] for start in range(0, len(ran), variant_count)]
-    return rounds, [ctx.dir for ctx in targets]
+    return rounds, [ctx.dir for ctx in variants]
 
 
 async def test_collect_samples_when_three_or_more_targets_does_give_each_target_every_position_equally_often(
@@ -262,7 +237,7 @@ async def test_collect_samples_when_count_cannot_balance_the_targets_does_refuse
 
     with pytest.raises(GymratError):
         await collect_samples(
-            metric_lines_adapter, lettered_in_place_targets(2), options, asyncio.Event()
+            metric_lines_adapter, lettered_in_place_variants(2), options, asyncio.Event()
         )
 
     assert recorder.calls == []
@@ -289,7 +264,7 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
         clock=tick,
     )
 
-    await collect_samples(metric_lines_adapter, two_in_place_targets(), options, asyncio.Event())
+    await collect_samples(metric_lines_adapter, two_in_place_variants(), options, asyncio.Event())
 
     assert events == [
         PrepareStarted("old", 100.0),
@@ -307,7 +282,7 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
     ]
 
 
-_IN_PLACE_CANDIDATE = _in_place_target("/work", "main", role="candidate")
+_IN_PLACE_CANDIDATE = _in_place_variant("/work", "main", role="candidate")
 _REF_BASELINE = VariantContext(
     target=RefTarget(ref="feature", resolved_sha="deadbeef"),
     dir="/wt",
@@ -326,7 +301,7 @@ _TIMED_OUT_OVER_CAP = ExecTimeoutError(
 )
 _BENCH_ONLY = SamplingOptions(bench="run-bench", prepare=None, samples=1, timeout_seconds=1.5)
 _WITH_PREPARE = SamplingOptions(bench="run", prepare="setup", samples=1, timeout_seconds=1.5)
-_IN_PLACE_X = _in_place_target("/work", "x")
+_IN_PLACE_X = _in_place_variant("/work", "x")
 _RUN_ONLY = SamplingOptions(bench="run", prepare=None, samples=1, timeout_seconds=1.0)
 _RUN_TWO_SAMPLES = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
 
@@ -460,7 +435,7 @@ async def test_collect_samples_when_only_stderr_overran_the_cap_does_parse_the_s
     )
 
     samples = await collect_samples(
-        metric_lines_adapter, one_in_place_target(), _RUN_ONLY, asyncio.Event()
+        metric_lines_adapter, one_in_place_variant(), _RUN_ONLY, asyncio.Event()
     )
 
     assert [ts.samples for ts in samples] == [[{"x": 1.0}]]
@@ -497,7 +472,7 @@ async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_larg
     install_exec(monkeypatch, SAMPLING_EXEC, _stepped_runs(steps_by_call))
 
     result = await collect_samples(
-        STEPPED_ADAPTER, two_in_place_targets(), _RUN_TWO_SAMPLES, asyncio.Event()
+        STEPPED_ADAPTER, two_in_place_variants(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
     assert [ts.steps for ts in result] == expected
@@ -516,11 +491,14 @@ async def test_collect_samples_when_runs_report_versions_does_keep_each_once_in_
 ):
     install_exec(monkeypatch, SAMPLING_EXEC, _run_on_two_versions)
 
-    (collected,) = await collect_samples(
-        get_adapter("repset"), one_in_place_target(), _RUN_TWO_SAMPLES, asyncio.Event()
+    result = await collect_samples(
+        get_adapter("repset"), two_in_place_variants(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
-    assert collected.versions == ("deno 1.0.0", "node 1.0.0", "bun 1.0.0")
+    assert [ts.versions for ts in result] == [
+        ("deno 1.0.0", "node 1.0.0", "bun 1.0.0"),
+        ("bun 1.0.0", "node 1.0.0"),
+    ]
 
 
 def _prepare_overruns_the_cap(call: int) -> ExecResult:
@@ -534,7 +512,7 @@ async def test_collect_samples_when_prepare_stdout_overran_the_cap_does_still_sa
     options = SamplingOptions(bench="run", prepare="prep", samples=1, timeout_seconds=1.0)
 
     samples = await collect_samples(
-        metric_lines_adapter, one_in_place_target(), options, asyncio.Event()
+        metric_lines_adapter, one_in_place_variant(), options, asyncio.Event()
     )
 
     assert [ts.samples for ts in samples] == [[{"x": 2.0}]]

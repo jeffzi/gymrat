@@ -43,7 +43,7 @@ from gymrat.cli.options import (
 )
 from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
-from gymrat.config import config_trace_args, resolve_config
+from gymrat.config import can_name_env, config_trace_args, resolve_config
 from gymrat.errors import GATE_EXIT_CODE, GymratError
 from gymrat.report.json_doc import render_json
 from gymrat.report.tally import count_verdicts, each_candidate_verdict
@@ -56,7 +56,7 @@ from gymrat.report.types import (
     ReportOptions,
 )
 from gymrat.sampling import Env, RunOptions, VariantSpec
-from gymrat.utils import LINE_TERMINATORS, is_blank, toml_basic_string, warn_to_stderr
+from gymrat.utils import toml_basic_string, warn_to_stderr
 
 _TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -139,7 +139,7 @@ def _target_variants(baseline: str | None, candidates: list[str]) -> list[Varian
 def _refuse_bad_env_names(envs: tuple[str, ...]) -> None:
     """Refuse an ``--env`` value that cannot name an env, or a name given twice."""
     for index, name in enumerate(envs):
-        if is_blank(name) or "=" in name or LINE_TERMINATORS.search(name):
+        if not can_name_env(name):
             message = (
                 f"{json.dumps(name)} cannot name an env; "
                 "--env takes the name of an [env.<name>] table in the config."
@@ -166,20 +166,20 @@ def _parse_variants(
 ) -> list[VariantSpec]:
     """Parse the variants to compare, the baseline first; their envs wait for the config."""
     _refuse_bad_env_names(envs)
-    if len(envs) > 1 and candidates:
-        named = ", ".join(f"'{name}'" for name in envs)
-        message = (
-            f"several targets run under one env, not {named}; run the comparison once per env."
-        )
-        raise typer.BadParameter(message, param_hint=["--env"])
-    if len(envs) == 1 and not candidates:
+    if len(envs) > 1:
+        if candidates:
+            named = ", ".join(f"'{name}'" for name in envs)
+            message = (
+                f"several targets run under one env, not {named}; run the comparison once per env."
+            )
+            raise typer.BadParameter(message, param_hint=["--env"])
+        return _env_variants(baseline, envs)
+    if envs and not candidates:
         message = (
             f"'{envs[0]}' has nothing to be compared with; "
             "name at least two targets, or pass --env at least twice."
         )
         raise typer.BadParameter(message, param_hint=["--env"])
-    if len(envs) > 1:
-        return _env_variants(baseline, envs)
     return _target_variants(baseline, candidates)
 
 

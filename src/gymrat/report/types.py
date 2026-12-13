@@ -70,8 +70,6 @@ type MetricComparisons = dict[str, MetricComparison]
 class MeasuredVariant:
     """What identifies one variant of a comparison, the baseline or a candidate.
 
-    No field has a default, so code that builds one states each one.
-
     Attributes:
         label: The variant's display label.
         env: The env the variant's commands ran under, or ``None`` when they ran

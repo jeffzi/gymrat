@@ -144,7 +144,7 @@ class ProgressState:
 
 
 def _pass_started(state: ProgressState, event: PassStarted) -> ProgressState:
-    total = state.total or event.total_rounds * event.variant_count
+    total = state.total or event.total_passes
     return replace(
         state,
         eta=replace(state.eta, total=total),
@@ -279,7 +279,7 @@ class ClockColumn(ProgressColumn):
         return clock_text((task.elapsed or 0.0) * MS_PER_SECOND, self._remaining_ms)
 
 
-class _TargetColumn(ProgressColumn):
+class _VariantColumn(ProgressColumn):
     """Renders ``· <label> ·`` between the percentage and elapsed columns."""
 
     @override
@@ -387,7 +387,7 @@ def compact_progress(
         TextColumn("{task.description}", style=STYLE_VERB),
         BarColumn(),
         TaskProgressColumn(),
-        _TargetColumn(),
+        _VariantColumn(),
     )
 
 

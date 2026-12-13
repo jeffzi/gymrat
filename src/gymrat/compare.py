@@ -1,4 +1,4 @@
-"""Compare one baseline revision against one or more candidate revisions.
+"""Compare one baseline variant against one or more candidate variants.
 
 The topology is a star: every candidate is judged against the same baseline
 samples and never against another candidate. Reusing one set of baseline samples
@@ -60,8 +60,8 @@ class CompareOptions:
 
     Attributes:
         run: The bench, sampling, adapter, and config-override settings of the run.
-        baseline: The revision every candidate is judged against.
-        candidates: The revisions judged against ``baseline``, reported in order.
+        baseline: The variant every candidate is judged against.
+        candidates: The variants judged against ``baseline``, reported in order.
         unstable_noise_pct: Noise band width, in percent, above which a metric is
             reported unstable.
     """
@@ -107,7 +107,8 @@ def _refuse_equal_envs(specs: Sequence[VariantSpec]) -> None:
 
 def _refuse_in_place_prepare(variants: Sequence[tuple[VariantSpec, Target]]) -> None:
     """Refuse several envs where a prepare benched in place could overwrite another's setup."""
-    if len({None if spec.env is None else spec.env.name for spec, _ in variants}) == 1:
+    env_names = {None if spec.env is None else spec.env.name for spec, _ in variants}
+    if len(env_names) == 1:
         return
     for spec, target in variants:
         if spec.env is not None and isinstance(target, InPlaceTarget):
@@ -345,11 +346,10 @@ async def _compare_phase(
 
 
 async def compare(options: CompareOptions) -> ComparisonResult:
-    """Compare one baseline revision against one or more candidate revisions.
+    """Compare one baseline variant against one or more candidate variants.
 
     Resolves every variant's target, runs the bench round-robin across
-    all of them, parses each run with the configured adapter, and computes each
-    candidate's verdicts against the shared baseline.
+    all of them, and parses each run with the configured adapter.
 
     Args:
         options: Fully resolved comparison options, including baseline and

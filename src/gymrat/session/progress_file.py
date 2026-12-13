@@ -148,7 +148,7 @@ class SidecarWriter:
             self.root,
             ProgressSnapshot(
                 passes_completed=self.passes_completed,
-                passes_total=event.total_rounds * event.variant_count,
+                passes_total=event.total_passes,
                 last_pass_duration_ms=self.last_pass_duration_ms,
             ),
         )

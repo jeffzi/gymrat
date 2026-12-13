@@ -72,10 +72,10 @@ def _pass_event[E: (PassStarted, PassFinished)](
     )
 
 
-#: Build the event a bench pass emits as it starts, one variant per pass unless overridden.
+#: Build the event a bench pass emits as it starts, in a one-variant schedule unless overridden.
 pass_started = partial(_pass_event, PassStarted)
 
-#: Build the event a bench pass emits as it finishes, one variant per pass unless overridden.
+#: Build the event a bench pass emits as it finishes, in a one-variant schedule unless overridden.
 pass_finished = partial(_pass_event, PassFinished)
 
 
@@ -98,7 +98,7 @@ def report_full_pass(
         round_num: The pass's round, counting from 1.
         total_rounds: The rounds the run makes.
         duration_s: How long the pass takes, in seconds.
-        variant_count: Variants sampled per pass.
+        variant_count: Variants in the schedule.
         label: The variant the pass samples.
     """
     renderer.report(
@@ -137,7 +137,7 @@ def iteration_facts(
     Args:
         seq: The iteration number shown.
         session_id: The session identifier shown.
-        sample_count: Samples per pass.
+        sample_count: Passes per variant.
         metric_count: Metrics the bench reports.
         checks_cmd: The checks command, or ``None`` when checks are off.
         has_before_hook: Whether a before hook runs.
@@ -178,7 +178,7 @@ def iterate_renderer(
         height: Rows of the console.
         seq: The iteration number shown.
         session_id: The session identifier shown.
-        sample_count: Samples per pass.
+        sample_count: Passes per variant.
         metric_count: Metrics the bench reports.
         verbose: Whether the renderer shows its verbose detail.
 
@@ -221,7 +221,7 @@ def progress_reporter(
         console: The console to render to; a sealed 80-column console on the
             reporter's clock when omitted.
         height: Rows of the console built when ``console`` is omitted.
-        variant_count: Variants sampled per pass.
+        variant_count: Variants in the schedule.
         sample_count: Samples per variant.
         command: The command named in the display, or ``None``.
         variant_labels: The labels of the variants, in order.

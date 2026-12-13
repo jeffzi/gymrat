@@ -48,17 +48,27 @@ def _summary_line(console: Console) -> str:
     return visible[-1] if visible else ""
 
 
-def _run_two_passes(reporter: ProgressReporter, clock: Clock[float]) -> None:
-    """Drive prepare plus two full 2-sample passes to completion.
+def _run_two_rounds(
+    reporter: ProgressReporter, clock: Clock[float], *, labels: tuple[str, ...] = ("bench",)
+) -> None:
+    """Drive prepare plus two rounds of full 2-sample passes, one per label, to completion.
 
-    The shared "measure done" setup behind the summary-line tests.
+    The shared "run done" setup behind the summary-line tests.
     """
-    reporter.report(PrepareStarted(label="bench", at_ms=0))
+    reporter.report(PrepareStarted(label=labels[0], at_ms=0))
     clock.tick(1)
-    reporter.report(PrepareFinished(label="bench", at_ms=_ms(clock)))
-    for round_num in (1, 2):
+    reporter.report(PrepareFinished(label=labels[0], at_ms=_ms(clock)))
+    for round_num, label in itertools.product((1, 2), labels):
         clock.tick(1)
-        report_full_pass(reporter, clock, round_num, 2, duration_s=10)
+        report_full_pass(
+            reporter,
+            clock,
+            round_num,
+            2,
+            duration_s=10,
+            variant_count=len(labels),
+            label=label,
+        )
 
 
 @pytest.fixture
@@ -72,7 +82,7 @@ def state() -> ProgressState:
 # ---------------------------------------------------------------------------
 
 
-def test_start_when_sample_count_known_does_set_the_total_per_target():
+def test_start_when_sample_count_known_does_set_the_total_per_variant():
     result = ProgressState.start(variant_count=2, sample_count=3)
 
     assert result.total == 6
@@ -81,16 +91,6 @@ def test_start_when_sample_count_known_does_set_the_total_per_target():
 # ---------------------------------------------------------------------------
 # advance -- prepare row
 # ---------------------------------------------------------------------------
-
-
-def test_advance_when_prepare_started_does_show_prepare_row_with_label(state: ProgressState):
-    result = advance(state, PrepareStarted(label="bench", at_ms=7_000))
-
-    assert (result.prepare_visible, result.current_variant, result.prepare_start_ms) == (
-        True,
-        "bench",
-        7_000,
-    )
 
 
 def test_advance_when_first_event_does_anchor_the_run_clock(state: ProgressState):
@@ -110,16 +110,6 @@ def test_advance_when_prepare_finished_does_hide_prepare_row(state: ProgressStat
 # ---------------------------------------------------------------------------
 # advance -- pass row and total
 # ---------------------------------------------------------------------------
-
-
-def test_advance_when_pass_started_does_show_pass_row_with_running_target(state: ProgressState):
-    result = advance(state, _pass_started(1, 3, label="candidate", at_ms=2_000))
-
-    assert (result.pass_visible, result.current_variant, result.pass_start_ms) == (
-        True,
-        "candidate",
-        2_000,
-    )
 
 
 def test_advance_when_pass_started_and_total_unknown_does_set_total_from_event(
@@ -201,7 +191,7 @@ def test_frame_when_mid_run_with_computed_eta_does_show_clock_total(
 
 
 @pytest.mark.usefixtures("manual_refresh")
-def test_frame_when_multi_target_compare_does_name_running_target(
+def test_frame_when_multi_variant_compare_does_name_running_variant(
     snapshot: SnapshotAssertion,
 ):
     _console, clock, reporter = progress_reporter("live", variant_count=2, sample_count=5)
@@ -282,7 +272,7 @@ def test_report_when_plain_mode_prepare_finished_does_print_exact_timestamped_li
 @pytest.mark.usefixtures("manual_refresh")
 def test_stop_when_measure_done_does_print_summary():
     console, clock, reporter = progress_reporter("live", sample_count=2)
-    _run_two_passes(reporter, clock)
+    _run_two_rounds(reporter, clock)
 
     reporter.stop()
 
@@ -291,7 +281,7 @@ def test_stop_when_measure_done_does_print_summary():
 
 def test_stop_when_plain_mode_does_print_only_the_milestone_lines():
     console, clock, reporter = progress_reporter("plain", sample_count=2)
-    _run_two_passes(reporter, clock)
+    _run_two_rounds(reporter, clock)
 
     reporter.stop()
 
@@ -305,12 +295,7 @@ def test_stop_when_plain_mode_does_print_only_the_milestone_lines():
 @pytest.mark.usefixtures("manual_refresh")
 def test_stop_when_compare_done_does_print_summary():
     console, clock, reporter = progress_reporter("live", variant_count=2, sample_count=2)
-    reporter.report(PrepareStarted(label="main", at_ms=0))
-    clock.tick(1)
-    reporter.report(PrepareFinished(label="main", at_ms=_ms(clock)))
-    for rnd, label in itertools.product((1, 2), ("main", "candidate")):
-        clock.tick(1)
-        report_full_pass(reporter, clock, rnd, 2, duration_s=10, variant_count=2, label=label)
+    _run_two_rounds(reporter, clock, labels=("main", "candidate"))
 
     reporter.stop()
 

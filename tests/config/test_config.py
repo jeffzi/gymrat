@@ -212,6 +212,18 @@ def test_inspect_config_when_no_file_or_flags_does_settle_defaults(
             ),
             id="file-only-keys",
         ),
+        pytest.param(
+            {
+                "env": {
+                    "node26": {"vars": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
+                    "no-vars": {},
+                }
+            },
+            benchless_config(
+                env={"node26": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}, "no-vars": {}}
+            ),
+            id="env-variables-by-name",
+        ),
     ],
 )
 def test_inspect_config_when_valid_file_provides_values_does_settle_from_it(
@@ -228,29 +240,6 @@ def test_inspect_config_when_valid_file_provides_values_does_settle_from_it(
     assert result.config == expected
     assert result.bench == "config-bench"
     assert result.config_path == str(tmp_path / "gymrat.toml")
-
-
-def test_inspect_config_when_file_declares_envs_does_settle_variables_by_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    write_config(
-        tmp_path,
-        {
-            "env": {
-                "node26": {"vars": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
-                "no-vars": {},
-            }
-        },
-    )
-    monkeypatch.chdir(tmp_path)
-
-    result = inspect_config(CliFlags())
-
-    assert result.config is not None
-    assert result.config.env == {
-        "node26": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""},
-        "no-vars": {},
-    }
 
 
 def test_inspect_config_when_flags_override_file_does_use_flag_values(

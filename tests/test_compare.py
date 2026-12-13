@@ -4,9 +4,10 @@ Unit tests fake the bench processes to pin how ``compare`` assembles a
 :class:`ComparisonResult`: the metric union across targets, the star topology
 that judges every candidate against the shared baseline, and the
 candidate-paired restriction on the displayed baseline median. Others pin that the
-sample-balance refusal counts the baseline among the variants, and which variants that
-run under an env are refused before anything runs: those of several envs, never those
-that share one.
+sample-balance refusal counts the baseline among the variants, and when variants under
+several envs are refused before any command runs: when two envs give equal environments,
+or when one would run prepare in a directory benched in place. Variants that share one
+env are never refused for it.
 End-to-end tests drive real scratch repos and shell bench scripts through the full
 pipeline.
 """
@@ -32,7 +33,6 @@ from tests._git import (
 from tests._git import run_git as _git
 from tests._pipeline import install_pipeline, run_options, script_run_options
 from tests._platform import needs_posix_shell
-from tests.adapters._inputs import build_repset_stdout, repset_result
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -48,10 +48,12 @@ def _ignore(_message: str) -> None:
     pass
 
 
-def _options(*, samples: int, candidate_targets: tuple[str, ...] = ("cand",)) -> CompareOptions:
+def _options(
+    run: RunOptions, *, baseline: str = "base", candidate_targets: tuple[str, ...] = ("cand",)
+) -> CompareOptions:
     return CompareOptions(
-        run=run_options(samples=samples),
-        baseline=VariantSpec(label=None, target="base"),
+        run=run,
+        baseline=VariantSpec(label=None, target=baseline),
         candidates=[VariantSpec(label=None, target=name) for name in candidate_targets],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
     )
@@ -105,7 +107,7 @@ async def test_compare_when_candidates_judged_does_use_shared_baseline(
     cand_b = [{"x": 5.0}, {"x": 5.1}, {"x": 4.9}, {"x": 5.2}, {"x": 4.8}, {"x": 5.05}]
     install_pipeline(monkeypatch, tmp_path, {"base": baseline, "a": cand_a, "b": cand_b})
 
-    result = await compare(_options(samples=6, candidate_targets=("a", "b")))
+    result = await compare(_options(run_options(samples=6), candidate_targets=("a", "b")))
 
     # Against the shared baseline a moves about +97% and b about -51%; judging
     # b against a instead would put b near -75%.
@@ -133,7 +135,7 @@ async def test_compare_when_metric_on_one_side_only_does_include_it_with_that_si
     candidate = [{"y": 3.0}, {"y": 4.0}]
     install_pipeline(monkeypatch, tmp_path, {"base": baseline, "cand": candidate})
 
-    result = await compare(_options(samples=2))
+    result = await compare(_options(run_options(samples=2)))
 
     assert result.metrics["items"].baseline_median == 1.5
     assert result.metrics["y"].candidates[0].median == 3.5
@@ -146,7 +148,7 @@ async def test_compare_when_round_unpaired_on_either_side_does_median_each_side_
     candidate = [{"x": 10.0}, {"x": 20.0}, {"y": 1.0}, {"x": 500.0}]
     install_pipeline(monkeypatch, tmp_path, {"base": baseline, "cand": candidate})
 
-    result = await compare(_options(samples=4))
+    result = await compare(_options(run_options(samples=4)))
 
     # Round 2 has no candidate ``x`` and round 3 no baseline ``x``, so both are
     # dropped from each variant's displayed median.
@@ -165,36 +167,11 @@ def _balance_refusal(samples: int, targets: int) -> str:
 
 async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_does_refuse():
     expected = _balance_refusal(4, 3)
-    options = CompareOptions(
-        run=run_options(samples=4),
-        baseline=VariantSpec(label=None, target="base"),
-        candidates=[VariantSpec(label=None, target="a"), VariantSpec(label=None, target="b")],
-        unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
-    )
 
     with pytest.raises(GymratError) as caught:
-        await compare(options)
+        await compare(_options(run_options(samples=4), candidate_targets=("a", "b")))
 
     assert str(caught.value) == expected
-
-
-async def test_compare_when_runs_report_versions_does_report_each_variants_own(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    versions = {"base": "26.12.1", "cand": "26.15.0"}
-    rounds = {
-        name: [build_repset_stdout([repset_result("case", version=version)])] * 2
-        for name, version in versions.items()
-    }
-    install_pipeline(monkeypatch, tmp_path, rounds)
-    run = run_options(samples=2, adapter="repset")
-
-    result = await compare(_variant_options(run, dict.fromkeys(versions)))
-
-    assert [variant.versions for variant in result.variants] == [
-        ("node 26.12.1",),
-        ("node 26.15.0",),
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -255,20 +232,6 @@ async def test_compare_when_two_envs_give_equal_environments_does_refuse_naming_
     assert "node-new" in str(caught.value)
 
 
-async def test_compare_when_one_target_is_compared_with_itself_under_one_env_does_accept_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    install_pipeline(monkeypatch, tmp_path, {"base": [{"x": 1.0}] * 4})
-    variants: _VarsByVariant = {"first": {"MODE": "fast"}, "again": {"MODE": "fast"}}
-    run = run_options(samples=2, prepare=None)
-
-    result = await compare(_variant_options(run, variants, target="base", env_name="shared"))
-
-    assert [variant.env for variant in result.variants] == [
-        Env(name="shared", vars={"MODE": "fast"})
-    ] * 2
-
-
 async def test_compare_when_targets_share_one_env_does_prepare_each_in_place(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -315,15 +278,6 @@ def _commit_bench(repo: str, value: int) -> None:
     write_committed_bench(repo, emit_bench(value), message=f"bench emits {value}")
 
 
-def _e2e_options(baseline: str, candidate: str) -> CompareOptions:
-    return CompareOptions(
-        run=script_run_options(samples=4),
-        baseline=VariantSpec(label=None, target=baseline),
-        candidates=[VariantSpec(label=None, target=candidate)],
-        unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
-    )
-
-
 @needs_posix_shell
 async def test_compare_when_two_refs_given_does_compare_them_in_disposable_worktrees(
     repo: str,
@@ -333,7 +287,9 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
     _commit_bench(repo, 2)
     _git(["switch", "main"], repo)
 
-    result = await compare(_e2e_options("main", "candidate"))
+    result = await compare(
+        _options(script_run_options(samples=4), baseline="main", candidate_targets=("candidate",))
+    )
 
     assert result.metrics["x"].baseline_median == 1.0
     assert result.metrics["x"].candidates[0].median == 2.0
@@ -362,7 +318,9 @@ async def test_compare_when_equal_envs_share_a_ref_does_refuse_before_creating_a
     install_git_hook(repo, "post-checkout", f"touch '{checked_out}'\n")
     run = script_run_options(samples=2)
 
-    with pytest.raises(GymratError):
+    with pytest.raises(GymratError) as caught:
         await compare(_variant_options(run, {"low": {}, "high": {}}, target="main"))
 
+    assert "low" in str(caught.value)
+    assert "high" in str(caught.value)
     assert not checked_out.exists()

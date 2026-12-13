@@ -120,6 +120,8 @@ async def measure(*, run: RunOptions, variant: VariantSpec) -> MeasurementResult
             failed, the message carries its diagnostics.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
+        AdapterError: When a bench run's output yields no usable metric or an
+            unacceptable metric name.
     """
     return await run_with_worktrees(
         partial(_measure_phase, run, variant),
@@ -148,6 +150,8 @@ async def measure_baseline(
             failed, the message carries its diagnostics.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
+        AdapterError: When a bench run's output yields no usable metric or an
+            unacceptable metric name.
     """
     start = utils.monotonic_ms()
     result = await measure(run=run_options, variant=variant)

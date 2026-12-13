@@ -152,7 +152,8 @@ than parse output it cut short. Keep logging out of the code you measure.
 | `gymrat export [session-log]`                        | Replay a session log's spans to an OpenTelemetry collector                                 |
 
 A target is what you judge: a git ref or a directory. Label one to rename its column, as in
-`gymrat compare old=main new=perf/simd`.
+`gymrat compare old=main new=perf/simd`. A variant is a target plus its [env](#envs), if it has
+one.
 Every command takes `-h` for its full options.
 
 ## Exit codes
@@ -267,7 +268,7 @@ and the report's header names the env:
 gymrat compare main my-branch --env node-new
 ```
 
-In both forms, gymrat compares variants. A variant is a target plus its env, if it has one.
+In both forms, gymrat compares variants: each target plus its env.
 
 - The bench command must read the variables. An env only sets them, on top of the environment
   gymrat inherits.
@@ -501,14 +502,18 @@ gymrat export --endpoint http://localhost:4318              # override the colle
 ## How verdicts work
 
 Each candidate is sampled in rounds with its baseline: every round runs each side once, so machine
-drift hits both sides equally. The run order changes from round to round so each variant (a target
-plus its [env](#envs), if it has one) runs in every position, and after every other variant, equally
-often. The sample count must be a multiple of the order's cycle: any count for a single variant, an
-even count for two variants, a multiple of `N` for an even number `N` of variants, and a multiple of
-`2N` for an odd number `N` of three or more. The default of 12 balances 1, 2, 3, 4, 6 and 12
-variants. gymrat refuses any other count before a bench or hook runs, and names the nearest valid
-counts. `gymrat doctor` lists the variant counts from 2 through 8 the configured `samples`
-balances.
+drift hits both sides equally. The run order changes from round to round. Each variant runs in every
+position, and after every other variant, equally often. A variant is a target plus its
+[env](#envs), if it has one. The sample count must be a multiple of the order's cycle:
+
+- One variant: any count.
+- Two variants: an even count.
+- An even number `N` of variants: a multiple of `N`.
+- An odd number `N` of three or more: a multiple of `2N`.
+
+The default of 12 balances 1, 2, 3, 4, 6 and 12 variants. gymrat refuses any other count before a
+bench or hook runs, and names the nearest valid counts. `gymrat doctor` lists the variant counts
+from 2 through 8 the configured `samples` balances.
 
 A metric's verdict comes from a sign-flip permutation test on the signed-rank sum of the paired
 differences. Tied pairs carry no sign to flip. When fewer than 6 pairs differ, a noise-band

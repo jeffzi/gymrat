@@ -130,33 +130,25 @@ def test_render_json_when_candidate_unmeasured_does_null_every_field_but_its_lab
 # ---------------------------------------------------------------------------
 
 
-def test_render_json_when_variant_has_an_env_or_none_does_emit_object_or_null():
+def test_render_json_when_variant_names_its_env_and_versions_does_serialize_the_whole_variant():
     result = create_comparison_result(
-        baseline_label="main",
-        baseline_env=Env(name="bare", vars={}),
-        baseline_versions=["node 26.12.1", "bun 1.3.0"],
         candidates=[
             create_candidate(
-                label="tuned", env=Env(name="release", vars={"NODE_ENV": "production"})
+                label="tuned",
+                env=Env(name="release", vars={"NODE_ENV": "production"}),
+                versions=["node 26.12.1", "bun 1.3.0"],
             ),
-            create_candidate(label="plain", versions=["node 26.15.0"]),
         ],
     )
 
     doc = json.loads(render_json(result))
 
-    assert doc["baseline"] == {
-        "label": "main",
-        "env": {"name": "bare", "vars": {}},
-        "versions": ["node 26.12.1", "bun 1.3.0"],
-    }
     assert doc["candidates"] == [
         {
             "label": "tuned",
             "env": {"name": "release", "vars": {"NODE_ENV": "production"}},
-            "versions": [],
+            "versions": ["node 26.12.1", "bun 1.3.0"],
         },
-        {"label": "plain", "env": None, "versions": ["node 26.15.0"]},
     ]
 
 

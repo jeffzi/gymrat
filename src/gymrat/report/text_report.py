@@ -834,7 +834,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
             verbose=options.verbose,
             command=options.command,
             samples=display.samples,
-            variant_count=len(display.candidates) + 1,
+            variant_count=len(display.variants),
         ),
         *_env_hints(display),
         *_render_worktree_footer(display),

@@ -249,12 +249,12 @@ def test_frame_when_compact_layout_does_show_single_row():
     assert result == "⠋ sampling                                            0% · A · 00:00/--:--"
 
 
-def test_frame_when_compact_second_target_starts_does_show_it_with_progress_and_eta():
+def test_frame_when_compact_second_variant_starts_does_show_it_with_progress_and_eta():
     _console, clock, renderer = _live(height=10, sample_count=5)
     renderer.report(PrepareFinished(label="bench", at_ms=0))
-    report_full_pass(renderer, clock, 1, 5, label="A", duration_s=2)
+    report_full_pass(renderer, clock, 1, 5, variant_count=2, label="A", duration_s=2)
 
-    renderer.report(_pass_started(2, 5, variant_count=1, label="B", at_ms=_ms(clock)))
+    renderer.report(_pass_started(1, 5, variant_count=2, label="B", at_ms=_ms(clock)))
 
     assert _frame(renderer, clock) == (
         "⠴ sampling ━━━━                                      10% · B · 00:02/00:20"
@@ -264,7 +264,7 @@ def test_frame_when_compact_second_target_starts_does_show_it_with_progress_and_
 def test_frame_when_compact_confirm_started_does_restart_progress_for_confirm():
     _console, clock, renderer = _live(height=10, sample_count=1, metric_count=3)
     renderer.report(PrepareFinished(label="bench", at_ms=0))
-    report_full_pass(renderer, clock, 1, 1, duration_s=5)
+    report_full_pass(renderer, clock, 1, 1, variant_count=2, duration_s=5)
     renderer.report(JudgeFinished(primary_delta_pct=-2.5, regressed=("latency",), at_ms=_ms(clock)))
 
     renderer.report(ConfirmStarted(filtered_metrics=("latency",), at_ms=_ms(clock)))

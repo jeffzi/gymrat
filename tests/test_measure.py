@@ -23,17 +23,9 @@ from tests._pipeline import (
 from tests._platform import needs_posix_shell
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
     from pathlib import Path
 
     import pytest
-
-    from gymrat.report.types import MeasurementResult
-    from gymrat.sampling import RunOptions
-
-
-def _measure_main(run: RunOptions) -> Awaitable[MeasurementResult]:
-    return measure(run=run, variant=VariantSpec(label=None, target="main"))
 
 
 async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metric_over_its_own_readings(
@@ -45,7 +37,10 @@ async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metr
         {"main": [{"x": 10.0, "y": 4.0}, {"x": 20.0}, {"x": 30.0, "y": 6.0}]},
     )
 
-    result = await _measure_main(run_options(samples=3))
+    result = await measure(
+        run=run_options(samples=3),
+        variant=VariantSpec(label=None, target="main"),
+    )
 
     assert result.metrics["x"].spread == compute_metric_stats("x", [10.0, 20.0, 30.0]).spread
     assert result.metrics["y"].median == 5.0
