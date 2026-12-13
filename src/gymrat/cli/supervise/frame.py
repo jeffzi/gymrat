@@ -47,7 +47,6 @@ from gymrat.utils import (
     format_duration,
     hours_minutes_seconds,
     minutes_to_ms,
-    pair_value,
 )
 
 if TYPE_CHECKING:
@@ -404,7 +403,7 @@ def _build_liveness_table(
         if nest_row is not None:
             liveness_table.add_row(nest_row)
 
-        nested = pair_value(state.nested, state.liveness.tool_use_id)
+        nested = dict(state.nested).get(state.liveness.tool_use_id)
         if nested is not None:
             liveness_table.add_row(_build_nested_activity_line(nested, now))
 

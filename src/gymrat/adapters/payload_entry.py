@@ -31,7 +31,6 @@ from gymrat.utils import (
     LINE_TERMINATORS,
     WarnSink,
     describe_key,
-    drop_prefix_errors,
     expected_got,
     phrase_for_error,
     warn_skip,
@@ -352,7 +351,7 @@ def first_problem(exc: ValidationError, prefix: tuple[str, ...] = ()) -> str:
     Returns:
         The text that follows the skipped entry's name in the warning.
     """
-    error = drop_prefix_errors(exc.errors())[0]
+    error = exc.errors()[0]
     key = describe_key((*prefix, *error["loc"]))
     if error["type"] == "missing":
         return f" with missing {key}"

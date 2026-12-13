@@ -57,7 +57,7 @@ from tests._streams import FakeStream
 LIMIT_BYTES = 8192
 
 
-def _error_with(message: str, **streams: str | bytes) -> Exception:
+def _error_with(message: str, **streams: str) -> Exception:
     """Build a plain exception carrying the given ``stdout``/``stderr`` attributes."""
     error = Exception(message)
     for name, value in streams.items():
@@ -488,9 +488,9 @@ def test_limit_output_when_given_text_does_keep_it_within_the_byte_budget(
     ("error", "expected"),
     [
         pytest.param(
-            subprocess.CalledProcessError(1, ["git"], stderr=b"fatal: bad thing\n"),
+            subprocess.CalledProcessError(1, ["git"], stderr="fatal: bad thing\n"),
             "fatal: bad thing",
-            id="stderr-bytes-over-message",
+            id="stderr-over-message",
         ),
         pytest.param(ValueError("plain message"), "plain message", id="stderr-absent"),
         pytest.param(

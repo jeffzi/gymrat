@@ -69,7 +69,6 @@ from gymrat.utils import (
     VALUE_ERROR_PREFIX,
     coerce_integer,
     describe_key,
-    drop_prefix_errors,
     expected_got,
     phrase_for_error,
 )
@@ -673,15 +672,12 @@ def parse_record(value: object) -> SessionLogRecord:
     except ValidationError as exc:
         errors = exc.errors()
         _raise_discriminator_error(errors, value)
-        remaining = drop_prefix_errors(errors)
-        error = remaining[0]
+        error = errors[0]
         if error["type"] == "missing":
             # An unknown key next to a missing one is usually the missing key
             # under the wrong name (a typo, or a field name in place of its
             # alias), so name the key the record actually carries.
-            error = next(
-                (other for other in remaining if other["type"] == "extra_forbidden"), error
-            )
+            error = next((other for other in errors if other["type"] == "extra_forbidden"), error)
         raise GymratError(_message_for_error(error, value)) from exc
 
 

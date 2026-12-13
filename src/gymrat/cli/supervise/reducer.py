@@ -48,7 +48,7 @@ from gymrat.supervisor.events import (
     TurnEndEvent,
     UsageUpdateEvent,
 )
-from gymrat.utils import NS_PER_MS, format_cost, pair_value
+from gymrat.utils import NS_PER_MS, format_cost
 
 if TYPE_CHECKING:
     from gymrat.cli.supervise.types import Liveness, NestedActivity
@@ -233,7 +233,7 @@ def _tool_start(state: ReporterState, event: ToolStartEvent) -> ReporterState:
     running = RunningTool(tool_name=event.tool_name, input_summary=event.input_summary, since=at_ms)
     parent_id = event.parent_tool_use_id
     if parent_id is not None:
-        if pair_value(state.in_flight_tools, parent_id) is None:
+        if parent_id not in dict(state.in_flight_tools):
             return state
         return replace(
             state,
@@ -255,14 +255,15 @@ def _tool_start(state: ReporterState, event: ToolStartEvent) -> ReporterState:
 
 
 def _nested_tool_end(state: ReporterState, event: ToolEndEvent) -> ReporterState:
-    parent_id = pair_value(state.nested_tool_ids, event.tool_use_id)
+    parent_id = dict(state.nested_tool_ids).get(event.tool_use_id)
     if parent_id is None:
         return state
     tool_ids = _drop(state.nested_tool_ids, event.tool_use_id)
     tools = _drop(state.nested_tools, event.tool_use_id)
     nested = state.nested
-    if isinstance(pair_value(nested, parent_id), RunningTool):
-        siblings = [tool for tool_id, tool in tools if pair_value(tool_ids, tool_id) == parent_id]
+    if isinstance(dict(nested).get(parent_id), RunningTool):
+        parents = dict(tool_ids)
+        siblings = [tool for tool_id, tool in tools if parents.get(tool_id) == parent_id]
         nested = _set(nested, parent_id, siblings[-1]) if siblings else _drop(nested, parent_id)
     return replace(state, nested=nested, nested_tool_ids=tool_ids, nested_tools=tools)
 
@@ -300,7 +301,7 @@ def _tool_end(
         ended = _nested_tool_end(state, event)
         return _apply_session_refresh(state, ended, session_result)
 
-    tracked = pair_value(state.in_flight_tools, event.tool_use_id)
+    tracked = dict(state.in_flight_tools).get(event.tool_use_id)
     in_flight = _drop(state.in_flight_tools, event.tool_use_id)
     finished = FinishedTool(
         tool_name=tracked.tool_name if tracked is not None else event.tool_name,
@@ -322,9 +323,7 @@ def _tool_end(
         nested=_drop(state.nested, event.tool_use_id),
         nested_tool_ids=nested_tool_ids,
         nested_tools=tuple(
-            (name, tool)
-            for name, tool in state.nested_tools
-            if pair_value(nested_tool_ids, name) is not None
+            (name, tool) for name, tool in state.nested_tools if name in dict(nested_tool_ids)
         ),
         finished_tools=(*state.finished_tools, finished)[-_MAX_FINISHED_TOOLS:],
         liveness=liveness,
@@ -344,12 +343,12 @@ def _thinking_update(state: ReporterState, event: ThinkingUpdateEvent) -> Report
 def _nested_model_phase(
     state: ReporterState, event: ModelPhaseEvent, parent_id: str, at_ms: int
 ) -> ReporterState:
-    if pair_value(state.in_flight_tools, parent_id) is None:
+    if parent_id not in dict(state.in_flight_tools):
         return state
     # A running tool outranks every phase, turn end included: a nested turn
     # end closes the assistant message that issued the tool call, so it
     # arrives while that tool is still running.
-    if isinstance(pair_value(state.nested, parent_id), RunningTool):
+    if isinstance(dict(state.nested).get(parent_id), RunningTool):
         return state
     if event.phase == "turn_end":
         return replace(state, nested=_drop(state.nested, parent_id))

@@ -19,7 +19,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import IO, Annotated, NamedTuple, NoReturn, Protocol, Self
+from typing import IO, Annotated, NamedTuple, NoReturn, Self
 
 from pydantic import (
     BaseModel,
@@ -329,7 +329,7 @@ def finite_or_none(value: float) -> float | None:
     return value if math.isfinite(value) else None
 
 
-def fraction_of_median(numerator: float, median: float, scale: float = 1.0) -> float | None:
+def fraction_of_median(numerator: float, median: float, scale: float) -> float | None:
     """A value as a scaled fraction of a median's magnitude.
 
     The scale is applied after the division so a large numerator alone cannot
@@ -534,10 +534,6 @@ def stderr_text_of(error: object) -> str:
     """
     for stream_name in ("stderr", "stdout"):
         stream = getattr(error, stream_name, None)
-        if isinstance(stream, bytes):
-            # Captured streams are bytes unless the call ran in text mode; replace
-            # undecodable sequences so diagnostics never raise here.
-            stream = stream.decode("utf-8", errors="replace")
         if isinstance(stream, str) and stream.strip():
             return stream.strip()
     return str(error)
@@ -602,8 +598,7 @@ def otlp_traces_url(endpoint: str | None = None) -> str | None:
     base = (endpoint or "").strip()
     if not base:
         return None
-    separator = "" if base.endswith("/") else "/"
-    return f"{base}{separator}{_OTLP_TRACES_PATH}"
+    return f"{base.removesuffix('/')}/{_OTLP_TRACES_PATH}"
 
 
 def color_from_env() -> bool | None:
@@ -654,15 +649,7 @@ def stream_color_from_env(stream: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
-class _WritableStream(Protocol):
-    """A text stream error and progress output is written to."""
-
-    def write(self, data: str, /) -> object: ...
-
-    def flush(self) -> object: ...
-
-
-def write_and_flush(stream: _WritableStream, data: str) -> None:
+def write_and_flush(stream: IO[str], data: str) -> None:
     """Write ``data`` to ``stream`` and flush it so an immediate exit cannot truncate it."""
     stream.write(data)
     stream.flush()
@@ -731,13 +718,13 @@ def warn_skip(warn: WarnSink, subject: str, tail: str) -> None:
     warn(f"warning: skipping {subject}{tail}")
 
 
-def os_error_reason(error: OSError) -> str:
+def os_error_reason(error: Exception) -> str:
     """Why a filesystem call failed, for a message that names the path itself.
 
     An ``OSError`` raised by the OS carries ``strerror`` (``"Permission
     denied"``), which reads cleanly after a message that already names the
     path. One raised with a bare message has no ``strerror``, so its message is
-    the reason.
+    the reason, as it is for any other error.
 
     Args:
         error: The failure to describe.
@@ -745,7 +732,7 @@ def os_error_reason(error: OSError) -> str:
     Returns:
         The OS's wording when it gave one, else the error's message.
     """
-    return error.strerror or str(error)
+    return (isinstance(error, OSError) and error.strerror) or str(error)
 
 
 def error_message(error: BaseException) -> str:
@@ -803,11 +790,6 @@ def fan_out[E](
                 on_error(error)
 
     return dispatch
-
-
-def pair_value[V](pairs: tuple[tuple[str, V], ...], key: str) -> V | None:
-    """Return the value paired with `key`, or None if `key` is not present."""
-    return next((value for name, value in pairs if name == key), None)
 
 
 def write_text_atomic(path: Path, text: str) -> None:
@@ -1115,9 +1097,8 @@ def remove_sidecar(path: Path, label: str, warn: WarnSink) -> None:
         warn(f"warning: could not remove the {label} {path}: {error}")
 
 
-# Rendering pydantic ``ErrorDetails`` as worded problems: a dotted location, a list
-# pruned of parent errors whose only fault is a failing child, and the expected-shape
-# phrase an error's ``type`` and ``ctx`` imply.
+# Rendering pydantic ``ErrorDetails`` as worded problems: a dotted location, and the
+# expected-shape phrase an error's ``type`` and ``ctx`` imply.
 
 NON_BLANK_PATTERN = r"[^\s\x1c-\x1f]"
 """String ``pattern`` constraint that rejects a blank value: empty or whitespace-only.
@@ -1156,6 +1137,8 @@ _TYPE_PHRASES: dict[str, str] = {
     "float_type": "a number",
     "finite_number": "a number",
     "string_type": "a string",
+    # NON_BLANK_PATTERN is the only pattern a field carries.
+    "string_pattern_mismatch": "a non-empty string",
     "bool_type": "a boolean",
     "dict_type": "an object",
     "dataclass_type": "an object",
@@ -1171,10 +1154,6 @@ _CONSTRAINT_PHRASES: dict[str, str] = {
     "less_than_equal": "a number at or below {le}",
     "literal_error": "{expected}",
 }
-
-
-def _rejects_blank(error_type: str, ctx: dict[str, object]) -> bool:
-    return error_type == "string_pattern_mismatch" and ctx.get("pattern") == NON_BLANK_PATTERN
 
 
 def _needs_quoting(part: str) -> bool:
@@ -1214,29 +1193,6 @@ def describe_key(loc: tuple[str | int, ...]) -> str:
     return ".".join(json.dumps(part) if _needs_quoting(part) else part for part in parts)
 
 
-def drop_prefix_errors(errors: list[ErrorDetails]) -> list[ErrorDetails]:
-    """Drop any error whose location is a strict prefix of another's.
-
-    When a parent and its child both fail, only the more specific child error is
-    worth reporting; the parent prefix is redundant noise.
-
-    Args:
-        errors: The pydantic error details to filter.
-
-    Returns:
-        The errors with prefix-only entries removed.
-    """
-    locs = [error["loc"] for error in errors]
-    return [
-        error
-        for error in errors
-        if not any(
-            len(candidate) > len(error["loc"]) and candidate[: len(error["loc"])] == error["loc"]
-            for candidate in locs
-        )
-    ]
-
-
 def phrase_for_error(error: ErrorDetails) -> str:
     """Describe the value shape a pydantic error says was expected.
 
@@ -1253,8 +1209,6 @@ def phrase_for_error(error: ErrorDetails) -> str:
     """
     error_type = error["type"]
     ctx = error.get("ctx", {})
-    if _rejects_blank(error_type, ctx):
-        return "a non-empty string"
     if error_type in _CONSTRAINT_PHRASES:
         # Pydantic reports a bound on a float field as a float, so ``gt=0`` arrives as
         # ``0.0``; print a whole bound as its integer. Never reach for ``:g`` here: it

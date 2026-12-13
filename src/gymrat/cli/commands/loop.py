@@ -148,8 +148,7 @@ def _subscriber_failure_sink(warn: WarnSink) -> Callable[[Exception], None]:
     reported: set[tuple[type[Exception], str]] = set()
 
     def report(error: Exception) -> None:
-        reason = os_error_reason(error) if isinstance(error, OSError) else str(error)
-        key = (type(error), reason)
+        key = (type(error), os_error_reason(error))
         if key in reported:
             return
         reported.add(key)

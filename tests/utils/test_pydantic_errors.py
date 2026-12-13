@@ -2,13 +2,11 @@ from typing import Annotated
 
 import pytest
 from pydantic import Field
-from pydantic_core import ErrorDetails
 
 from gymrat.config import MAX_SAFE_INTEGER
 from gymrat.utils import (
     NON_BLANK_PATTERN,
     describe_key,
-    drop_prefix_errors,
     phrase_for_error,
 )
 from tests._validation import validation_error
@@ -62,40 +60,6 @@ def test_phrase_for_error_when_string_is_blank_does_expect_a_non_empty_string(
     phrase = phrase_for_error(error)
 
     assert phrase == expected
-
-
-# ---------------------------------------------------------------------------
-# drop_prefix_errors
-# ---------------------------------------------------------------------------
-
-
-def _error_at(*loc: str) -> ErrorDetails:
-    return ErrorDetails(type="missing", loc=loc, msg="Field required", input=None)
-
-
-@pytest.mark.parametrize(
-    ("locations", "kept"),
-    [
-        pytest.param(
-            [("metrics",), ("metrics", "total_ms"), ("bench",)],
-            [("metrics", "total_ms"), ("bench",)],
-            id="parent-of-a-failing-child-dropped",
-        ),
-        pytest.param(
-            [("metrics",), ("metrics",)],
-            [("metrics",), ("metrics",)],
-            id="identical-locations-kept",
-        ),
-    ],
-)
-def test_drop_prefix_errors_when_locations_nest_does_keep_only_the_deepest(
-    locations: list[tuple[str, ...]], kept: list[tuple[str, ...]]
-):
-    errors = [_error_at(*loc) for loc in locations]
-
-    remaining = drop_prefix_errors(errors)
-
-    assert [error["loc"] for error in remaining] == kept
 
 
 # ---------------------------------------------------------------------------
