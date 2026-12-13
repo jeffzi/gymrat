@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holds a character file names forbid, such as `main@{12:00}`.
 - Accept a bench command or config path that holds a byte that is not UTF-8, instead of refusing it
   as blank, and take the median of very large whole-number readings instead of failing.
+- Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
+  a bench that a shell builtin or a Windows file extension resolves, and from suggesting
+  `gymrat init` for a config it would not reach.
 
 ## [0.23.0] - 2026-12-12
 

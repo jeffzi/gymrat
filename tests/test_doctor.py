@@ -46,11 +46,12 @@ from gymrat.doctor import (
 )
 from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
 from gymrat.session.paths import repository_lookup_error
+from tests._ansi import strip_ansi
 from tests._config import benchless_config as _config
-from tests._doctor_fixtures import doctor_report, environment_info
+from tests._doctor_fixtures import doctor_report, environment_info, single_check_report
 from tests._git import refuse_git_lookups
 from tests._mode_bits import needs_mode_bits
-from tests._platform import needs_posix_shell
+from tests._platform import needs_posix_shell, needs_symlinks
 from tests.adapters._inputs import unknown_adapter_error
 from tests.config._toml import write_raw
 
@@ -328,6 +329,13 @@ def test_build_bench_section_when_adapter_unknown_does_fail_only_the_adapter_che
         pytest.param("node bench.js", None, "node", "warn", id="executable-missing"),
         pytest.param("VAR=1 make test", "/usr/bin/x", "make", "ok", id="env-var-prefix"),
         pytest.param(
+            "VAR=1 bench-v=2 --fast",
+            "/usr/bin/x",
+            "bench-v=2",
+            "ok",
+            id="equals-sign-in-the-name",
+        ),
+        pytest.param(
             "'my bench' --fast",
             "/usr/bin/x",
             "my bench",
@@ -365,6 +373,7 @@ def test_build_bench_section_when_bench_starts_with_an_executable_does_check_it_
         pytest.param("$HOME/bin/bench.sh --fast", id="variable-expansion"),
         pytest.param("`pwd`/bench.sh", id="command-substitution"),
         pytest.param("make build\nmake bench", id="multi-line"),
+        pytest.param("exec ./bench.sh", id="shell-builtin", marks=needs_posix_shell),
     ],
 )
 def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable_check(
@@ -375,6 +384,24 @@ def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable
     section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=".")
 
     assert _names_and_statuses(section) == [("adapter", "ok"), ("bench", "ok")]
+
+
+@pytest.fixture
+def faked_win32(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows' platform name, path separators and executable extensions, on any host."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    # A POSIX host knows only `/` as a separator; win32 also splits paths on `\`.
+    monkeypatch.setattr(os, "altsep", "\\")
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
+
+
+def test_build_bench_section_when_bench_path_holds_a_nul_does_report_it_not_found(tmp_path: Path):
+    section = build_bench_section(
+        bench="./bench\0.sh", adapter="metric-lines", base_dir=str(tmp_path)
+    )
+
+    assert _find(section, "executable").status == "warn"
 
 
 @pytest.mark.parametrize(
@@ -388,19 +415,59 @@ def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable
         ),
     ],
 )
+@pytest.mark.usefixtures("faked_win32")
 def test_build_bench_section_when_win32_bench_starts_with_a_windows_path_does_check_that_path(
     bench: str, executable: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     _stub_which(monkeypatch, None)
-    monkeypatch.setattr(sys, "platform", "win32")
-    # A POSIX host knows only `/` as a separator; win32 also splits paths on `\`.
-    monkeypatch.setattr(os, "altsep", "\\")
 
     section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
 
     check = _find(section, "executable")
     assert check.status == "warn"
     assert check.detail.startswith(f"{executable} ")
+
+
+@pytest.mark.parametrize(
+    ("named", "file_name", "status"),
+    [
+        pytest.param("bench", "bench.EXE", "ok", id="listed-extension-left-out"),
+        pytest.param("bench", "bench", "warn", id="file-without-extension"),
+        pytest.param("bench.EXE", "bench.EXE", "ok", id="extension-given"),
+    ],
+)
+@pytest.mark.usefixtures("faked_win32")
+def test_build_bench_section_when_win32_bench_is_a_path_does_find_only_a_file_with_an_extension(
+    named: str, file_name: str, status: str, tmp_path: Path
+):
+    # On a POSIX host the backslashes are part of the file's name, not separators.
+    script = tmp_path / rf".\tools\{file_name}"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.touch(mode=0o755)
+
+    section = build_bench_section(
+        bench=rf".\tools\{named} --fast", adapter="metric-lines", base_dir=str(tmp_path)
+    )
+
+    assert _find(section, "executable").status == status
+
+
+@pytest.mark.parametrize(
+    "bench",
+    [
+        pytest.param(r"%TOOLS%\bench.exe --fast", id="variable-expansion"),
+        pytest.param("call bench.bat", id="shell-builtin"),
+    ],
+)
+@pytest.mark.usefixtures("faked_win32")
+def test_build_bench_section_when_win32_bench_needs_cmd_does_skip_the_executable_check(
+    bench: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    _stub_which(monkeypatch, None)
+
+    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
+
+    assert _names_and_statuses(section) == [("adapter", "ok"), ("bench", "ok")]
 
 
 # ---------------------------------------------------------------------------
@@ -546,6 +613,41 @@ def test_build_doctor_report_when_runbook_unset_in_another_config_file_does_hint
     assert "gymrat init" not in hint
 
 
+@needs_symlinks
+@pytest.mark.parametrize(
+    ("link_is_in_the_repository", "init_suggested"),
+    [
+        pytest.param(True, True, id="link-at-the-root"),
+        pytest.param(False, False, id="link-elsewhere-to-the-root"),
+    ],
+)
+def test_build_doctor_report_when_config_is_a_symlink_does_hint_init_only_for_a_link_at_the_root(
+    repo: str, tmp_path: Path, *, link_is_in_the_repository: bool, init_suggested: bool
+):
+    root = Path(repo)
+    link_dir, target_dir = (root, tmp_path) if link_is_in_the_repository else (tmp_path, root)
+    target = write_raw(target_dir, "samples = 6\n")
+    link = link_dir / "gymrat.toml"
+    link.symlink_to(target)
+
+    report = build_doctor_report(CliFlags(config=str(link)), repo)
+
+    hint = _check(report, "Workflow", "runbook").hint or ""
+    assert ("gymrat init" in hint) is init_suggested
+
+
+@needs_symlinks
+def test_build_doctor_report_when_config_is_a_symlink_loop_does_fail_the_config_check(repo: str):
+    loop = Path(repo) / "gymrat.toml"
+    loop.symlink_to(loop)
+
+    report = build_doctor_report(CliFlags(config=str(loop)), repo)
+
+    check = _check(report, "Configuration", "config")
+    assert check.status == "fail"
+    assert str(loop) in check.detail
+
+
 # ---------------------------------------------------------------------------
 # bench executable — path-shaped token, run from a subdirectory
 # ---------------------------------------------------------------------------
@@ -618,6 +720,29 @@ def test_build_doctor_report_when_bench_is_a_path_does_resolve_it_against_the_re
     check = _check(report, "Bench", "executable")
     assert check.status == status
     assert path in check.detail
+
+
+@pytest.fixture
+def unsearchable_bench(tmp_path: Path) -> Iterator[str]:
+    """An executable bench in a directory stripped of its search bit, restored at teardown."""
+    directory = tmp_path / "locked"
+    directory.mkdir()
+    script = directory / "bench.sh"
+    script.touch(mode=0o755)
+    directory.chmod(0o000)
+    yield str(script)
+    directory.chmod(0o755)
+
+
+@needs_mode_bits
+def test_build_doctor_report_when_bench_directory_unsearchable_does_warn_naming_the_error(
+    tmp_path: Path, unsearchable_bench: str
+):
+    report = build_doctor_report(CliFlags(bench=unsearchable_bench), str(tmp_path))
+
+    check = _check(report, "Bench", "executable")
+    assert check.status == "warn"
+    assert os.strerror(errno.EACCES) in check.detail
 
 
 # ---------------------------------------------------------------------------
@@ -704,3 +829,23 @@ def test_render_doctor_report_when_scenario_rendered_does_match_its_golden(
     output = render_doctor_report(report, color=False)
 
     assert output.split("\n") == snapshot
+
+
+@pytest.mark.parametrize("color", [pytest.param(True, id="color"), pytest.param(False, id="plain")])
+@pytest.mark.parametrize(
+    "detail",
+    [
+        pytest.param(r"grep \[0-9] times.txt", id="before-bracket"),
+        pytest.param("C:\\tools\\", id="trailing"),
+    ],
+)
+def test_render_doctor_report_when_detail_holds_backslashes_does_print_them_as_given(
+    detail: str, color: bool
+):
+    reference = render_doctor_report(
+        single_check_report(Check("bench", "ok", "banana")), color=color
+    )
+
+    output = render_doctor_report(single_check_report(Check("bench", "ok", detail)), color=color)
+
+    assert strip_ansi(output) == strip_ansi(reference).replace("banana", detail)

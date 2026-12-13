@@ -37,10 +37,8 @@ import stat
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Literal
-
-from rich.markup import escape
 
 from gymrat.adapters.registry import get_adapter
 from gymrat.config import (
@@ -53,6 +51,7 @@ from gymrat.config import (
 )
 from gymrat.errors import GymratError
 from gymrat.git import try_git
+from gymrat.metric_name import escape_literal
 from gymrat.report.json_doc import render_document
 from gymrat.report.style import (
     format_hint,
@@ -61,7 +60,7 @@ from gymrat.report.style import (
 )
 from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
 from gymrat.session.paths import NotAGitRepositoryError, repo_root
-from gymrat.utils import balanced_counts_around, is_balanced
+from gymrat.utils import balanced_counts_around, is_balanced, os_error_reason
 
 # ---------------------------------------------------------------------------
 # report model and pure section builders
@@ -234,7 +233,9 @@ def _skill_file_check(*, present: bool | OSError) -> Check:
     """WARN naming the error when the skill file could not be checked, else its presence check."""
     if isinstance(present, OSError):
         return Check(
-            name="skill file", status="warn", detail=f"Could not check the skill file: {present}"
+            name="skill file",
+            status="warn",
+            detail=f"Could not check the skill file: {os_error_reason(present)}",
         )
     return _presence_check(
         Check(
@@ -427,8 +428,10 @@ def _header_line(report: DoctorReport) -> str:
 def _check_lines(status: CheckStatus, detail: str, hint: str | None) -> list[str]:
     glyph = markup(_STATUS_GLYPHS[status], _STATUS_STYLES[status])
     first, *continuations = detail.split("\n")
-    lines = [f"  {glyph} {escape(first)}"]
-    lines.extend(f"{_DETAIL_INDENT}{escape(line)}" for line in continuations)
+    lines = [f"  {glyph} {escape_literal(first, before_tag=False)}"]
+    lines.extend(
+        f"{_DETAIL_INDENT}{escape_literal(line, before_tag=False)}" for line in continuations
+    )
     if hint is not None:
         lines.append(f"{_DETAIL_INDENT}{format_hint(hint)}")
     return lines
@@ -496,6 +499,24 @@ def render_doctor_json(report: DoctorReport) -> str:
 
 _BENCH_TITLE = "Bench"
 _SHELL_OPERATOR_RE = re.compile(r"[;&|(){}<>\n]")
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+# Builtins that can start a bench: the shell runs them itself, so whether a file of
+# the same name exists says nothing about the bench.
+_POSIX_BUILTIN_RE = re.compile(
+    r"[.:\[]|alias|bg|break|builtin|cd|command|continue|echo|eval|exec|exit|export|false|fc|fg"
+    r"|hash|jobs|kill|printf|pwd|read|readonly|return|set|shift|source|test|times|trap|true|type"
+    r"|ulimit|umask|unset|wait"
+)
+_CMD_BUILTIN_RE = re.compile(
+    r"assoc|break|call|cd|chdir|cls|color|copy|date|del|dir|echo|erase|exit|for|goto|if|md|mkdir"
+    r"|mklink|move|path|pause|prompt|rd|rem|ren|rename|rmdir|set|shift|start|time|title|type|ver"
+    r"|verify|vol",
+    re.IGNORECASE,
+)
+
+# The extensions cmd.exe tries when PATHEXT is unset.
+_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 
 def detect_git_environment(cwd: str) -> GitEnvironment:
@@ -514,21 +535,30 @@ def detect_git_environment(cwd: str) -> GitEnvironment:
         return GitEnvironment(git_available=True, inside_git_repo=True, git_error=str(error))
 
 
+def _only_shell_resolves(word: str) -> bool:
+    """Whether ``word`` is a builtin of the platform's shell, or holds text the shell expands."""
+    if word.startswith("~") or "$" in word or "`" in word:
+        return True
+    if sys.platform == "win32":
+        return "%" in word or _CMD_BUILTIN_RE.fullmatch(word) is not None
+    return _POSIX_BUILTIN_RE.fullmatch(word) is not None
+
+
 def _first_command_word(bench: str) -> str | None:
     """Extract the first real executable from a shell command string.
 
-    Skips env-var assignments (``VAR=val``). The executable check is
-    meaningless for compound shell expressions (operators or several lines)
+    Skips the leading env-var assignments (``VAR=val``). The executable check
+    is meaningless for compound shell expressions (operators or several lines)
     and for a word only the shell can resolve (``~``, a variable, a command
-    substitution), so those yield no word. On win32 a backslash is a path
-    separator, not an escape, so the bench is split without POSIX escaping.
+    substitution, a builtin), so those yield no word. On win32 a backslash is a
+    path separator, not an escape, so the bench is split without POSIX escaping.
 
     Args:
         bench: The shell command string to extract the first token from.
 
     Returns:
-        The first non-assignment token, or ``None`` when no executable can be
-        checked statically.
+        The first token that is not an assignment, or ``None`` when no
+        executable can be checked statically.
     """
     if _SHELL_OPERATOR_RE.search(bench):
         return None
@@ -539,11 +569,24 @@ def _first_command_word(bench: str) -> str | None:
     except ValueError:
         return None
 
-    word = next((token for token in tokens if "=" not in token), None)
-    if word is None or word.startswith("~") or "$" in word or "`" in word:
+    word = next((token for token in tokens if not _ASSIGNMENT_RE.match(token)), None)
+    if word is None or _only_shell_resolves(word):
         return None
     # Non-POSIX splitting keeps a token's quotes; the executable is what they enclose.
     return word if posix else word.strip('"')
+
+
+def _files_run_for(executable: str, base_dir: str) -> list[Path]:
+    """The files the shell tries, in order, for an ``executable`` given as a path."""
+    target = Path(base_dir, executable)
+    if sys.platform != "win32":
+        return [target]
+
+    extensions = (os.environ.get("PATHEXT") or _DEFAULT_PATHEXT).split(os.pathsep)
+    with_extension = [Path(f"{target}{extension}") for extension in extensions if extension]
+    # cmd.exe never runs a file that has no extension.
+    has_extension = PureWindowsPath(executable).suffix != ""
+    return [target, *with_extension] if has_extension else with_extension
 
 
 def _executable_check(executable: str, base_dir: str) -> Check:
@@ -556,12 +599,20 @@ def _executable_check(executable: str, base_dir: str) -> Check:
             detail=f"{executable} {'is available' if found else 'was not found'} on PATH",
         )
 
-    target = Path(base_dir, executable)
-    if not target.is_file():
-        return Check(name="executable", status="warn", detail=f"{executable} was not found")
-    if not os.access(target, os.X_OK):
+    for candidate in _files_run_for(executable, base_dir):
+        is_file = _is_regular_file(candidate)
+        if isinstance(is_file, OSError):
+            return Check(
+                name="executable",
+                status="warn",
+                detail=f"Could not check {executable}: {os_error_reason(is_file)}",
+            )
+        if not is_file:
+            continue
+        if os.access(candidate, os.X_OK):
+            return Check(name="executable", status="ok", detail=f"{executable} is executable")
         return Check(name="executable", status="warn", detail=f"{executable} is not executable")
-    return Check(name="executable", status="ok", detail=f"{executable} is executable")
+    return Check(name="executable", status="warn", detail=f"{executable} was not found")
 
 
 def build_bench_section(*, bench: str | None, adapter: str | None, base_dir: str) -> CheckSection:
@@ -624,10 +675,23 @@ def _is_regular_file(path: Path) -> bool | OSError:
     """Whether ``path`` is a regular file, or the error that kept it from being checked."""
     try:
         return stat.S_ISREG(path.stat().st_mode)
-    except (FileNotFoundError, NotADirectoryError):
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        # A ValueError is a path no file can have, such as one holding a NUL.
         return False
     except OSError as error:
         return error
+
+
+def _init_reaches_config(config_path: str, base_dir: str) -> bool:
+    """Whether ``config_path`` is ``base_dir``'s ``gymrat.toml``, named from ``base_dir`` itself."""
+    config = Path(config_path)
+    try:
+        # A relative runbook resolves beside the path that names the config, so a link in
+        # another directory does not count even when it leads to the same file.
+        return config.parent.samefile(base_dir) and config.samefile(Path(base_dir, CONFIG_FILENAME))
+    except OSError:
+        # A missing file or a symlink loop is no config init could reach.
+        return False
 
 
 def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
@@ -655,7 +719,7 @@ def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
         config_path=inspection.config_path,
         # init writes its stub into base_dir, beside the implicit gymrat.toml only.
         init_reaches_config=inspection.config_path is None
-        or Path(inspection.config_path).resolve() == (Path(base_dir) / CONFIG_FILENAME).resolve(),
+        or _init_reaches_config(inspection.config_path, base_dir),
     )
     bench_section = build_bench_section(
         bench=inspection.bench,
