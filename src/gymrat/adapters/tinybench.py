@@ -10,7 +10,7 @@ task logs cannot shadow it.
 
 import json
 
-from pydantic import BaseModel, StrictStr, ValidationError
+from pydantic import BaseModel, StrictStr
 
 from gymrat.adapters.contract import TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -18,10 +18,10 @@ from gymrat.adapters.payload_entry import (
     NameWording,
     accepts_metric_prefix,
     error_tail,
-    first_problem,
     is_finite_or_warn,
     named_subject,
     record_metric,
+    validate_or_warn,
 )
 from gymrat.utils import NS_PER_MS, Number, WarnSink, warn_skip
 
@@ -57,8 +57,8 @@ class _CompletedResult(BaseModel):
 def _completed_p50_ns(quoted_name: str, result: dict[str, object], warn: WarnSink) -> float | None:
     """Read a task's median latency in nanoseconds, warning when the task is skipped.
 
-    The finite check runs on the nanosecond value, so a median that is finite in
-    milliseconds but overflows on conversion is skipped too.
+    Validation refuses a median that is not finite in milliseconds; one that
+    overflows on conversion is skipped too.
 
     Args:
         quoted_name: The JSON-escaped task name.
@@ -86,13 +86,11 @@ def _completed_p50_ns(quoted_name: str, result: dict[str, object], warn: WarnSin
         tail = f" with state {json.dumps(state)} (only a completed task yields a metric)"
         warn_skip(warn, subject, tail)
         return None
-    try:
-        p50 = _CompletedResult.model_validate(result).latency.p50
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc, ("result",)))
+    completed = validate_or_warn(_CompletedResult, result, warn, subject, ("result",))
+    if completed is None:
         return None
     # tinybench reports latency in milliseconds; a ``#time`` metric is in nanoseconds.
-    p50_ns = p50 * NS_PER_MS
+    p50_ns = completed.latency.p50 * NS_PER_MS
     if not is_finite_or_warn(p50_ns, warn, subject, "result.latency.p50"):
         return None
     return p50_ns
@@ -101,10 +99,8 @@ def _completed_p50_ns(quoted_name: str, result: dict[str, object], warn: WarnSin
 def _extract_task_metric(
     entry: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
 ) -> None:
-    try:
-        task = _Task.model_validate(entry)
-    except ValidationError as exc:
-        warn_skip(warn, named_subject("task", entry, "name"), first_problem(exc))
+    task = validate_or_warn(_Task, entry, warn, named_subject("task", entry, "name"))
+    if task is None:
         return
 
     quoted_name = json.dumps(task.name)

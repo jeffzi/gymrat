@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from gymrat.adapters.contract import AdapterError, ParsedOutput
 from gymrat.metric_name import MetricNameError, flaw_tail
@@ -356,6 +356,28 @@ def first_problem(exc: ValidationError, prefix: tuple[str, ...] = ()) -> str:
     if error["type"] == "missing":
         return f" with missing {key}"
     return _invalid_value_tail(key, phrase_for_error(error), error["input"])
+
+
+def validate_or_warn[ModelT: BaseModel](
+    model: type[ModelT], value: object, warn: WarnSink, subject: str, prefix: tuple[str, ...] = ()
+) -> ModelT | None:
+    """Validate part of a payload against ``model``, sending a skip warning when it does not fit.
+
+    Args:
+        model: The pydantic model to validate against.
+        value: The raw value as parsed from JSON.
+        warn: The sink that receives the warning.
+        subject: What is being skipped, as for :func:`~gymrat.utils.warn_skip`.
+        prefix: The path of ``value`` inside the entry, as for :func:`first_problem`.
+
+    Returns:
+        The validated model, or ``None`` when ``subject`` is to be skipped.
+    """
+    try:
+        return model.model_validate(value)
+    except ValidationError as exc:
+        warn_skip(warn, subject, first_problem(exc, prefix))
+        return None
 
 
 def is_finite_or_warn(value: float, warn: WarnSink, subject: str, key: str) -> bool:

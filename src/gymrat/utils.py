@@ -1245,5 +1245,8 @@ def _keep_integer(value: object, handler: ValidatorFunctionWrapHandler) -> float
     return value if isinstance(value, int) else number
 
 
-Number = Annotated[float, Strict(), WrapValidator(_keep_integer)]
-"""A JSON number; strict, so ``bool`` is rejected as JavaScript's ``typeof`` would."""
+Number = Annotated[float, Strict(), Field(allow_inf_nan=False), WrapValidator(_keep_integer)]
+"""A finite JSON number; strict, so ``bool`` is rejected as JavaScript's ``typeof`` would.
+
+``NaN``, either infinity, and an integer too large to convert to a float are rejected.
+"""

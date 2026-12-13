@@ -16,7 +16,7 @@ the run ends, after anything a wrapper such as ``npm run`` prints.
 import json
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StrictStr, ValidationError
+from pydantic import BaseModel, Field, StrictStr
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX, AdapterError
 from gymrat.adapters.payload_entry import (
@@ -24,10 +24,9 @@ from gymrat.adapters.payload_entry import (
     NameWording,
     accepts_metric_prefix,
     error_tail,
-    first_problem,
-    is_finite_or_warn,
     named_subject,
     record_metric,
+    validate_or_warn,
 )
 from gymrat.utils import Number, WarnSink, collapse_whitespace, warn_skip
 
@@ -135,31 +134,15 @@ def _named_versions(results: list[Any]) -> tuple[str, ...]:
     return tuple(labels)
 
 
-def _time_median(time: dict[str, object], subject: str, warn: WarnSink) -> float | None:
-    try:
-        median = _Time.model_validate(time).median
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc, ("time",)))
-        return None
-    if not is_finite_or_warn(median, warn, subject, "time.median"):
-        return None
-    return median
-
-
 def _record_step(
     time: dict[str, object], name: str, quoted: str, steps: dict[str, float], warn: WarnSink
 ) -> None:
     # The step pairs with the median just recorded under ``name``: when a later
     # result displaced an earlier one, the earlier result's step must not survive it.
     steps.pop(name, None)
-    subject = f"step of {quoted}"
-    try:
-        resolution = _Step.model_validate(time).resolution
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc, ("time",)))
-        return
-    if is_finite_or_warn(resolution, warn, subject, "time.resolution"):
-        steps[name] = resolution
+    step = validate_or_warn(_Step, time, warn, f"step of {quoted}", ("time",))
+    if step is not None:
+        steps[name] = step.resolution
 
 
 def _record_memory(
@@ -168,26 +151,21 @@ def _record_memory(
     if memory is None:
         return
     subject = f"memory metric of {quoted}"
-    try:
-        median = _Memory.model_validate(memory).median
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc, ("memory",)))
+    reading = validate_or_warn(_Memory, memory, warn, subject, ("memory",))
+    if reading is None:
         return
-    if median is None:
+    if reading.median is None:
         tail = ": memory.median is null (no pair of samples was free of a garbage collection)"
         warn_skip(warn, subject, tail)
         return
-    if is_finite_or_warn(median, warn, subject, "memory.median"):
-        record_metric(metrics, f"{prefix}{MEMORY_SUFFIX}", median, warn, _COLLISION_ADVICE)
+    record_metric(metrics, f"{prefix}{MEMORY_SUFFIX}", reading.median, warn, _COLLISION_ADVICE)
 
 
 def _extract_result_metrics(
     entry: object, metrics: dict[str, float], steps: dict[str, float], warn: WarnSink
 ) -> None:
-    try:
-        result = _Result.model_validate(entry)
-    except ValidationError as exc:
-        warn_skip(warn, named_subject("result", entry, "id"), first_problem(exc))
+    result = validate_or_warn(_Result, entry, warn, named_subject("result", entry, "id"))
+    if result is None:
         return
 
     prefix = f"{result.runtime.name}/{result.id}"
@@ -198,19 +176,19 @@ def _extract_result_metrics(
         warn_skip(warn, "result", f" with an error: {json.dumps(prefix)}{error_tail(message)}")
         return
 
-    median = None
+    time = None
     if result.time is not None:
-        median = _time_median(result.time, quoted, warn)
-        if median is None:
+        time = validate_or_warn(_Time, result.time, warn, quoted, ("time",))
+        if time is None:
             return
 
     wording = NameWording(skipped="result", label="Metric prefix", origin=json.dumps(prefix))
     if not accepts_metric_prefix(prefix, warn, wording):
         return
 
-    if result.time is not None and median is not None:
+    if result.time is not None and time is not None:
         name = f"{prefix}{TIME_SUFFIX}"
-        record_metric(metrics, name, median, warn, _COLLISION_ADVICE)
+        record_metric(metrics, name, time.median, warn, _COLLISION_ADVICE)
         _record_step(result.time, name, quoted, steps, warn)
     _record_memory(result.memory, prefix, quoted, metrics, warn)
 

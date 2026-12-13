@@ -11,7 +11,7 @@ import json
 import math
 import re
 
-from pydantic import BaseModel, Field, StrictStr, ValidationError
+from pydantic import BaseModel, Field, StrictStr
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.adapters.payload_entry import (
@@ -19,10 +19,9 @@ from gymrat.adapters.payload_entry import (
     NameWording,
     accepts_metric_prefix,
     error_tail,
-    first_problem,
-    is_finite_or_warn,
     named_subject,
     record_metric,
+    validate_or_warn,
 )
 from gymrat.utils import Number, WarnSink, warn_skip
 
@@ -159,16 +158,10 @@ def _record_heap_metric(
     if heap is None:
         return
     subject = f"memory metric of {quoted_alias}"
-    try:
-        avg = _Heap.model_validate(heap).avg
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc, ("stats", "heap")))
+    parsed = validate_or_warn(_Heap, heap, warn, subject, ("stats", "heap"))
+    if parsed is None or parsed.avg is None:
         return
-    if avg is None:
-        return
-    if not is_finite_or_warn(avg, warn, subject, "stats.heap.avg"):
-        return
-    record_metric(metrics, f"{prefix}{MEMORY_SUFFIX}", avg, warn, _COLLISION_ADVICE)
+    record_metric(metrics, f"{prefix}{MEMORY_SUFFIX}", parsed.avg, warn, _COLLISION_ADVICE)
 
 
 def _extract_run_metrics(
@@ -181,15 +174,8 @@ def _extract_run_metrics(
         warn_skip(warn, "run", f" with an error: {quoted_alias}{error_tail(run['error'])}")
         return
 
-    subject = f"run of {quoted_alias}"
-    try:
-        parsed = _Run.model_validate(run)
-    except ValidationError as exc:
-        warn_skip(warn, subject, first_problem(exc))
-        return
-
-    p50 = parsed.stats.p50
-    if not is_finite_or_warn(p50, warn, subject, "stats.p50"):
+    parsed = validate_or_warn(_Run, run, warn, f"run of {quoted_alias}")
+    if parsed is None:
         return
 
     wording = NameWording(
@@ -203,17 +189,16 @@ def _extract_run_metrics(
     if not accepts_metric_prefix(prefix, warn, wording):
         return
 
-    record_metric(metrics, f"{prefix}{TIME_SUFFIX}", p50, warn, _COLLISION_ADVICE)
+    record_metric(metrics, f"{prefix}{TIME_SUFFIX}", parsed.stats.p50, warn, _COLLISION_ADVICE)
     _record_heap_metric(parsed.stats.heap, prefix, quoted_alias, metrics, warn)
 
 
 def _extract_benchmark_metrics(
     benchmark: object, metrics: dict[str, float], _steps: dict[str, float], warn: WarnSink
 ) -> None:
-    try:
-        parsed = _Benchmark.model_validate(benchmark)
-    except ValidationError as exc:
-        warn_skip(warn, named_subject("benchmark", benchmark, "alias"), first_problem(exc))
+    subject = named_subject("benchmark", benchmark, "alias")
+    parsed = validate_or_warn(_Benchmark, benchmark, warn, subject)
+    if parsed is None:
         return
 
     for run in parsed.runs:
