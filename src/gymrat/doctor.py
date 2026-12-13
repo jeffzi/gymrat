@@ -125,6 +125,24 @@ class DoctorReport:
         return self.fail_count > 0
 
 
+@dataclass(frozen=True, slots=True)
+class GitEnvironment:
+    """A probe of git's availability and repository status, resolved without raising.
+
+    Attributes:
+        git_available: Whether a git binary runs at all.
+        inside_git_repo: Whether ``cwd`` sits inside a git repository.
+        repo_root_dir: The repository root, or ``None`` outside a repository.
+        git_error: Why repository detection failed, set only for a reason other
+            than "not a git repository".
+    """
+
+    git_available: bool
+    inside_git_repo: bool
+    repo_root_dir: str | None = None
+    git_error: str | None = None
+
+
 def create_doctor_report(
     environment: EnvironmentInfo, sections: list[CheckSection]
 ) -> DoctorReport:
@@ -142,9 +160,7 @@ def create_doctor_report(
     )
 
 
-def build_environment_section(
-    *, git_available: bool, inside_git_repo: bool, git_error: str | None = None
-) -> CheckSection:
+def build_environment_section(git: GitEnvironment) -> CheckSection:
     """FAIL when git is absent from PATH; WARN outside a repo or when the root won't resolve."""
     checks = [
         _presence_check(
@@ -154,7 +170,7 @@ def build_environment_section(
                 detail="git is not available on PATH",
                 hint="Install git: https://git-scm.com/downloads",
             ),
-            present=git_available,
+            present=git.git_available,
             ok_detail="git is available on PATH",
         ),
         _presence_check(
@@ -164,17 +180,17 @@ def build_environment_section(
                 detail="current directory is not inside a git repository",
                 hint="The compare command resolves refs against a git repository",
             ),
-            present=inside_git_repo,
+            present=git.inside_git_repo,
             ok_detail="current directory is inside a git repository",
         ),
     ]
 
-    if git_error is not None:
+    if git.git_error is not None:
         checks.append(
             Check(
                 name="git repository root",
                 status="warn",
-                detail=f"could not determine the repository root: {git_error}",
+                detail=f"could not determine the repository root: {git.git_error}",
                 hint=(
                     "Falling back to the current directory; commands may operate on the wrong path"
                 ),
@@ -236,7 +252,6 @@ def build_workflow_section(
     config: BenchlessConfig | None,
     *,
     skill_file_exists: bool | OSError,
-    config_file_exists: bool,
     config_path: str | None = None,
     init_reaches_config: bool = True,
 ) -> CheckSection:
@@ -255,12 +270,10 @@ def build_workflow_section(
             the error that kept its path from being checked; the skill file
             check then warns naming that error instead of reporting the file
             missing.
-        config_file_exists: Whether a config file was found. It picks the runbook
-            fix: ``gymrat init`` leaves an existing config file as it is, so the
-            stub comes from ``gymrat init`` and the key has to be added to that
-            file by hand.
-        config_path: The config file doctor read, named in the runbook fix when
-            ``config_file_exists``; ``None`` names the default ``gymrat.toml``.
+        config_path: The config file doctor read, or ``None`` when none was
+            found. It picks the runbook fix: ``gymrat init`` leaves an existing
+            config file as it is, so the stub comes from ``gymrat init`` and the
+            key has to be added to that file by hand.
         init_reaches_config: Whether ``gymrat init`` writes its runbook stub
             beside ``config_path``, where the runbook key resolves. When it does
             not (a config file named by ``--config`` or ``GYMRAT_CONFIG``), the
@@ -272,17 +285,16 @@ def build_workflow_section(
     if config is None:
         return _skipped_section(_WORKFLOW_SECTION_TITLE, _WORKFLOW_SKIP_CHECK_NAME)
 
-    named_config = config_path or CONFIG_FILENAME
-    if not config_file_exists:
+    if config_path is None:
         runbook_fix = "Run `gymrat init` to create a runbook, or add `runbook` to gymrat.toml."
     elif init_reaches_config:
         runbook_fix = (
             "Run `gymrat init` to create the runbook stub, then add "
-            f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to {named_config}.'
+            f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to {config_path}.'
         )
     else:
         runbook_fix = (
-            f"Write a runbook next to {named_config}, then add "
+            f"Write a runbook next to {config_path}, then add "
             f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to it.'
         )
     checks = [
@@ -486,24 +498,6 @@ _BENCH_TITLE = "Bench"
 _SHELL_OPERATOR_RE = re.compile(r"[;&|(){}<>\n]")
 
 
-@dataclass(frozen=True, slots=True)
-class GitEnvironment:
-    """A probe of git's availability and repository status, resolved without raising.
-
-    Attributes:
-        git_available: Whether a git binary runs at all.
-        inside_git_repo: Whether ``cwd`` sits inside a git repository.
-        repo_root_dir: The repository root, or ``None`` outside a repository.
-        git_error: Why repository detection failed, set only for a reason other
-            than "not a git repository".
-    """
-
-    git_available: bool
-    inside_git_repo: bool
-    repo_root_dir: str | None = None
-    git_error: str | None = None
-
-
 def detect_git_environment(cwd: str) -> GitEnvironment:
     """Probe git's availability and repository status from ``cwd``, without raising."""
     git_available = try_git(["--version"], cwd, allow_interrupt=True) is None
@@ -652,17 +646,12 @@ def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
 
     inspection = inspect_config(flags, base_dir)
 
-    env_section = build_environment_section(
-        git_available=git_env.git_available,
-        inside_git_repo=git_env.inside_git_repo,
-        git_error=git_env.git_error,
-    )
+    env_section = build_environment_section(git_env)
     config_section = build_config_section(inspection)
     settled = inspection.config
     workflow_section = build_workflow_section(
         settled,
         skill_file_exists=_is_regular_file(Path(base_dir) / SKILL_RELATIVE_PATH),
-        config_file_exists=inspection.config_path is not None,
         config_path=inspection.config_path,
         # init writes its stub into base_dir, beside the implicit gymrat.toml only.
         init_reaches_config=inspection.config_path is None

@@ -133,7 +133,7 @@ def test_build_environment_section_when_git_state_varies_does_set_each_check_sta
     git_available: bool, inside_git_repo: bool, checks: list[tuple[str, str]]
 ):
     section = build_environment_section(
-        git_available=git_available, inside_git_repo=inside_git_repo
+        GitEnvironment(git_available=git_available, inside_git_repo=inside_git_repo)
     )
 
     assert [(check.name, check.status) for check in section.checks] == checks
@@ -141,7 +141,7 @@ def test_build_environment_section_when_git_state_varies_does_set_each_check_sta
 
 def test_build_environment_section_when_git_error_given_does_add_a_root_check_naming_the_error():
     section = build_environment_section(
-        git_available=True, inside_git_repo=True, git_error="permission denied"
+        GitEnvironment(git_available=True, inside_git_repo=True, git_error="permission denied")
     )
 
     root = _find(section, "git repository root")
@@ -178,7 +178,7 @@ def test_build_config_section_when_problems_present_does_produce_one_fail_per_pr
 
 
 def test_build_workflow_section_when_problems_present_does_return_single_ok_skip_check():
-    section = build_workflow_section(None, skill_file_exists=True, config_file_exists=False)
+    section = build_workflow_section(None, skill_file_exists=True)
 
     assert [(check.name, check.status) for check in section.checks] == [("workflow", "ok")]
 
@@ -187,7 +187,6 @@ def test_build_workflow_section_when_runbook_unset_without_a_config_file_does_no
     section = build_workflow_section(
         _config(),
         skill_file_exists=True,
-        config_file_exists=False,
     )
 
     assert DEFAULT_RUNBOOK_PATH not in (_find(section, "runbook").hint or "")
@@ -197,7 +196,6 @@ def test_build_workflow_section_when_config_unset_does_warn_for_each_missing_pie
     section = build_workflow_section(
         _config(),
         skill_file_exists=False,
-        config_file_exists=False,
     )
 
     assert [(check.name, check.status) for check in section.checks] == [
@@ -240,7 +238,6 @@ def test_build_workflow_section_when_field_configured_does_report_its_check(
     section = build_workflow_section(
         config,
         skill_file_exists=True,
-        config_file_exists=False,
     )
 
     check = _find(section, name)
@@ -261,7 +258,6 @@ def test_build_workflow_section_when_samples_even_does_list_the_variant_counts_i
     section = build_workflow_section(
         _config(samples=samples),
         skill_file_exists=True,
-        config_file_exists=False,
     )
 
     check = _find(section, "samples")
@@ -272,7 +268,6 @@ def test_build_workflow_section_when_stop_has_no_keys_does_warn():
     section = build_workflow_section(
         _config(stop=StopConfig()),
         skill_file_exists=True,
-        config_file_exists=False,
     )
 
     assert _find(section, "stop").status == "warn"
@@ -282,7 +277,6 @@ def test_build_workflow_section_when_samples_odd_does_fail_naming_the_nearest_ba
     section = build_workflow_section(
         _config(samples=11),
         skill_file_exists=True,
-        config_file_exists=False,
     )
 
     samples = _find(section, "samples")

@@ -403,6 +403,24 @@ def test_scaffold_when_config_write_fails_does_raise_naming_the_config_with_the_
     assert exc_info.value.hint == "Read-only file system"
 
 
+def test_scaffold_when_directory_cannot_be_created_does_raise_with_the_os_reason_as_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def exploding_mkdir(path: object, mode: int = 0o777) -> None:
+        msg = "Read-only file system"
+        raise OSError(msg)
+
+    monkeypatch.setattr("os.mkdir", create_autospec(os.mkdir, side_effect=exploding_mkdir))
+
+    with pytest.raises(GymratError) as exc_info:
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
+
+    assert (SKILL_RELATIVE_PATH in str(exc_info.value), exc_info.value.hint) == (
+        True,
+        "Read-only file system",
+    )
+
+
 def test_scaffold_when_base_directory_missing_does_raise_without_creating_it(tmp_path: Path):
     base = tmp_path / "banana"
 
@@ -534,6 +552,25 @@ def test_scaffold_when_directory_appears_before_its_creation_does_leave_that_dir
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
 
     assert _tree(tmp_path) == {".claude": None, ".claude/skills": None}
+
+
+def test_scaffold_when_file_takes_a_directory_path_before_its_creation_does_raise_and_roll_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Another process puts a file at ``.claude`` after the blocked-path check.
+    real_mkdir = os.mkdir
+
+    def mkdir_that_finds_a_file(path: str | os.PathLike[str], mode: int = 0o777) -> None:
+        if Path(path).name == ".claude":
+            Path(path).write_text(STRAY_CONTENT, encoding="utf-8")
+        real_mkdir(path, mode)
+
+    monkeypatch.setattr("os.mkdir", create_autospec(os.mkdir, side_effect=mkdir_that_finds_a_file))
+
+    with pytest.raises(GymratError):
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
+
+    assert _tree(tmp_path) == {".claude": STRAY_CONTENT}
 
 
 # ---------------------------------------------------------------------------

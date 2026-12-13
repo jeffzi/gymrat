@@ -411,11 +411,8 @@ async def _terminate_and_reap(
     refused = kill_process_group(proc.pid, defer_refusal=True) or refused
     _close_pipes(proc)
     if not exited:
-        if reap_timeout is None:
-            await proc.wait()
-        else:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), reap_timeout)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(proc.wait(), reap_timeout)
     if refused:
         kill_process_group(proc.pid)
 
@@ -423,9 +420,8 @@ async def _terminate_and_reap(
 def _close_pipes(proc: asyncio.subprocess.Process) -> None:
     """Close the child's stdio pipes so a surviving descendant cannot grow buffers.
 
-    Closing the pipe transports drops the read ends, and feeding EOF to each
-    reader settles them deterministically for a snapshot taken without waiting
-    for the natural end of stream.
+    Closing the pipe transports drops the read ends. asyncio then feeds EOF to
+    each reader, so a snapshot need not wait for the natural end of stream.
 
     Only the pipe transports are closed, never the subprocess transport itself:
     closing that before the exit is recorded polls the child, reaping it behind
@@ -444,9 +440,6 @@ def _close_pipes(proc: asyncio.subprocess.Process) -> None:
             pipe = transport.get_pipe_transport(fd)
             if pipe is not None:
                 pipe.close()
-    for reader in (proc.stdout, proc.stderr):
-        if reader is not None and not reader.at_eof():
-            reader.feed_eof()
 
 
 async def _read_stream(reader: asyncio.StreamReader, buffer: OutputBuffer) -> None:
@@ -487,8 +480,7 @@ async def _feed_stdin(proc: asyncio.subprocess.Process, data: str | None) -> Non
                 stdin.write(data.encode())
                 await stdin.drain()
     finally:
-        with contextlib.suppress(OSError):
-            stdin.close()
+        stdin.close()
 
 
 def _stdin_error(stdin_task: asyncio.Task[None]) -> BaseException | None:
@@ -503,7 +495,7 @@ async def _await_normal(
     proc: asyncio.subprocess.Process,
     stdout_task: asyncio.Task[None],
     stderr_task: asyncio.Task[None],
-) -> None:
+) -> int:
     """Wait for both readers to reach EOF and the child to be reaped.
 
     Settling on stdio close rather than process exit is what captures output a
@@ -513,9 +505,12 @@ async def _await_normal(
         proc: The child to reap.
         stdout_task: The reader draining the child's stdout.
         stderr_task: The reader draining the child's stderr.
+
+    Returns:
+        The child's exit status, negative when a signal killed it.
     """
     await asyncio.gather(stdout_task, stderr_task)
-    await proc.wait()
+    return await proc.wait()
 
 
 def _build_result(stdout_buf: OutputBuffer, stderr_buf: OutputBuffer, exit_code: int) -> ExecResult:
@@ -749,11 +744,10 @@ async def _settle(
         # a normal completion.
         reader_error = normal_task.exception() if normal_task in done else None
         if normal_task in done and reader_error is None:
-            # A signal kill surfaces as a negative return code, and a child whose
-            # status has not been collected yet as None; both collapse to the
-            # failure code rather than leaking a negative or missing value.
-            returncode = proc.returncode
-            if returncode is None or returncode < 0:
+            # A signal kill surfaces as a negative return code; it collapses to the
+            # failure code rather than leaking a negative value.
+            returncode = normal_task.result()
+            if returncode < 0:
                 returncode = FAILURE_EXIT_CODE
             stdin_error = _stdin_error(stdin_task)
             if stdin_error is not None:
@@ -827,21 +821,17 @@ async def _run(
     except SpawnError as error:
         return _spawn_failure(str(error))
 
-    settled = False
     try:
-        result = await _settle(proc, options, OutputBuffer(), OutputBuffer())
-        settled = True
-        return result
+        return await _settle(proc, options, OutputBuffer(), OutputBuffer())
+    except BaseException:
+        # A run that left _settle by raising may have a reaped shell and a
+        # descendant still running in its group. It gets the full teardown, stop
+        # request and grace included, rather than only the bare group kill
+        # release_contained sends below.
+        await _terminate_and_reap(proc, reap_timeout=_CANCEL_REAP_TIMEOUT_S)
+        raise
     finally:
-        try:
-            # A run that left _settle by raising may have a reaped shell and a
-            # descendant still running in its group. It gets the full teardown,
-            # stop request and grace included, rather than only the bare group
-            # kill release_contained sends below.
-            if not settled or proc.returncode is None:
-                await _terminate_and_reap(proc, reap_timeout=_CANCEL_REAP_TIMEOUT_S)
-        finally:
-            release_contained(proc.pid)
+        release_contained(proc.pid)
 
 
 async def exec(command: str, options: ExecOptions) -> ExecResult | ExecTimeoutError:  # noqa: A001 -- names the subprocess executor `exec`
