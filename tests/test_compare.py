@@ -5,7 +5,8 @@ Unit tests fake the bench processes to pin how ``compare`` assembles a
 that judges every candidate against the shared baseline, and the
 candidate-paired restriction on the displayed baseline median. Others pin that the
 sample-balance refusal counts the baseline among the variants, and which variants that
-run under an env are refused before anything runs.
+run under an env are refused before anything runs: those of several envs, never those
+that share one.
 End-to-end tests drive real scratch repos and shell bench scripts through the full
 pipeline.
 """
@@ -57,17 +58,30 @@ def _options(*, samples: int, candidate_targets: tuple[str, ...] = ("cand",)) ->
 
 
 def _variant_options(
-    run: RunOptions, variants: _VarsByVariant, *, target: str | None = None
+    run: RunOptions,
+    variants: _VarsByVariant,
+    *,
+    target: str | None = None,
+    env_name: str | None = None,
 ) -> CompareOptions:
-    """Compare ``variants``, each at ``target`` or, without one, at the directory named by its label.
+    """Build the options of a comparison of ``variants``, the baseline first.
 
-    The env of a variant that has one takes the variant's label as its name.
+    Args:
+        run: The run settings every variant shares.
+        variants: Each variant's variables by its label; ``None`` gives it no env.
+        target: The target of every variant, or ``None`` to bench each at the
+            directory its label names.
+        env_name: The name of every env, or ``None`` to name each after its
+            variant's label.
+
+    Returns:
+        The options to pass to ``compare``.
     """
     baseline, *candidates = [
         VariantSpec(
             label=label,
             target=target or label,
-            env=None if variables is None else Env(name=label, vars=variables),
+            env=None if variables is None else Env(name=env_name or label, vars=variables),
         )
         for label, variables in variants.items()
     ]
@@ -206,7 +220,9 @@ async def test_compare_when_variants_run_under_envs_does_report_each_variants_en
 @pytest.mark.parametrize(
     ("variants", "refused"),
     [
-        pytest.param({"base": {"MODE": "fast"}, "cand": None}, "base", id="baseline"),
+        pytest.param(
+            {"base": {"MODE": "fast"}, "cand": {"MODE": "slow"}}, "base", id="several-envs"
+        ),
         pytest.param({"base": None, "cand": {}}, "cand", id="candidate-without-variables"),
     ],
 )
@@ -237,6 +253,33 @@ async def test_compare_when_two_envs_give_equal_environments_does_refuse_naming_
 
     assert "node-old" in str(caught.value)
     assert "node-new" in str(caught.value)
+
+
+async def test_compare_when_one_target_is_compared_with_itself_under_one_env_does_accept_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    install_pipeline(monkeypatch, tmp_path, {"base": [{"x": 1.0}] * 4})
+    variants: _VarsByVariant = {"first": {"MODE": "fast"}, "again": {"MODE": "fast"}}
+    run = run_options(samples=2, prepare=None)
+
+    result = await compare(_variant_options(run, variants, target="base", env_name="shared"))
+
+    assert [variant.env for variant in result.variants] == [
+        Env(name="shared", vars={"MODE": "fast"})
+    ] * 2
+
+
+async def test_compare_when_targets_share_one_env_does_prepare_each_in_place(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    variants: _VarsByVariant = {"base": {"MODE": "fast"}, "cand": {"MODE": "fast"}}
+    calls = install_pipeline(monkeypatch, tmp_path, _flat_rounds(variants, 2))
+    run = run_options(samples=2, prepare="prep")
+
+    await compare(_variant_options(run, variants, env_name="shared"))
+
+    prepared = [options.cwd for command, options in calls if command == "prep"]
+    assert sorted(prepared) == [str(tmp_path / "base"), str(tmp_path / "cand")]
 
 
 async def test_compare_when_the_shell_already_exports_what_sets_envs_apart_does_name_only_those_variables(

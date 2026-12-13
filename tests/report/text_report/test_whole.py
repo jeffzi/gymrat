@@ -10,8 +10,9 @@ improving geomean row is styled here; verdict-cell colors live in
 ``test_verdicts``.
 
 The comparison table's run header override and label truncation, the versions
-listed under that header, the hint for envs whose runs name no version, and the
-measurement report's golden output are pinned here too.
+listed under that header, the shared env the header names, the hint for envs
+whose runs name no version, and the measurement report's golden output are
+pinned here too.
 """
 
 from __future__ import annotations
@@ -420,15 +421,43 @@ def test_render_report_when_label_or_version_holds_markup_does_print_it_literall
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it():
-    env = Env(name="bare", vars={})
-    result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
-    without_envs = render_report(create_comparison_result())
+@pytest.mark.parametrize(
+    "name", [pytest.param("release", id="plain"), pytest.param("[bold]lts\\[1]", id="markup")]
+)
+def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_header(name: str):
+    env = Env(name=name, vars={})
+    result = create_comparison_result(
+        baseline_env=env,
+        baseline_versions=["node 26.12.1"],
+        candidates=[create_candidate(label=label, env=env) for label in ("first", "second")],
+    )
 
     report = render_report(result)
 
-    hint = report.removeprefix(without_envs).strip()
-    assert report.startswith(without_envs)
+    assert report.split("\n")[0].count(name) == 1
+    assert report.count(name) == 1
+
+
+@pytest.mark.parametrize(
+    "candidate_env",
+    [
+        pytest.param(Env(name="bare", vars={}), id="shared-env"),
+        pytest.param(Env(name="other", vars={}), id="several-envs"),
+        pytest.param(None, id="only-baseline-has-one"),
+    ],
+)
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it(
+    candidate_env: Env | None,
+):
+    result = create_comparison_result(
+        baseline_env=Env(name="bare", vars={}), candidates=[create_candidate(env=candidate_env)]
+    )
+    _, body_without_envs = render_report(create_comparison_result()).split("\n", maxsplit=1)
+
+    _, body = render_report(result).split("\n", maxsplit=1)
+
+    hint = body.removeprefix(body_without_envs).strip()
+    assert body.startswith(body_without_envs)
     assert hint
     assert "\n" not in hint
 
@@ -443,24 +472,38 @@ def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_wit
 def test_render_report_when_a_variant_under_an_env_names_a_version_does_render_as_without_envs(
     baseline_versions: list[str], candidate_versions: list[str]
 ):
-    def result_for(env: Env | None) -> ComparisonResult:
+    def result_for(baseline_env: Env | None, candidate_env: Env | None) -> ComparisonResult:
         return create_comparison_result(
-            baseline_env=env,
+            baseline_env=baseline_env,
             baseline_versions=baseline_versions,
-            candidates=[create_candidate(env=env, versions=candidate_versions)],
+            candidates=[create_candidate(env=candidate_env, versions=candidate_versions)],
         )
 
-    without_envs = render_report(result_for(None))
+    without_envs = render_report(result_for(None, None))
 
-    report = render_report(result_for(Env(name="release", vars={"NODE_ENV": "production"})))
+    report = render_report(
+        result_for(
+            Env(name="release", vars={"NODE_ENV": "production"}),
+            Env(name="debug", vars={"NODE_ENV": "development"}),
+        )
+    )
 
     assert report == without_envs
 
 
-def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables():
+@pytest.mark.parametrize(
+    "candidate_env",
+    [
+        pytest.param(Env(name="old", vars={"API_TOKEN": "maple"}), id="shared-env"),
+        pytest.param(Env(name="new", vars={"API_TOKEN": "cedar"}), id="several-envs"),
+    ],
+)
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables(
+    candidate_env: Env,
+):
     result = create_comparison_result(
         baseline_env=Env(name="old", vars={"API_TOKEN": "maple"}),
-        candidates=[create_candidate(env=Env(name="new", vars={"API_TOKEN": "cedar"}))],
+        candidates=[create_candidate(env=candidate_env)],
     )
 
     report = render_report(result, ReportOptions(verbose=True))

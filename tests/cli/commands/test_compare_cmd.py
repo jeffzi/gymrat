@@ -310,30 +310,66 @@ def test_compare_when_envs_given_does_compare_them_on_one_target_in_flag_order(
     assert [variant["median"] for variant in (metric["baseline"], *metric["candidates"])] == medians
 
 
+def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_under_it(
+    envs_repo: str,
+):
+    argv = ["compare", "main", ".", "edited=.", "--env", "large", "--format", "json"]
+
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 0, result.stderr
+    doc = json.loads(result.stdout)
+    metric = doc["metrics"]["x"]
+    assert [variant["label"] for variant in (doc["baseline"], *doc["candidates"])] == [
+        "main",
+        Path(envs_repo).name,
+        "edited",
+    ]
+    assert [variant["median"] for variant in (metric["baseline"], *metric["candidates"])] == [
+        3,
+        30,
+        30,
+    ]
+
+
 @pytest.mark.parametrize(
     ("argv", "named"),
     [
-        pytest.param(["main", "--env", "small"], "small", id="single-env"),
+        pytest.param(["--env", "small"], ["small"], id="single-env-without-a-target"),
+        pytest.param(["main", "--env", "small"], ["small"], id="single-env-on-one-target"),
         pytest.param(
-            ["main", "HEAD", "--env", "small", "--env", "large"], "HEAD", id="second-target"
+            ["main", "HEAD", "--env", "small", "--env", "large"],
+            ["small", "large"],
+            id="several-envs-on-several-targets",
+        ),
+        pytest.param(
+            ["main", "--env", "small", "--env", "large", "--env", "small"],
+            ["small"],
+            id="repeated-env",
+        ),
+        pytest.param(
+            ["main", "HEAD", "--env", "small", "--env", "small"],
+            ["small"],
+            id="repeated-env-on-several-targets",
         ),
         pytest.param(
             ["old=main", "--env", "small", "--env", "large"],
-            "old=main",
+            ["old=main"],
             id="labeled-target",
         ),
     ],
 )
-def test_compare_when_envs_misused_does_exit_two_naming_the_culprit(
-    argv: list[str], named: str, envs_repo: str
+def test_compare_when_envs_misused_does_exit_two_naming_the_culprits(
+    argv: list[str], named: list[str], envs_repo: str
 ):
     # A ref of that very name would bench if the label were not refused.
     run_git(["branch", "old=main"], envs_repo)
 
     result = runner.invoke(app, ["compare", *argv])
 
+    messages = _messages(result.stderr)
     assert result.exit_code == 2
-    assert named in _messages(result.stderr)
+    assert [name for name in named if name not in messages] == []
 
 
 @pytest.mark.usefixtures("envs_repo")
@@ -413,18 +449,28 @@ def test_compare_when_a_side_is_missing_without_envs_does_exit_two_naming_it(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("argv", "traced"),
+    [
+        pytest.param(
+            ["main", "--env", "large", "--env", "small"],
+            {"target": "main", "envs": ["large", "small"]},
+            id="several-envs-on-one-target",
+        ),
+        pytest.param(
+            ["main", "edited=.", "--env", "large"],
+            {"baseline": "main", "candidates": ["edited"], "envs": ["large"]},
+            id="one-env-shared-by-targets",
+        ),
+    ],
+)
 def test_compare_when_envs_given_does_record_their_names_without_variables(
-    envs_repo: str,
+    argv: list[str], traced: dict[str, object], envs_repo: str
 ):
-    argv = ["compare", "main", "--env", "large", "--env", "small"]
-
-    result = runner.invoke(app, argv)
+    result = runner.invoke(app, ["compare", *argv])
 
     assert result.exit_code == 0, result.stderr
-    assert last_command_record(envs_repo).args == {
-        "target": "main",
-        "envs": ["large", "small"],
-    }
+    assert last_command_record(envs_repo).args == traced
 
 
 @pytest.mark.parametrize(

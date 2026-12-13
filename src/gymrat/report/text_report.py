@@ -153,8 +153,15 @@ def paired_samples(samples: int) -> str:
     return pluralize(samples, "paired sample")
 
 
+def _shared_env_part(display: ComparisonResult) -> list[str]:
+    """The header part naming the env every variant ran under, empty when they share none."""
+    names = {None if variant.env is None else variant.env.name for variant in display.variants}
+    shared = names.pop() if len(names) == 1 else None
+    return [] if shared is None else [f"env: {escape_literal(shared, before_tag=False)}"]
+
+
 def _compare_header(display: ComparisonResult) -> str:
-    """The compare report's run header as markup: the baseline's role, the variants, the run."""
+    """The compare report's run header as markup: the variants, the run, the env they share."""
     candidate_names = ", ".join(
         markup(candidate.variant.label, VARIANT_NAME_STYLE) for candidate in display.candidates
     )
@@ -163,6 +170,7 @@ def _compare_header(display: ComparisonResult) -> str:
         f"baseline {markup(display.baseline.label, VARIANT_NAME_STYLE)} ↔ {candidate_names}",
         paired_samples(display.samples),
         display.adapter,
+        _shared_env_part(display),
     )
 
 
@@ -783,7 +791,8 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
     comparison table (single- or multi-candidate), a one-line verdict summary per
     candidate, the highlights block with any ``--fail-on`` gate trips, and — when
     non-empty — the footer of method lines and hints and the worktree-cleanup
-    footer. An env's variables are never printed: they can hold secrets.
+    footer. The run header names an env that every variant ran under. An env's
+    variables are never printed: they can hold secrets.
 
     Args:
         result: The comparison to draw.

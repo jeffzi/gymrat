@@ -8,8 +8,9 @@ candidate's delta at once. Each verdict is still sound evidence about its own
 candidate; the gap between two candidates' deltas is not a quantity this test
 measured.
 
-A variant can run under an env. Envs that give equal environments, or a prepare under
-an env in a directory benched in place, are refused before any command runs.
+Variants can share one env or run under several, told apart by name. Several envs are
+refused before any command runs when two of them give equal environments, or when one
+would run prepare in a directory benched in place.
 
 Rendering is the caller's job. Worktree cleanup and signal handling belong to
 :func:`~gymrat.worktree_sweep.run_with_worktrees`.
@@ -86,10 +87,10 @@ def _command_env(variables: Mapping[str, str]) -> dict[str, str]:
 
 
 def _refuse_equal_envs(specs: Sequence[VariantSpec]) -> None:
-    """Refuse two variants whose envs give their commands equal environments."""
+    """Refuse two differently named envs that give commands equal environments."""
     envs = [(spec.env, _command_env(spec.env.vars)) for spec in specs if spec.env is not None]
     for (env, environment), (other_env, other_environment) in combinations(envs, 2):
-        if environment != other_environment:
+        if env.name == other_env.name or environment != other_environment:
             continue
         message = f"Envs '{env.name}' and '{other_env.name}' give commands equal environments"
         # A variable only one of them declares can leave them equal only when the
@@ -105,7 +106,9 @@ def _refuse_equal_envs(specs: Sequence[VariantSpec]) -> None:
 
 
 def _refuse_in_place_prepare(variants: Sequence[tuple[VariantSpec, Target]]) -> None:
-    """Refuse an env on a target benched in place, where one prepare could overwrite another's."""
+    """Refuse several envs where a prepare benched in place could overwrite another's setup."""
+    if len({None if spec.env is None else spec.env.name for spec, _ in variants}) == 1:
+        return
     for spec, target in variants:
         if spec.env is not None and isinstance(target, InPlaceTarget):
             message = (
@@ -359,9 +362,9 @@ async def compare(options: CompareOptions) -> ComparisonResult:
     Raises:
         GymratError: When the sample count cannot balance the variants' run order
             or two envs give commands equal environments (both refused before
-            any worktree is created), prepare would run under an env in a
-            directory benched in place, the adapter is unknown, or a target is
-            neither a directory nor a resolvable ref.
+            any worktree is created), prepare would run under one of several
+            envs in a directory benched in place, the adapter is unknown, or a
+            target is neither a directory nor a resolvable ref.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
         AdapterError: When a bench run's output yields no usable metric or an

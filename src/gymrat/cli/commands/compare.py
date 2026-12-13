@@ -1,7 +1,7 @@
 """The ``gymrat compare`` command: one baseline against one or more candidates.
 
-The variants are either the targets named on the command line, or, with ``--env``,
-the config's envs, each run on one target.
+The variants are either the targets named on the command line, all under one of the
+config's envs when ``--env`` names one, or several of those envs, each run on one target.
 
 The action holds the repository lock for the length of the run, stops the
 progress reporter before any report or error text, renders the result to stdout
@@ -65,7 +65,7 @@ _BaselineArgument = Annotated[
     typer.Argument(
         metavar="BASELINE",
         help=(
-            r"\[label=]<ref|dir> to measure against; with --env, the <ref|dir> every "
+            r"\[label=]<ref|dir> to measure against; with several --env, the <ref|dir> every "
             "env runs on, which defaults to the current directory"
         ),
     ),
@@ -74,7 +74,7 @@ _CandidatesArgument = Annotated[
     list[str] | None,
     typer.Argument(
         metavar="CANDIDATES",
-        help=r"\[label=]<ref|dir>, each judged against the baseline; none with --env",
+        help=r"\[label=]<ref|dir>, each judged against the baseline; none with several --env",
     ),
 ]
 _EnvOption = Annotated[
@@ -82,7 +82,10 @@ _EnvOption = Annotated[
     typer.Option(
         "--env",
         metavar="<name>",
-        help="compare the config's envs on one target (repeatable: the first is the baseline)",
+        help=(
+            "run every target under one of the config's envs, or repeat it to compare "
+            "envs on one target (the first is the baseline)"
+        ),
     ),
 ]
 _VerboseOption = Annotated[
@@ -107,8 +110,9 @@ class CompareFlags(SharedFlags):
     Attributes:
         verbose: Whether the report names the statistical method behind each verdict.
         fail_on: The conditions that fail the run, OR-ed.
-        envs: The names of the config's envs to compare, the baseline first;
-            empty when the variants are targets.
+        envs: The names of the config's envs: one that every target runs under, or
+            several to compare on one target, the baseline first; empty to run
+            the targets under none.
     """
 
     verbose: bool = False
@@ -119,7 +123,9 @@ class CompareFlags(SharedFlags):
 def _target_variants(baseline: str | None, candidates: list[str]) -> list[VariantSpec]:
     """Parse the targets to compare, the baseline first, refusing a missing one."""
     if baseline is None:
-        message = "missing; name a baseline and at least one candidate, or pass --env."
+        message = (
+            "missing; name a baseline and at least one candidate, or pass --env at least twice."
+        )
         raise typer.BadParameter(message, param_hint=["BASELINE"])
     if not candidates:
         message = "missing; name at least one candidate to judge against the baseline."
@@ -130,28 +136,51 @@ def _target_variants(baseline: str | None, candidates: list[str]) -> list[Varian
     ]
 
 
-def _env_variants(
-    target: str | None, extra_targets: list[str], envs: tuple[str, ...]
-) -> list[VariantSpec]:
-    """Label the one target the envs share with each env's name; the envs wait for the config."""
-    if extra_targets:
-        message = f"'{extra_targets[0]}' is a second target; --env compares on one target."
-        raise typer.BadParameter(message, param_hint=["CANDIDATES"])
-    for name in envs:
+def _refuse_bad_env_names(envs: tuple[str, ...]) -> None:
+    """Refuse an ``--env`` value that cannot name an env, or a name given twice."""
+    for index, name in enumerate(envs):
         if is_blank(name) or "=" in name or LINE_TERMINATORS.search(name):
             message = (
                 f"{json.dumps(name)} cannot name an env; "
                 "--env takes the name of an [env.<name>] table in the config."
             )
             raise typer.BadParameter(message, param_hint=["--env"])
-    if len(envs) == 1:
-        message = f"'{envs[0]}' has nothing to be compared with; pass --env at least twice."
-        raise typer.BadParameter(message, param_hint=["--env"])
+        if name in envs[:index]:
+            message = f"'{name}' is given twice; name each env once."
+            raise typer.BadParameter(message, param_hint=["--env"])
+
+
+def _env_variants(target: str | None, envs: tuple[str, ...]) -> list[VariantSpec]:
+    """Label the one target several envs run on with each env's name."""
     shared = "." if target is None else target
     if parse_positional(shared, "BASELINE").label is not None:
-        message = f"'{shared}' has a label; with --env, each variant is labeled with its env."
+        message = (
+            f"'{shared}' has a label; with several --env, each variant is labeled with its env."
+        )
         raise typer.BadParameter(message, param_hint=["BASELINE"])
     return [VariantSpec(label=name, target=shared) for name in envs]
+
+
+def _parse_variants(
+    baseline: str | None, candidates: list[str], envs: tuple[str, ...]
+) -> list[VariantSpec]:
+    """Parse the variants to compare, the baseline first; their envs wait for the config."""
+    _refuse_bad_env_names(envs)
+    if len(envs) > 1 and candidates:
+        named = ", ".join(f"'{name}'" for name in envs)
+        message = (
+            f"several targets run under one env, not {named}; run the comparison once per env."
+        )
+        raise typer.BadParameter(message, param_hint=["--env"])
+    if len(envs) == 1 and not candidates:
+        message = (
+            f"'{envs[0]}' has nothing to be compared with; "
+            "name at least two targets, or pass --env at least twice."
+        )
+        raise typer.BadParameter(message, param_hint=["--env"])
+    if len(envs) > 1:
+        return _env_variants(baseline, envs)
+    return _target_variants(baseline, candidates)
 
 
 def _defined_env(name: str, defined: dict[str, dict[str, str]]) -> Env:
@@ -272,8 +301,8 @@ def _trace_args(flags: CompareFlags, variants: list[VariantSpec]) -> dict[str, o
     """The command record's ``args``: what was compared, never an env's variables."""
     baseline, *candidates = variants
     compared: dict[str, object] = (
-        {"target": baseline.target, "envs": list(flags.envs)}
-        if flags.envs
+        {"target": baseline.target}
+        if len(flags.envs) > 1
         else {
             "baseline": baseline.display_label,
             "candidates": [spec.display_label for spec in candidates],
@@ -282,6 +311,7 @@ def _trace_args(flags: CompareFlags, variants: list[VariantSpec]) -> dict[str, o
     return config_trace_args(
         flags,
         **compared,
+        envs=list(flags.envs) or None,
         fail_on=",".join(str(condition) for condition in flags.fail_on) or None,
     )
 
@@ -295,10 +325,10 @@ async def _compare_body(flags: CompareFlags, variants: list[VariantSpec]) -> Com
     try:
         config_resolved = resolve_config(flags)
         if flags.envs:
-            variants = [
-                replace(spec, env=_defined_env(name, config_resolved.env))
-                for spec, name in zip(variants, flags.envs, strict=True)
-            ]
+            envs = [_defined_env(name, config_resolved.env) for name in flags.envs]
+            if len(envs) == 1:
+                envs *= len(variants)
+            variants = [replace(spec, env=env) for spec, env in zip(variants, envs, strict=True)]
         baseline, *candidates = variants
         from gymrat import (  # noqa: PLC0415 -- lazy import keeps CLI startup off the heavy comparison stack
             compare as engine,
@@ -348,11 +378,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         fail_on=tuple(fail_on) if fail_on is not None else (),
         envs=tuple(env or ()),
     )
-    variants = (
-        _env_variants(baseline, candidates or [], flags.envs)
-        if flags.envs
-        else _target_variants(baseline, candidates or [])
-    )
+    variants = _parse_variants(baseline, candidates or [], flags.envs)
 
     async def run() -> None:
         warn_duration_over_budget(halve=False)
