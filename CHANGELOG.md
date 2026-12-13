@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   smaller change than the run could.
 - Accept a commit-message search such as `:/fix parser` as a target, and on Windows a revision that
   holds a character file names forbid, such as `main@{12:00}`.
+- Accept a bench command or config path that holds a byte that is not UTF-8, instead of refusing it
+  as blank, and take the median of very large whole-number readings instead of failing.
 
 ## [0.23.0] - 2026-12-12
 

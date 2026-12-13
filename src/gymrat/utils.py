@@ -388,7 +388,8 @@ def median(values: Sequence[float]) -> float:
         return ordered[middle]
     low, high = ordered[middle - 1], ordered[middle]
     total = low + high
-    if math.isinf(total):
+    # A comparison, unlike ``math.isinf``, accepts an integer past the float range.
+    if abs(total) > sys.float_info.max:
         # Halving first keeps a finite midpoint for two finite values near the
         # float maximum; adding first stays exact for subnormal values, which
         # halving would round away.
@@ -1136,12 +1137,15 @@ def is_blank(value: str) -> bool:
         value: The string to check.
 
     Returns:
-        Whether ``value`` is empty or holds only whitespace.
+        Whether ``value`` is empty or holds only whitespace. A lone surrogate, which
+        stands for a byte that is not UTF-8, is not whitespace.
     """
     try:
         _NON_BLANK_STR.validate_python(value)
-    except ValidationError:
-        return True
+    except ValidationError as error:
+        # pydantic refuses a lone surrogate before it tries the pattern, so only a
+        # pattern mismatch means blank.
+        return error.errors()[0]["type"] == "string_pattern_mismatch"
     return False
 
 

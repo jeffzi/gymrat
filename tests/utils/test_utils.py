@@ -36,6 +36,7 @@ from gymrat.utils import (
     format_duration,
     fraction_of_median,
     is_balanced,
+    is_blank,
     is_broken_pipe,
     is_positive_integer,
     is_tty,
@@ -695,6 +696,9 @@ def test_loads_strict_json_when_numbers_finite_does_decode_them_unchanged():
     [
         pytest.param([1.7e308, 1.7e308], 1.7e308, id="pair-near-float-max"),
         pytest.param([-1.7e308, 1.7e308], 0.0, id="pair-spanning-float-range"),
+        pytest.param(
+            [int(1.7e308), int(1.7e308)], 1.7e308, id="integer-pair-summing-past-float-max"
+        ),
     ],
 )
 def test_median_when_middle_pair_nears_the_float_limits_does_return_its_finite_midpoint(
@@ -705,32 +709,21 @@ def test_median_when_middle_pair_nears_the_float_limits_does_return_its_finite_m
     assert result == expected
 
 
+def test_median_when_odd_count_is_unsorted_does_return_the_middle_value():
+    result = median([3, 1, 2])
+
+    assert result == 2
+
+
 # ---------------------------------------------------------------------------
 # medians_by_name
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("rounds", "expected"),
-    [
-        pytest.param(
-            ({"total_ms": 100, "alloc_bytes": 40}, {"total_ms": 300}),
-            {"total_ms": 200, "alloc_bytes": 40},
-            id="even-count",
-        ),
-        pytest.param(
-            ({"total_ms": 300, "alloc_bytes": 40}, {"total_ms": 100}, {"total_ms": 200}),
-            {"total_ms": 200, "alloc_bytes": 40},
-            id="odd-count",
-        ),
-    ],
-)
-def test_medians_by_name_when_a_round_omits_a_metric_does_median_only_the_rounds_that_report_it(
-    rounds: tuple[dict[str, float], ...], expected: dict[str, float]
-):
-    medians = medians_by_name(rounds)
+def test_medians_by_name_when_a_round_omits_a_metric_does_median_only_the_rounds_that_report_it():
+    medians = medians_by_name(({"total_ms": 100, "alloc_bytes": 40}, {"total_ms": 300}))
 
-    assert medians == expected
+    assert medians == {"total_ms": 200, "alloc_bytes": 40}
 
 
 # ---------------------------------------------------------------------------
@@ -749,6 +742,24 @@ def test_first_line_when_text_has_several_lines_does_return_the_text_before_the_
     text: str, expected: str
 ):
     assert first_line(text) == expected
+
+
+# ---------------------------------------------------------------------------
+# is_blank
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        pytest.param(" \t\n", True, id="whitespace"),
+        pytest.param("\x1c\x1d\x1e\x1f", True, id="information-separators"),
+        pytest.param("\N{NO-BREAK SPACE}", True, id="non-ascii-whitespace"),
+        pytest.param(chr(0xDCFF), False, id="byte-that-is-not-utf-8"),
+    ],
+)
+def test_is_blank_when_given_text_does_report_true_only_for_whitespace(text: str, expected: bool):
+    assert is_blank(text) is expected
 
 
 # ---------------------------------------------------------------------------
