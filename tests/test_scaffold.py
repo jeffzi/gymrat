@@ -23,6 +23,7 @@ from gymrat.scaffold import (
     ScaffoldRequest,
     scaffold,
 )
+from tests._platform import needs_symlinks
 from tests.config._toml import EXISTING_CONFIG
 
 # ---------------------------------------------------------------------------
@@ -125,6 +126,7 @@ def test_scaffold_when_artifacts_already_exist_does_keep_them(
     } == {relative: _PLANTED[relative] for relative in planted}
 
 
+@needs_symlinks
 def test_scaffold_when_config_is_a_symlink_to_a_config_does_write_the_other_artifacts(
     tmp_path: Path,
 ):
@@ -268,27 +270,32 @@ def _file_at(relative: str) -> Callable[[Path], None]:
             _dangling_symlink_at("gymrat-runbook.md"),
             "gymrat-runbook.md",
             id="runbook-dangling-symlink",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _dangling_symlink_at("gymrat.toml"),
             "gymrat.toml",
             id="config-dangling-symlink",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _file_symlink_at("gymrat-runbook.md"),
             "gymrat-runbook.md",
             id="runbook-symlink-to-a-file",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _file_symlink_at(str(SKILL_RELATIVE_PATH)),
             str(SKILL_RELATIVE_PATH),
             id="skill-symlink-to-a-file",
+            marks=needs_symlinks,
         ),
         pytest.param(_file_at(".claude"), ".claude", id="skill-ancestor-a-file"),
         pytest.param(
             _dangling_symlink_at(".claude"),
             ".claude",
             id="skill-ancestor-a-dangling-symlink",
+            marks=needs_symlinks,
         ),
     ],
 )

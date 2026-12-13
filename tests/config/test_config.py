@@ -380,7 +380,7 @@ def test_inspect_config_when_relative_config_path_crosses_a_symlink_does_keep_th
     real_dir = tmp_path / "real"
     real_dir.mkdir()
     write_config(real_dir, {"bench": "a-bench"})
-    (tmp_path / "linked").symlink_to(real_dir, target_is_directory=True)
+    _link_directory(tmp_path / "linked", real_dir)
     monkeypatch.chdir(tmp_path)
 
     result = inspect_config(CliFlags(config="linked/gymrat.toml"))
