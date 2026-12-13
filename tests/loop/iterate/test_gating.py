@@ -463,6 +463,34 @@ def test_scoped_bench_when_win32_and_name_has_spaces_does_double_quote_it(
     assert '"decode large payload"' in command
 
 
+@pytest.mark.parametrize(
+    ("name", "quoted"),
+    [
+        pytest.param("decode\tlarge", '"decode\tlarge"', id="tab"),
+        pytest.param("decode&large", '"decode&large"', id="ampersand"),
+        pytest.param("decode|large", '"decode|large"', id="pipe"),
+        pytest.param("decode<large", '"decode<large"', id="less-than"),
+        pytest.param("decode>large", '"decode>large"', id="greater-than"),
+        pytest.param("decode^large", '"decode^large"', id="caret"),
+        pytest.param("decode%large", '"decode%large"', id="percent"),
+        pytest.param("decode!large", '"decode!large"', id="exclamation"),
+        pytest.param("decode(large", '"decode(large"', id="opening-parenthesis"),
+        pytest.param("decode)large", '"decode)large"', id="closing-parenthesis"),
+        pytest.param("decode=large", '"decode=large"', id="equals"),
+        pytest.param('decode"large', r'"decode\"large"', id="double-quote"),
+        pytest.param("decode&large\\", r'"decode&large\\"', id="trailing-backslash"),
+    ],
+)
+def test_scoped_bench_when_win32_and_name_holds_a_cmd_character_does_double_quote_only_that_name(
+    monkeypatch: pytest.MonkeyPatch, name: str, quoted: str
+):
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    command = scoped_bench(resolved_config(filter=FILTER), (name, "total_ms"))
+
+    assert command == f"npm run bench -- --filter {quoted} total_ms"
+
+
 # ---------------------------------------------------------------------------
 # derive_outcome
 # ---------------------------------------------------------------------------

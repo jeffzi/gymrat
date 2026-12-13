@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one that was refused or failed.
 - Keep showing the progress of a running `iterate` in the `supervise` dashboard however long one pass
   takes, and drop what a killed run left behind when the next `iterate` starts.
+- Quote a metric name that holds a character special to the Windows command shell when the `filter`
+  template passes it to the bench.
 
 ## [0.23.0] - 2026-12-12
 

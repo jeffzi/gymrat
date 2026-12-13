@@ -500,6 +500,10 @@ def scoped_bench(config: ResolvedConfig, names: Sequence[str]) -> str:
     return config.filter.replace(FILTER_PLACEHOLDER, quoted)
 
 
+# What cmd.exe splits on, acts on or expands in a bare word.
+_CMD_SPECIAL_CHARACTERS = frozenset(' \t&|<>^%!()="')
+
+
 def shell_quote_name(value: str) -> str:
     """``value`` as a single shell-safe word, platform-aware.
 
@@ -510,8 +514,16 @@ def shell_quote_name(value: str) -> str:
     so the rerun aborts the iteration with a ``CommandError``.
 
     On POSIX, ``shlex.quote`` handles safe-word detection and single-quote
-    escaping. On win32, ``cmd.exe`` uses double quotes, and
-    ``subprocess.list2cmdline`` produces the correct escaping.
+    escaping. On win32, a name holding a character ``cmd.exe`` treats specially
+    goes inside double quotes. Carets would not do: a filter that runs ``npm``
+    goes through a batch shim that parses its arguments a second time, after the
+    first parse has consumed the carets.
+
+    Double quotes leave two limits on win32:
+
+    - ``%VAR%`` still expands when ``VAR`` is a defined environment variable.
+    - An embedded ``"`` still breaks the argument: ``cmd.exe`` ignores the
+      backslash that escapes it and ends the quoted span there.
 
     Args:
         value: The metric name to shell-quote for the filter template.
@@ -520,5 +532,9 @@ def shell_quote_name(value: str) -> str:
         The shell-quoted string safe for interpolation into a command.
     """
     if sys.platform == "win32":
-        return subprocess.list2cmdline([value])
+        if _CMD_SPECIAL_CHARACTERS.isdisjoint(value):
+            return subprocess.list2cmdline([value])
+        # list2cmdline adds quotes only around whitespace, so a leading space forces
+        # them, along with the backslash escaping they need, and is then removed.
+        return '"' + subprocess.list2cmdline([f" {value}"]).removeprefix('" ')
     return shlex.quote(value)
