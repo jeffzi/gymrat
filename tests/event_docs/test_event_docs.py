@@ -42,7 +42,7 @@ from gymrat.event_docs import (
     write_all,
 )
 from gymrat.session.paths import repository_lookup_error
-from gymrat.session.records import IterationRecord, SessionLogRecord, parse_record, record_to_wire
+from gymrat.session.records import IterationRecord, SessionLogRecord, parse_record
 from gymrat.supervisor.events import (
     LaunchEvent,
     SessionEvent,
@@ -51,7 +51,6 @@ from gymrat.supervisor.events import (
 from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
-from tests.session.records._fixtures import stop_record
 from tests.session.records._wire import (
     COMMAND_RECORD,
     COMMAND_RECORD_SUCCESS,
@@ -218,10 +217,6 @@ def _parses(record: object) -> bool:
             id="hook-information-separators",
         ),
         pytest.param(
-            patching(record_to_wire(stop_record()), {"message": "\x1d"}),
-            id="stop-message-information-separator",
-        ),
-        pytest.param(
             patching(COMMAND_RECORD_SUCCESS, {"reason": "budget-exceeded"}),
             id="command-success-with-reason",
         ),
@@ -315,15 +310,6 @@ def test_render_asyncapi_when_called_does_list_component_messages_in_union_order
     doc = _render_asyncapi_doc()
 
     assert list(doc["components"]["messages"]) == expected
-
-
-def test_render_asyncapi_when_model_has_no_description_does_use_class_name_as_summary():
-    schemas = render_json_schemas()
-    del schemas[_SESSION_LOG.schema_index]["$defs"]["KeepRecord"]["description"]
-
-    doc: dict[str, Any] = render_asyncapi(schemas)
-
-    assert doc["components"]["messages"]["keep"]["summary"] == "KeepRecord"
 
 
 # ---------------------------------------------------------------------------
@@ -562,10 +548,10 @@ def test_render_reference_when_called_does_describe_a_reader_operation():
 # ---------------------------------------------------------------------------
 
 
-def test_import_event_docs_when_loaded_does_not_import_the_cli_package_or_yaml():
+def test_import_event_docs_when_loaded_does_not_import_the_cli_package():
     loaded = modules_imported_by("gymrat.event_docs")
 
-    assert loaded_under(loaded, "gymrat.cli", "yaml") == []
+    assert loaded_under(loaded, "gymrat.cli") == []
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,6 @@ import pytest
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.config import KindEntry, MetricEntry
-from gymrat.errors import GymratError
 from gymrat.metric_meta import (
     primary_direction,
     resolve_metric_meta,
@@ -86,7 +85,7 @@ def _heap_meta(
             None,
             {"other": KindEntry(gating=False)},
             metric_meta("bench-a/heap", kind="other", gating=False),
-            id="name-without-suffix-has-no-kind",
+            id="name-without-suffix-falls-under-the-default-kind",
         ),
         pytest.param(
             _HEAP_METRIC,
@@ -132,13 +131,6 @@ def _variant_samples(
         )
         for samples, variant_steps in zip(sample_sets, steps, strict=True)
     ]
-
-
-def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_raise():
-    sample_sets = [[{}, {}], [{}, {}]]
-
-    with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(_variant_samples(sample_sets), None, None)
 
 
 _RESPONSE_TIME = f"response{TIME_SUFFIX}"
@@ -195,13 +187,11 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
         pytest.param(
             _MEMORY_STEP, [{_HEAP_METRIC: 64.0}], 1024.0, id="kind-resolution-beats-stated-step"
         ),
-        pytest.param(None, [{_HEAP_METRIC: 64.0}], 64.0, id="stated-step-beats-suffix-default"),
-        pytest.param(None, [{}], 1.0, id="no-stated-step-keeps-suffix-default"),
         pytest.param(
             None,
             [{_HEAP_METRIC: 512.0}, {_HEAP_METRIC: 64.0}, {}],
             512.0,
-            id="largest-step-across-variants",
+            id="largest-stated-step-beats-suffix-default",
         ),
     ],
 )

@@ -14,15 +14,14 @@ finalized — the line it closes on.
 
 These fragments return rich-markup strings rather than raw ANSI, so a renderer
 decides color once through :func:`gymrat.report.style.render_lines`. Dynamic
-text inside a styled span is escaped so a metric named ``[i]`` renders literally.
+text goes through :func:`gymrat.metric_name.escape_literal`, so a name holding
+brackets or backslashes renders exactly as given.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, assert_never
-
-from rich.markup import escape
 
 from gymrat.metric_name import escape_literal, format_inline
 from gymrat.metric_name import parse as parse_metric_name
@@ -48,6 +47,11 @@ if TYPE_CHECKING:
     from gymrat.session.records import BaselineRecord, FinalizeRecord, SessionRecord
     from gymrat.session.schema import KeepReason, Outcome
     from gymrat.session.workspace import BaselineRef
+
+
+def _literal(text: str) -> str:
+    """``text`` escaped to render as given, where no markup tag follows it."""
+    return escape_literal(text, before_tag=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +182,7 @@ def format_loop_header(seq: int, samples: int) -> str:
     Returns:
         The header as a single rich-markup line.
     """
-    parts = [markup(f"iteration {seq}", "bold"), _COMPARED, escape(paired_samples(samples))]
+    parts = [markup(f"iteration {seq}", "bold"), _COMPARED, paired_samples(samples)]
     return join_header_parts(parts)
 
 
@@ -359,13 +363,13 @@ def format_status_header(session: SessionRecord) -> list[str]:
         join_header_parts(
             [
                 markup(f"session {session.session_id}", "bold"),
-                f"baseline {escape(baseline)}",
-                f"adapter {escape(session.config.adapter)}",
+                f"baseline {_literal(baseline)}",
+                f"adapter {_literal(session.config.adapter)}",
             ]
         ),
-        f"branch {escape(session.branch)}",
-        f"experiment worktree {escape(session.worktrees.experiment)}",
-        f"baseline worktree {escape(session.worktrees.baseline)}",
+        f"branch {_literal(session.branch)}",
+        f"experiment worktree {_literal(session.worktrees.experiment)}",
+        f"baseline worktree {_literal(session.worktrees.baseline)}",
     ]
 
 
@@ -437,9 +441,9 @@ def format_status_baseline(record: BaselineRecord) -> str:
     Returns:
         A separator-joined markup line naming the baseline and its medians.
     """
-    parts = [f"baseline {escape(record.label)}"]
+    parts = [f"baseline {_literal(record.label)}"]
     parts.extend(
-        f"{escape_literal(name, before_tag=False)} {format_value(median)}"
+        f"{_literal(name)} {format_value(median)}"
         for name, median in medians_by_name(record.samples).items()
     )
     return join_header_parts(parts)
@@ -485,7 +489,7 @@ def format_status_footer(summary: StatusSummary) -> list[str]:
 
 def format_status_stop(message: str) -> str:
     """The line a stopped session renders: the word and the first line of its message."""
-    return join_header_parts([markup("stopped", "bold"), escape(first_line(message))])
+    return join_header_parts([markup("stopped", "bold"), _literal(first_line(message))])
 
 
 def format_status_finalized(finalized: FinalizeRecord) -> str:
@@ -504,7 +508,7 @@ def format_status_finalized(finalized: FinalizeRecord) -> str:
     return join_header_parts(
         [
             markup("finalized", "bold"),
-            f"branch {escape(finalized.branch)}",
+            f"branch {_literal(finalized.branch)}",
             f"commit {finalized.commit[:SHORT_SHA_LENGTH]}",
         ]
     )

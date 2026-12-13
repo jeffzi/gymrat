@@ -33,9 +33,12 @@ from gymrat.report.loop import (
     format_status_footer,
     format_status_header,
     format_status_iteration,
+    format_status_stop,
     format_verdict_block,
 )
+from gymrat.report.style import render_lines
 from gymrat.session.workspace import BaselineRef, Worktrees
+from tests._ansi import strip_ansi
 from tests.report._assertions import render_plain
 from tests.session.records._fixtures import (
     ARCHIVED_SESSION_ID,
@@ -54,6 +57,12 @@ if TYPE_CHECKING:
 
     from gymrat.loop.start import StartResult
     from gymrat.report.loop import SettleState
+
+#: Names holding a backslash where rich markup would give it a meaning.
+BACKSLASH_NAMES = [
+    pytest.param("a\\[1]", id="backslash-before-bracket"),
+    pytest.param("case\\", id="ends-in-backslash"),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -184,6 +193,27 @@ def test_format_status_header_when_given_session_does_name_session_baseline_bran
     ]
 
 
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize("name", BACKSLASH_NAMES)
+def test_format_status_header_when_names_hold_backslash_does_print_them_exactly(
+    name: str, color: bool
+):
+    session = session_record(
+        baseline=BaselineRef(ref=name, sha=RECOGNIZABLE_BASELINE_SHA),
+        branch=name,
+        worktrees=Worktrees(experiment=name, baseline=name),
+    )
+
+    lines = format_status_header(session)
+
+    assert strip_ansi(render_lines(*lines, color=color)).split("\n") == [
+        f"session {SESSION_ID} · baseline {name}@a1b2c3d · adapter metric-lines",
+        f"branch {name}",
+        f"experiment worktree {name}",
+        f"baseline worktree {name}",
+    ]
+
+
 # ---------------------------------------------------------------------------
 # format_status_iteration
 # ---------------------------------------------------------------------------
@@ -268,6 +298,33 @@ def test_format_status_baseline_when_given_samples_does_state_label_and_median_p
     assert line == expected
 
 
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize("name", BACKSLASH_NAMES)
+def test_format_status_baseline_when_label_holds_backslash_does_print_it_exactly(
+    name: str, color: bool
+):
+    record = baseline_record(label=name, samples=({"total_ms": 15200},))
+
+    line = format_status_baseline(record)
+
+    assert strip_ansi(render_lines(line, color=color)) == f"baseline {name} · total_ms 15200"
+
+
+# ---------------------------------------------------------------------------
+# format_status_stop
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize("message", BACKSLASH_NAMES)
+def test_format_status_stop_when_message_holds_backslash_does_print_it_exactly(
+    message: str, color: bool
+):
+    line = format_status_stop(message)
+
+    assert strip_ansi(render_lines(line, color=color)) == f"stopped · {message}"
+
+
 # ---------------------------------------------------------------------------
 # format_status_footer
 # ---------------------------------------------------------------------------
@@ -320,3 +377,15 @@ def test_format_status_finalized_when_given_record_does_render_the_finalized_lin
     line = format_status_finalized(finalize_record())
 
     assert render_plain(line) == f"finalized · branch gymrat/{SESSION_ID}-final · commit ccccccc"
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize("name", BACKSLASH_NAMES)
+def test_format_status_finalized_when_branch_holds_backslash_does_print_it_exactly(
+    name: str, color: bool
+):
+    line = format_status_finalized(finalize_record(branch=name))
+
+    assert (
+        strip_ansi(render_lines(line, color=color)) == f"finalized · branch {name} · commit ccccccc"
+    )

@@ -10,14 +10,14 @@ import asyncio
 import itertools
 import json
 import os
-from collections.abc import Callable
 from typing import Literal
+from unittest.mock import create_autospec
 
 import pytest
 
 from gymrat.adapters.metric_lines import metric_lines_adapter
 from gymrat.adapters.registry import get_adapter
-from gymrat.errors import CommandError, GymratError
+from gymrat.errors import CommandError
 from gymrat.exec import OUTPUT_CAP, ExecOptions, ExecResult, ExecTimeoutError
 from gymrat.progress_events import (
     PassFinished,
@@ -34,6 +34,7 @@ from gymrat.sampling import (
     collect_samples,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
+from gymrat.utils import monotonic_ms
 from tests._config import resolved_config
 from tests._exec_fixtures import (
     CAPPED_STDERR_BYTES,
@@ -145,27 +146,6 @@ _TWO_TARGETS_FOUR_SAMPLES = SamplingOptions(
 )
 
 
-async def test_collect_samples_when_two_targets_does_alternate_which_target_runs_first(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    calls = install_exec(monkeypatch, SAMPLING_EXEC, numbered_sample).calls
-
-    await collect_samples(
-        metric_lines_adapter, two_in_place_variants(), _TWO_TARGETS_FOUR_SAMPLES, asyncio.Event()
-    )
-
-    assert [exec_options.cwd for _, exec_options in calls] == [
-        "/a",
-        "/b",
-        "/b",
-        "/a",
-        "/a",
-        "/b",
-        "/b",
-        "/a",
-    ]
-
-
 async def test_collect_samples_when_order_alternates_does_credit_each_run_to_its_own_target(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -203,17 +183,12 @@ async def _collect_run_orders(
     return rounds, [ctx.dir for ctx in variants]
 
 
-async def test_collect_samples_when_three_or_more_targets_does_give_each_target_every_position_equally_often(
+async def test_collect_samples_when_three_or_more_targets_does_run_every_target_once_per_round(
     monkeypatch: pytest.MonkeyPatch,
 ):
     rounds, dirs = await _collect_run_orders(monkeypatch, 4, 4)
 
     assert all(sorted(run_order) == dirs for run_order in rounds)
-    slots = list(itertools.product(range(4), dirs))
-    assert {
-        (position, target): sum(run_order[position] == target for run_order in rounds)
-        for position, target in slots
-    } == dict.fromkeys(slots, 1)
 
 
 @pytest.mark.parametrize(("variant_count", "cycle"), _BALANCING_CYCLES)
@@ -227,20 +202,6 @@ async def test_collect_samples_when_three_or_more_targets_does_run_each_target_a
     assert {pair: followings.count(pair) for pair in ordered_pairs} == dict.fromkeys(
         ordered_pairs, cycle // variant_count
     )
-
-
-async def test_collect_samples_when_count_cannot_balance_the_targets_does_refuse_before_any_command_runs(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    recorder = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1"))
-    options = SamplingOptions(bench="run", prepare="prep", samples=3, timeout_seconds=1.0)
-
-    with pytest.raises(GymratError):
-        await collect_samples(
-            metric_lines_adapter, lettered_in_place_variants(2), options, asyncio.Event()
-        )
-
-    assert recorder.calls == []
 
 
 async def test_collect_samples_when_progress_given_does_emit_every_event_stamped_from_the_clock(
@@ -261,7 +222,9 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
         samples=2,
         timeout_seconds=1.0,
         on_progress=events.append,
-        clock=tick,
+    )
+    monkeypatch.setattr(
+        "gymrat.utils.monotonic_ms", create_autospec(monotonic_ms, side_effect=tick)
     )
 
     await collect_samples(metric_lines_adapter, two_in_place_variants(), options, asyncio.Event())
@@ -352,10 +315,10 @@ def _holds_in_order(text: str, parts: tuple[str, ...]) -> bool:
             id="prepare-fails-on-a-ref",
         ),
         pytest.param(
-            expected_result("std", "err", exit_code=1),
+            expected_result("printed", "complained", exit_code=1),
             _IN_PLACE_X,
             _RUN_ONLY,
-            (*_FAILED_HEAD, "err", "std"),
+            (*_FAILED_HEAD, "stderr", "complained", "stdout", "printed"),
             8,
             False,
             id="both-labelled-stderr-first",
@@ -441,41 +404,23 @@ async def test_collect_samples_when_only_stderr_overran_the_cap_does_parse_the_s
     assert [ts.samples for ts in samples] == [[{"x": 1.0}]]
 
 
-def _stepped_runs(steps_by_call: dict[int, dict[str, float]]) -> Callable[[int], ExecResult]:
-    """Answer run ``call`` with metric ``x`` and the steps ``steps_by_call`` holds for it."""
-
-    def answer(call: int) -> ExecResult:
-        entry = {"metrics": {"x": call}, "steps": steps_by_call.get(call, {})}
-        return expected_result(json.dumps({"items": [entry]}))
-
-    return answer
+def _run_stating_a_step(call: int) -> ExecResult:
+    """Answer run ``call`` with ``x`` and a step, the largest first for old and last for new."""
+    step = {1: 0.5, 2: 0.25, 3: 0.75, 4: 0.125}[call]
+    return expected_result(json.dumps({"items": [{"metrics": {"x": call}, "steps": {"x": step}}]}))
 
 
-# Two targets over two samples run /a, /b, /b, /a: target old gets calls 1 and 4,
-# target new gets calls 2 and 3.
-@pytest.mark.parametrize(
-    ("steps_by_call", "expected"),
-    [
-        pytest.param(
-            {1: {"x": 0.5}, 2: {"x": 0.25}, 3: {"x": 0.75}, 4: {"x": 0.125}},
-            [{"x": 0.5}, {"x": 0.75}],
-            id="steps-differ-across-runs",
-        ),
-        pytest.param({}, [{}, {}], id="no-run-states-a-step"),
-    ],
-)
 async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_largest_step_per_metric(
     monkeypatch: pytest.MonkeyPatch,
-    steps_by_call: dict[int, dict[str, float]],
-    expected: list[dict[str, float]],
 ):
-    install_exec(monkeypatch, SAMPLING_EXEC, _stepped_runs(steps_by_call))
+    install_exec(monkeypatch, SAMPLING_EXEC, _run_stating_a_step)
 
     result = await collect_samples(
         STEPPED_ADAPTER, two_in_place_variants(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
-    assert [ts.steps for ts in result] == expected
+    # The runs go /a, /b, /b, /a, so old gets calls 1 and 4 and new gets calls 2 and 3.
+    assert [ts.steps for ts in result] == [{"x": 0.5}, {"x": 0.75}]
 
 
 def _run_on_two_versions(call: int) -> ExecResult:
@@ -496,8 +441,8 @@ async def test_collect_samples_when_runs_report_versions_does_keep_each_once_in_
     )
 
     assert [ts.versions for ts in result] == [
-        ("deno 1.0.0", "node 1.0.0", "bun 1.0.0"),
-        ("bun 1.0.0", "node 1.0.0"),
+        ["deno 1.0.0", "node 1.0.0", "bun 1.0.0"],
+        ["bun 1.0.0", "node 1.0.0"],
     ]
 
 

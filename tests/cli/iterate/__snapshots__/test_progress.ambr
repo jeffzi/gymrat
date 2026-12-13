@@ -39,6 +39,16 @@
   ○ record
   '''
 # ---
+# name: test_frame_when_last_confirm_pass_finished_does_hold_its_clock_with_no_time_left
+  '''
+  iterate #1 · session test-session · 35s elapsed
+  ○ prepare
+  ○ passes
+  ! judged +2.5% on geomean · 1 regressed: latency
+    confirming 1 metric · candidate ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2/2 00:05/00:05
+  ○ record
+  '''
+# ---
 # name: test_frame_when_passes_mid_run_does_show_pass_progress
   '''
   iterate #1 · session test-session · 01:04/02:24

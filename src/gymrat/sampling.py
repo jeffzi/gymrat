@@ -30,8 +30,8 @@ Besides collection, it holds the sampling dataclasses.
 import asyncio
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Self
 
@@ -150,7 +150,7 @@ class VariantSamples:
     ctx: VariantContext
     samples: list[dict[str, float]]
     steps: dict[str, float]
-    versions: tuple[str, ...] = ()
+    versions: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,8 +164,6 @@ class SamplingOptions:
         timeout_seconds: Per-command wall-clock budget, in seconds.
         on_progress: Invoked with each progress event, or ``None`` for silence.
         warn: Where an adapter sends complaints about output it could not read.
-        clock: A source of monotonic millisecond timestamps for event stamping.
-            Defaults to :func:`~gymrat.utils.monotonic_ms`.
     """
 
     bench: str
@@ -174,7 +172,6 @@ class SamplingOptions:
     timeout_seconds: float
     on_progress: ProgressCallback | None = None
     warn: WarnSink = warn_to_stderr
-    clock: Callable[[], float] = utils.monotonic_ms
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -220,7 +217,7 @@ class RunOptions:
             warn: Where an adapter sends complaints about unreadable output.
 
         Returns:
-            The run settings, with the collector's clock left at its default.
+            The run settings.
         """
         return cls(
             sampling=SamplingOptions(
@@ -307,8 +304,6 @@ async def collect_samples(
     require_balanced_samples(options.samples, len(variants))
     timeout_ms = int(options.timeout_seconds * MS_PER_SECOND)
     collected = [VariantSamples(ctx=ctx, samples=[], steps={}) for ctx in variants]
-    # Dictionaries rather than sets: their keys keep first-seen order.
-    versions: list[dict[str, None]] = [{} for _ in variants]
 
     def emit_pass(
         event: type[PassStarted] | type[PassFinished], round_number: int, ctx: VariantContext
@@ -320,18 +315,18 @@ async def collect_samples(
                 total_rounds=options.samples,
                 variant_count=len(variants),
                 label=ctx.label,
-                at_ms=options.clock(),
+                at_ms=utils.monotonic_ms(),
             ),
         )
 
     if options.prepare is not None:
         for ctx in variants:
             emit_progress(
-                options.on_progress, PrepareStarted(label=ctx.label, at_ms=options.clock())
+                options.on_progress, PrepareStarted(label=ctx.label, at_ms=utils.monotonic_ms())
             )
             await _run_command("prepare", None, options.prepare, ctx, timeout_ms, abort)
             emit_progress(
-                options.on_progress, PrepareFinished(label=ctx.label, at_ms=options.clock())
+                options.on_progress, PrepareFinished(label=ctx.label, at_ms=utils.monotonic_ms())
             )
 
     run_orders = _williams_order(len(variants))
@@ -347,12 +342,11 @@ async def collect_samples(
             parsed = adapter.parse(stdout, options.warn)
             collecting.samples.append(parsed.metrics)
             raise_steps(collecting.steps, parsed.steps)
-            versions[index].update(dict.fromkeys(parsed.versions))
+            collecting.versions.extend(
+                [version for version in parsed.versions if version not in collecting.versions]
+            )
 
-    return [
-        replace(collecting, versions=tuple(seen))
-        for collecting, seen in zip(collected, versions, strict=True)
-    ]
+    return collected
 
 
 def _williams_order(count: int) -> list[list[int]]:
@@ -659,31 +653,13 @@ def to_context(
         worktree = plan_worktree(target)
         worktrees.append(worktree)
         materialize_worktree(worktree, repo_dir)
-        directory = worktree.dir
+        directory, derived_label = worktree.dir, target.ref
     else:
-        directory = target.dir
+        directory, derived_label = target.dir, Path(target.dir).name
     return VariantContext(
         target=target,
         dir=directory,
-        label=resolve_label(spec.label, target),
+        label=derived_label if spec.label is None else spec.label,
         role=role,
         env=spec.env,
     )
-
-
-def resolve_label(explicit: str | None, target: Target) -> str:
-    """The display label for a target.
-
-    Args:
-        explicit: A caller-supplied label, or ``None`` to derive one.
-        target: The target a label is derived from when ``explicit`` is ``None``.
-
-    Returns:
-        ``explicit`` when given, else a ref's name, else an in-place target's
-        directory basename.
-    """
-    if explicit is not None:
-        return explicit
-    if isinstance(target, RefTarget):
-        return target.ref
-    return Path(target.dir).name

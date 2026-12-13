@@ -31,7 +31,6 @@ type checking.
 
 import json
 from collections.abc import Iterable
-from contextvars import ContextVar
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self, get_args
 
 from pydantic import (
@@ -43,6 +42,7 @@ from pydantic import (
     Strict,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     model_serializer,
     model_validator,
 )
@@ -69,7 +69,6 @@ from gymrat.utils import (
     VALUE_ERROR_PREFIX,
     coerce_integer,
     describe_key,
-    drop_prefix_errors,
     expected_got,
     phrase_for_error,
 )
@@ -83,8 +82,8 @@ if TYPE_CHECKING:
 # Validation and coercion helpers
 # ---------------------------------------------------------------------------
 
-
-_wire_validation: ContextVar[bool] = ContextVar("_wire_validation", default=False)
+#: The validation context :func:`parse_record` passes, which marks a value as read off the log.
+_WIRE_CONTEXT = {"wire": True}
 
 
 def _not_null(member: Any) -> BeforeValidator:  # noqa: ANN401 -- any type form TypeAdapter accepts
@@ -97,8 +96,8 @@ def _not_null(member: Any) -> BeforeValidator:  # noqa: ANN401 -- any type form 
     ``string_type`` for ``str``, a ``literal_error`` for a ``Literal`` -- so
     the problem message names the field's own type.
 
-    The check is skipped when the ``_wire_validation`` context variable is not
-    set, so Python-side construction with ``field=None`` passes through.
+    The check runs only under :data:`_WIRE_CONTEXT`, so Python-side construction
+    with ``field=None`` passes through.
 
     Args:
         member: The non-null type the optional field holds.
@@ -108,8 +107,8 @@ def _not_null(member: Any) -> BeforeValidator:  # noqa: ANN401 -- any type form 
     """
     adapter = TypeAdapter(member)
 
-    def check(value: object) -> object:
-        if value is None and _wire_validation.get():
+    def check(value: object, info: ValidationInfo) -> object:
+        if value is None and info.context == _WIRE_CONTEXT:
             # pydantic-core re-reports a ValidationError raised in a validator
             # as its own line errors, keeping their type, ctx and input.
             adapter.validate_python(value)
@@ -165,19 +164,9 @@ class _RecordEnvelope(BaseModel):
 
 
 class _SequencedEnvelope(_RecordEnvelope):
-    """Records tied to an iteration carry a sequence number.
+    """Records tied to an iteration carry its sequence number."""
 
-    Iteration, Keep, Discard, and Hook override ``seq`` as required;
-    Command inherits the optional default.
-    """
-
-    seq: Annotated[
-        int | SkipJsonSchema[None],
-        _not_null(int),
-        BeforeValidator(coerce_integer),
-    ] = Field(
-        default=None, description="Iteration sequence number, present on per-iteration records."
-    )
+    seq: _NonNegativeInt
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +175,7 @@ class _SequencedEnvelope(_RecordEnvelope):
 
 
 class SessionHooks(BaseModel):
-    """The hook commands a session was started with; an absent stage ran nothing."""
+    """The hook commands configured when the session started; an absent stage had none."""
 
     model_config = RECORD_CONFIG
 
@@ -275,7 +264,7 @@ class _DeltaPctSerializer(BaseModel):
 class IterationMetricVerdict(_DeltaPctSerializer):
     """How one metric moved, with the statistics behind the judgement.
 
-    ``delta_pct`` is ``None`` when a zero baseline median left the ratio
+    ``delta_pct`` is ``null`` when a zero baseline median left the ratio
     undefined; the field is always present so a dropped delta reads as a broken
     writer, not a degenerate measurement.
     """
@@ -289,7 +278,12 @@ class IterationMetricVerdict(_DeltaPctSerializer):
     method: Method = Field(description="Statistical test used to judge the metric.")
     p: _OptNumber = Field(default=None, description="P-value from the statistical test.")
     noise_pct: _OptNumber = Field(
-        default=None, description="Estimated noise as a percentage of the baseline median."
+        default=None,
+        description=(
+            "The noise band, in percent: 1.5 times the larger of the two sides' half-ranges, each"
+            " relative to that side's own median. It is never below 0.5 nor, for a metric with a"
+            " known measurement step, below 1.25 steps relative to the baseline median."
+        ),
     )
     detectable_pct: _OptNumber = Field(
         default=None,
@@ -329,7 +323,7 @@ class Confirm(BaseModel):
     """A confirmation rerun: which metrics it re-measured, and the samples it took.
 
     ``absent`` names metrics the rerun was asked about but skipped; it is
-    ``None`` when the rerun skipped none.
+    omitted when the rerun skipped none.
     """
 
     model_config = RECORD_CONFIG
@@ -363,7 +357,6 @@ class IterationRecord(_SequencedEnvelope):
     """
 
     type: Literal["iteration"] = Field(description="Record type discriminator.")
-    # pyrefly: ignore[bad-override-mutable-attribute] -- pydantic narrows optional to required
     seq: _PositiveInt = Field(description="Iteration sequence number, starting at 1.")
     samples: PairedSamples = Field(description="Raw sample rounds from both worktrees.")
     metrics: dict[str, IterationMetricVerdict] = Field(
@@ -401,10 +394,10 @@ class KeepChecks(BaseModel):
     configured: bool = Field(description="Whether checks were configured for this session.")
     passed: _OptBool = Field(default=None, description="Whether all configured checks passed.")
     stdout_bytes: _OptNonNegativeInt = Field(
-        default=None, description="Bytes the check command wrote to stdout."
+        default=None, description="Bytes the failing check command wrote to stdout."
     )
     stderr_bytes: _OptNonNegativeInt = Field(
-        default=None, description="Bytes the check command wrote to stderr."
+        default=None, description="Bytes the failing check command wrote to stderr."
     )
 
 
@@ -412,8 +405,12 @@ class KeepRecord(_SequencedEnvelope):
     """The settlement of an iteration: committed, or blocked with a reason."""
 
     type: Literal["keep"] = Field(description="Record type discriminator.")
-    # pyrefly: ignore[bad-override-mutable-attribute] -- pydantic narrows optional to required
-    seq: _NonNegativeInt = Field(description="Iteration sequence number this keep settles.")
+    seq: _NonNegativeInt = Field(
+        description=(
+            "Iteration sequence number this keep settles. A keep refused because nothing was"
+            " measured settles none and takes the next unused number."
+        )
+    )
     status: KeepStatus = Field(description="Whether the iteration was committed or blocked.")
     commit: _OptStr = Field(default=None, description="Git commit SHA when status is committed.")
     message: _OptStr = Field(default=None, description="Commit message when status is committed.")
@@ -428,8 +425,12 @@ class DiscardRecord(_SequencedEnvelope):
     """The reverted settlement of an iteration."""
 
     type: Literal["discard"] = Field(description="Record type discriminator.")
-    # pyrefly: ignore[bad-override-mutable-attribute] -- pydantic narrows optional to required
-    seq: _NonNegativeInt = Field(description="Iteration sequence number this discard settles.")
+    seq: _NonNegativeInt = Field(
+        description=(
+            "Iteration sequence number this discard settles. A discard that clears a keep blocked"
+            " by a gating regression takes the next unused number instead."
+        )
+    )
 
 
 class HookRecord(_SequencedEnvelope):
@@ -437,12 +438,14 @@ class HookRecord(_SequencedEnvelope):
 
     type: Literal["hook"] = Field(description="Record type discriminator.")
     stage: HookStage = Field(description="Whether the hook ran before or after the iteration.")
-    # pyrefly: ignore[bad-override-mutable-attribute] -- pydantic narrows optional to required
     seq: _NonNegativeInt = Field(
         description="Iteration sequence number this hook is associated with."
     )
     exit_code: Annotated[int, BeforeValidator(coerce_integer)] = Field(
-        description="Process exit code of the hook command."
+        description=(
+            "Exit code of the hook command, or 1 when it has none of its own: it timed out,"
+            " could not start, or was killed by a signal."
+        )
     )
     duration_ms: _Number = Field(description="Wall-clock milliseconds the hook command ran.")
     stdout_bytes: _NonNegativeInt = Field(description="Bytes the hook command wrote to stdout.")
@@ -512,7 +515,7 @@ _REASON_MEANINGS: dict[CommandReason, str] = {
 }
 
 
-class CommandRecord(_SequencedEnvelope):
+class CommandRecord(_RecordEnvelope):
     """A CLI command invocation: name, arguments, exit code, and optional reason.
 
     The ``exit_code`` / ``reason`` pairing is constrained: a zero exit has no
@@ -528,6 +531,13 @@ class CommandRecord(_SequencedEnvelope):
         }
     )
 
+    seq: Annotated[
+        int | SkipJsonSchema[None],
+        _not_null(int),
+        BeforeValidator(coerce_integer),
+    ] = Field(
+        default=None, description="Iteration sequence number, present on per-iteration records."
+    )
     type: Literal["command"] = Field(description="Record type discriminator.")
     name: Annotated[_NonEmptyStr, Field(description="CLI command name.")]
     args: dict[str, object] = Field(description="Arguments the command was invoked with.")
@@ -655,24 +665,20 @@ def parse_record(value: object) -> SessionLogRecord:
     if not isinstance(value, dict):
         message = f"Invalid session record: {expected_got('a JSON object', value)}"
         raise GymratError(message)
-    token = _wire_validation.set(True)
     try:
-        return SESSION_LOG_ADAPTER.validate_python(value, by_alias=True, by_name=False)
+        return SESSION_LOG_ADAPTER.validate_python(
+            value, by_alias=True, by_name=False, context=_WIRE_CONTEXT
+        )
     except ValidationError as exc:
         errors = exc.errors()
         _raise_discriminator_error(errors, value)
-        remaining = drop_prefix_errors(errors)
-        error = remaining[0]
+        error = errors[0]
         if error["type"] == "missing":
             # An unknown key next to a missing one is usually the missing key
             # under the wrong name (a typo, or a field name in place of its
             # alias), so name the key the record actually carries.
-            error = next(
-                (other for other in remaining if other["type"] == "extra_forbidden"), error
-            )
+            error = next((other for other in errors if other["type"] == "extra_forbidden"), error)
         raise GymratError(_message_for_error(error, value)) from exc
-    finally:
-        _wire_validation.reset(token)
 
 
 def _raise_discriminator_error(errors: list[ErrorDetails], value: dict[str, object]) -> None:
@@ -691,31 +697,10 @@ def _raise_discriminator_error(errors: list[ErrorDetails], value: dict[str, obje
     error_type = errors[0]["type"]
     if error_type not in ("union_tag_not_found", "union_tag_invalid"):
         return
-    type_value = value.get("type")
-    tag_missing = error_type == "union_tag_not_found" and type_value is None and "type" not in value
-    rendered = "undefined" if tag_missing else json.dumps(type_value)
+    rendered = json.dumps(value["type"]) if "type" in value else "undefined"
     hint = "Expected one of: " + ", ".join(wire_type(member) for member in SESSION_LOG_MODELS) + "."
     message = f"Unknown session record type: {rendered}"
     raise GymratError(message, hint=hint)
-
-
-def _strip_type_prefix(loc: tuple[int | str, ...], record_type: str) -> tuple[int | str, ...]:
-    """Strip the discriminated-union type prefix from an error location.
-
-    The ``TypeAdapter`` on the tagged union prepends the record type (e.g.
-    ``"iteration"``) to every field-level error location, which the display
-    path expects without that prefix.
-
-    Args:
-        loc: A pydantic error location.
-        record_type: The record's ``type`` value.
-
-    Returns:
-        The location tuple without the leading type segment.
-    """
-    if loc and loc[0] == record_type:
-        return loc[1:]
-    return loc
 
 
 def _walk_to_target(
@@ -755,35 +740,6 @@ def _walk_to_target(
     return _walk_to_target(rest, node, target)
 
 
-def _greedy_walk(loc: tuple[int | str, ...], node: object) -> tuple[int | str, ...]:
-    """Consume every location segment that names a key or index of ``node``.
-
-    Used when the error's ``input`` cannot be located by identity: it is a
-    scalar, whose object CPython may share with equal values elsewhere in the
-    record, or a container a ``BeforeValidator`` replaced with a new object no
-    walk can land on. Without a target to confirm against, a segment that also
-    names a key or index of ``node`` is always followed; a tag segment naming
-    nothing in the input is skipped, leaving ``node`` unchanged for the next
-    segment.
-
-    Args:
-        loc: The remaining location segments to consume.
-        node: The record node the walk is currently on.
-
-    Returns:
-        The consumed segments.
-    """
-    if not loc:
-        return ()
-    segment, rest = loc[0], loc[1:]
-    match node:
-        case dict() if segment in node:
-            return (segment, *_greedy_walk(rest, node[segment]))
-        case list() if isinstance(segment, int) and 0 <= segment < len(node):
-            return (segment, *_greedy_walk(rest, node[segment]))
-    return _greedy_walk(rest, node)
-
-
 def _data_path(
     loc: tuple[int | str, ...], record: dict[str, object], target: object, *, missing: bool
 ) -> tuple[int | str, ...]:
@@ -805,9 +761,8 @@ def _data_path(
     ``BeforeValidator`` that coerces ``0.0`` to ``0`` hands back that shared
     object -- so identity would land on whichever equal value the walk meets
     first, anywhere in the record. For a scalar, and whenever no path reaches
-    a container ``target`` because a ``BeforeValidator`` replaced it,
-    ``_greedy_walk`` follows every segment that matches a key or index
-    instead.
+    a container ``target`` because a ``BeforeValidator`` replaced it, every
+    segment that matches a key or index is followed instead.
 
     Args:
         loc: A pydantic error location, relative to ``record``.
@@ -826,10 +781,18 @@ def _data_path(
         case _:
             path = None
     if path is None:
-        path = _greedy_walk(walked, record)
-    if missing and loc:
-        path = (*path, loc[-1])
-    return path
+        path = ()
+        node: object = record
+        for segment in walked:
+            match node:
+                case dict() if segment in node:
+                    node = node[segment]
+                case list() if isinstance(segment, int) and 0 <= segment < len(node):
+                    node = node[segment]
+                case _:
+                    continue
+            path = (*path, segment)
+    return (*path, *loc[-1:]) if missing else path
 
 
 def _message_for_error(error: ErrorDetails, record: dict[str, object]) -> str:
@@ -843,17 +806,14 @@ def _message_for_error(error: ErrorDetails, record: dict[str, object]) -> str:
 
     Args:
         error: The pydantic ``ErrorDetails`` being translated.
-        record: The raw record that failed validation; its ``type`` is the
-            union member tag stripped from the error location.
+        record: The raw record that failed validation.
 
     Returns:
         A human-readable problem string for the error.
     """
-    record_type = str(record.get("type", ""))
     missing = error["type"] == "missing"
-    path = _data_path(
-        _strip_type_prefix(error["loc"], record_type), record, error["input"], missing=missing
-    )
+    # The record union leads every location with the tag of the member it validated against.
+    path = _data_path(error["loc"][1:], record, error["input"], missing=missing)
     key = describe_key(path)
     if missing:
         return f"Missing session record key: {key}"
@@ -863,8 +823,7 @@ def _message_for_error(error: ErrorDetails, record: dict[str, object]) -> str:
         # Pydantic renders a model validator's ValueError as
         # "Value error, <text>"; surface <text> directly.
         msg = error["msg"].removeprefix(VALUE_ERROR_PREFIX)
-        separator = ": " if key else ""
-        return f"Invalid session record: {key}{separator}{msg}"
+        return f"Invalid session record: {msg}"
     detail = expected_got(phrase_for_error(error), error["input"])
     return f"Invalid session record value for {key}: {detail}"
 
@@ -884,7 +843,7 @@ AttrValue = str | int | float | bool
 _SKIPPED_FIELD_NAMES = frozenset({"at", "seq", "type"})
 
 
-def add_iteration_seq(attrs: "Attrs", record: _SequencedEnvelope) -> None:
+def add_iteration_seq(attrs: "Attrs", record: _SequencedEnvelope | CommandRecord) -> None:
     """Add the iteration sequence number to ``attrs``, when the record carries one."""
     if record.seq is not None:
         attrs[ITERATION_SEQ] = record.seq

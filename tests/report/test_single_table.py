@@ -102,7 +102,7 @@ def test_render_report_when_sectioned_names_carry_brackets_does_print_them_liter
 def _flat_result(geomean: GeomeanResult) -> ComparisonResult:
     """The three ``other`` metrics of a mixed-methods run, closed on ``geomean``."""
     return create_comparison_result(
-        metrics=mixed_methods_result(n=10).metrics,
+        metrics=mixed_methods_result().metrics,
         candidates=[
             create_candidate(
                 kinds=[

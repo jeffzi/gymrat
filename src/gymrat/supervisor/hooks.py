@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING
 
 from gymrat.session.paths import experiment_worktree_dir
 from gymrat.supervisor.events import FILE_PATH_TOOLS
+from gymrat.utils import is_invalid_name_error
 
 if TYPE_CHECKING:
     from claude_agent_sdk import HookCallback, HookContext, HookMatcher
@@ -73,9 +74,6 @@ _EDITING_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 # Differs from tempfile.gettempdir() on macOS, where $TMPDIR is per-user.
 _POSIX_TMP = Path("/tmp")  # noqa: S108 -- only recognized as a scratch root, never written to
-
-# The Windows error code for a file name the system rejects, such as one holding a tab.
-_ERROR_INVALID_NAME = 123
 
 
 def check_file_edit(hook_input: Mapping[str, object], root: Path) -> str | None:
@@ -175,7 +173,7 @@ def _stat_if_present(path: Path) -> os.stat_result | None:
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as error:
-        if getattr(error, "winerror", None) == _ERROR_INVALID_NAME:
+        if is_invalid_name_error(error):
             return None
         raise
 

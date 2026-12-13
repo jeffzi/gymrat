@@ -97,18 +97,6 @@ class ScaffoldResult:
     skill: ScaffoldArtifact
 
 
-def _make_directory(directory: Path) -> bool:
-    try:
-        directory.mkdir()
-    except OSError:
-        # A directory that is already there belongs to whoever made it, even
-        # when it appeared after this run found it missing.
-        if not directory.is_dir():
-            raise
-        return False
-    return True
-
-
 def _make_directories(directory: Path, base_dir: Path, created: list[Path]) -> None:
     """Create ``directory`` and its missing ancestors below ``base_dir``, recording each one made.
 
@@ -127,15 +115,18 @@ def _make_directories(directory: Path, base_dir: Path, created: list[Path]) -> N
         OSError: When a directory cannot be created, ``base_dir`` included
             when it is missing.
     """
-    if directory == base_dir:
-        return
-    try:
-        made = _make_directory(directory)
-    except FileNotFoundError:
-        _make_directories(directory.parent, base_dir, created)
-        made = _make_directory(directory)
-    if made:
-        created.append(directory)
+    current = base_dir
+    for part in directory.relative_to(base_dir).parts:
+        current /= part
+        try:
+            current.mkdir()
+        except OSError:
+            # A directory that is already there belongs to whoever made it, even
+            # when it appeared after this run started.
+            if not current.is_dir():
+                raise
+        else:
+            created.append(current)
 
 
 def _write_artifact(
@@ -167,9 +158,12 @@ def _write_artifact(
         if full_path.is_file():
             return ScaffoldArtifact(path=relative, status="exists")
         _make_directories(full_path.parent, base_dir, created_directories)
-        create_text_atomic(full_path, content)
-    except FileExistsError:
-        return ScaffoldArtifact(path=relative, status="exists")
+        # Only this call's FileExistsError means the artifact is there: the one
+        # above reports a file standing where a directory belongs.
+        try:
+            create_text_atomic(full_path, content)
+        except FileExistsError:
+            return ScaffoldArtifact(path=relative, status="exists")
     except OSError as exc:
         msg = f"Cannot write {relative} in {base_dir}"
         raise GymratError(msg, hint=str(exc)) from exc
@@ -322,15 +316,15 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
         msg = f"Cannot access {config_path}: {error}"
         raise GymratError(msg, hint="Check directory permissions.") from error
 
-    # An existing config is kept as-is, so its bench command stands in for the flag.
-    config_content = None if config_exists else _prepare_config(request)
-    skill_content = read_bundled_skill() if request.install_skill else None
-
     blocked = _blocked_paths(base_dir, request)
     if blocked:
         paths = ", ".join(blocked)
         msg = f"Blocked path: {paths}"
         raise GymratError(msg, hint="Remove or rename the blocking entry and re-run.")
+
+    # An existing config is kept as-is, so its bench command stands in for the flag.
+    config_content = None if config_exists else _prepare_config(request)
+    skill_content = read_bundled_skill() if request.install_skill else None
 
     artifacts: list[ScaffoldArtifact] = []
     created_directories: list[Path] = []

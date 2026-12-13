@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[env.<name>]` table in `gymrat.toml`.
 - Show the versions each variant of a comparison ran on, in the text report and the JSON document,
   when the adapter reports them, as `repset` does.
+- List each hook that ran, with its exit code and whether it timed out, in the
+  `iterate --format json` document.
 
 ### Changed
 
@@ -21,11 +23,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an object with `label`, `env` and `versions`; read `label` where you read the string.
 - **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
   with the baseline; update any script that reads 0 as a pass for such a run.
+- **Breaking:** Remove `band_pct` from each candidate of a metric in the `compare --format json`
+  document; read `noise_pct` where `method` is `band`.
+- **Breaking:** Publish the AsyncAPI description of the logs as `schemas/asyncapi.json` instead of
+  `schemas/asyncapi.yaml`; point any tool that reads it at the new file.
 
 ### Fixed
 
 - Refuse a `repset` report that holds two versions of one runtime for the same case, instead of
   keeping only the last one's results.
+- Name only the commands that clear the block, `discard` or a new `iterate`, when `gymrat stop`
+  refuses after a gating regression.
+- Load the config file and the runbook the system opens when their path climbs out of a symlinked
+  directory with `..`, instead of a file of the same name beside the link.
+- Print names, paths and error text that hold a backslash exactly as given in reports, `keep`
+  refusals and command errors, so a copied value is the right one.
+- Keep showing the progress of a running `iterate` in the `supervise` dashboard however long one pass
+  takes, and never show what a killed run left behind.
+- Quote a metric name that holds a character special to the Windows command shell when the `filter`
+  template passes it to the bench.
+- Round the smallest detectable change up in the text table, so it never promises to detect a
+  smaller change than the run could.
+- Accept a `:/` commit-message search as a target, and on Windows a revision that holds a character
+  file names forbid, and refuse a `^` negated revision up front instead of failing later with an
+  error from git.
+- Accept a bench command or config path that holds a byte that is not UTF-8 in `measure`, `compare`
+  and `doctor`, instead of refusing it as blank or crashing when a report names it.
+- Take the median of very large whole-number readings instead of failing.
+- Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
+  a bench that a shell builtin or a Windows file extension resolves, and from suggesting
+  `gymrat init` for a config it would not reach.
+- Say in the progress of `iterate` that a regressed metric was not measured on the confirmation
+  rerun, instead of that its regression was not reproduced.
 
 ## [0.23.0] - 2026-12-12
 

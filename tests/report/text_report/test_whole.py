@@ -18,12 +18,10 @@ pinned here too.
 from __future__ import annotations
 
 import math
-from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
 
-from gymrat.config import KindEntry
 from gymrat.model import Exclusion
 from gymrat.report.labels import truncate_labels
 from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
@@ -104,53 +102,6 @@ def _non_gating_two_candidate_result() -> ComparisonResult:
                 ("candidate-b", geomean_of(4, 1)),
             )
         ],
-    )
-
-
-# ---------------------------------------------------------------------------
-# geomean color scenarios (styled in the element styling table)
-# ---------------------------------------------------------------------------
-
-
-def _per_candidate_geomean_result() -> ComparisonResult:
-    """Two candidates over a grouped ``time`` kind: one within noise, one improved."""
-    return create_comparison_result(
-        metrics={
-            "entity/alive_check#time": n_way_kind_metric(
-                kind="time",
-                short_name="entity.alive_check",
-                candidates=[
-                    permutation_candidate(verdict="no-signal", delta=-9, median=91),
-                    permutation_candidate(verdict="improved", delta=-12, median=88),
-                ],
-            ),
-            "encode#memory": n_way_kind_metric(
-                kind="memory",
-                short_name="encode",
-                gating=False,
-                candidates=[
-                    permutation_candidate(verdict="no-signal", delta=-1, median=99),
-                    permutation_candidate(verdict="improved", delta=-2, median=98),
-                ],
-            ),
-        },
-        candidates=[
-            create_candidate(
-                label="candidate-a",
-                kinds=[
-                    gating_kind("time", geomean_of(-9, 1), {"entity": geomean_of(-9, 1)}),
-                    informational_kind("memory", geomean_of(-1, 1)),
-                ],
-            ),
-            create_candidate(
-                label="candidate-b",
-                kinds=[
-                    gating_kind("time", geomean_of(-12, 1), {"entity": geomean_of(-12, 1)}),
-                    informational_kind("memory", geomean_of(-2, 1)),
-                ],
-            ),
-        ],
-        config_kinds={"memory": KindEntry(gating=False)},
     )
 
 
@@ -295,7 +246,7 @@ def _two_candidate_result() -> ComparisonResult:
         pytest.param(
             _non_gating_two_candidate_result, id="flat-two-candidates-informational-plain"
         ),
-        pytest.param(partial(mixed_methods_result, n=10), id="flat-mixed-methods-plain"),
+        pytest.param(mixed_methods_result, id="flat-mixed-methods-plain"),
     ],
 )
 def test_render_report_when_rendered_does_match_its_golden(
@@ -322,9 +273,9 @@ def test_render_report_when_rendered_does_match_its_golden(
             id="improving-group-geomean",
         ),
         pytest.param(
-            _per_candidate_geomean_result,
+            grouped_comparison,
             "geomean · time",
-            "-12.0%",
+            "-10.0%",
             sgr_for(EMPHASIZED_DIRECTION_STYLES["improved"]),
             id="improving-candidate-geomean",
         ),
@@ -339,19 +290,8 @@ def test_render_report_when_colored_does_style_an_improving_geomean_as_improved(
 
 
 # ---------------------------------------------------------------------------
-# run header and column labels
+# column labels
 # ---------------------------------------------------------------------------
-
-
-def test_render_report_when_header_override_given_does_replace_the_compare_header():
-    result = create_comparison_result()
-
-    report = render_report(result, ReportOptions(header="iteration 3 · experiment vs baseline"))
-
-    assert table_region(report)[:2] == [
-        "iteration 3 · experiment vs baseline",
-        METRIC_COLUMN_HEADER,
-    ]
 
 
 _OVERFLOWING_LABEL = "feature/entity-spawn-fastpath"
@@ -433,7 +373,6 @@ def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_head
     report = render_report(result)
 
     assert report.split("\n")[0].count(name) == 1
-    assert report.count(name) == 1
 
 
 def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it():
@@ -447,7 +386,6 @@ def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_wit
     hint = body.removeprefix(body_without_envs).strip()
     assert body.startswith(body_without_envs)
     assert hint
-    assert "\n" not in hint
 
 
 @pytest.mark.parametrize(

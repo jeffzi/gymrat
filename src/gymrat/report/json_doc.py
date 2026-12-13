@@ -1,31 +1,35 @@
 """JSON report document builders for the compare, measure, probe, and loop commands.
 
-Each builder assembles a plain nested structure keyed in snake_case and
-serializes it with a two-space indent through :func:`render_document`, which
-:func:`gymrat.doctor.render_doctor_json` also calls, so a change to its indent
-or null handling changes the doctor output too. No builder takes presentation
+Each builder returns a plain nested structure keyed in snake_case.
+:func:`render_document` serializes it with a two-space indent and appends the
+budget; :func:`gymrat.doctor.render_doctor_json` also calls it, so a change to its
+indent or null handling changes the doctor output too. No builder takes presentation
 options, so the output never carries ANSI, whatever the ambient environment forces.
 
 The contract is a JSON ``null`` for any non-finite float (matching JavaScript's
 ``JSON.stringify``), which ``pydantic_core.to_json`` provides through
-``inf_nan_mode="null"``. Non-ASCII text is written raw, not escaped.
+``inf_nan_mode="null"``. Non-ASCII text is written raw, not escaped, except a
+lone surrogate: UTF-8 cannot encode it, so it is written as its JSON escape.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from pydantic_core import to_json
+from pydantic_core import PydanticSerializationError, to_json
 
 from gymrat.metric_name import parse as parse_metric_name
-from gymrat.model import BandVerdict, verdict_stats
+from gymrat.model import verdict_stats
 from gymrat.report.tally import count_verdicts
+from gymrat.utils import escape_lone_surrogates, null_non_finite
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from gymrat.loop.discard import DiscardResult
     from gymrat.loop.finalize import FinalizeResult
-    from gymrat.loop.iterate import IterateResult
     from gymrat.loop.keep import KeepResult
     from gymrat.loop.probe import ProbeMetric, ProbeResult
     from gymrat.loop.start import StartResult
@@ -41,7 +45,7 @@ if TYPE_CHECKING:
         MetricComparison,
         MetricMeasurement,
     )
-    from gymrat.session.records import IterationRecord
+    from gymrat.session.records import HookRecord, IterationRecord, StopRecord
     from gymrat.session.schema import WithheldReason
     from gymrat.verdict import KindAggregate
     from gymrat.worktree_sweep import CleanupResult
@@ -69,17 +73,16 @@ class BudgetSummary:
 # ---------------------------------------------------------------------------
 
 
-def render_json(result: ComparisonResult, *, budget: BudgetSummary | None = None) -> str:
-    """Serialize a comparison result as JSON.
+def compare_document(result: ComparisonResult) -> dict[str, object]:
+    """Every variant, metric and per-candidate aggregate of a comparison.
 
     Args:
         result: The comparison to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
-    document: dict[str, object] = {
+    return {
         "baseline": _serialize_variant(result.baseline),
         "candidates": [_serialize_variant(candidate.variant) for candidate in result.candidates],
         "samples": result.samples,
@@ -91,20 +94,18 @@ def render_json(result: ComparisonResult, *, budget: BudgetSummary | None = None
         "per_candidate": _serialize_per_candidate(result),
         "worktrees": _serialize_worktrees(result.cleanup),
     }
-    return render_document(document, budget)
 
 
-def render_measure_json(result: MeasurementResult, *, budget: BudgetSummary | None = None) -> str:
-    """Serialize a single-target measurement result as JSON.
+def measure_document(result: MeasurementResult) -> dict[str, object]:
+    """Every metric a single target measured.
 
     Args:
         result: The single-target measurement to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
-    document: dict[str, object] = {
+    return {
         "label": result.label,
         "samples": result.samples,
         "adapter": result.adapter,
@@ -113,11 +114,10 @@ def render_measure_json(result: MeasurementResult, *, budget: BudgetSummary | No
         },
         "worktrees": _serialize_worktrees(result.cleanup),
     }
-    return render_document(document, budget)
 
 
-def render_probe_json(result: ProbeResult, *, budget: BudgetSummary | None = None) -> str:
-    """Serialize a probe result as JSON.
+def probe_document(result: ProbeResult) -> dict[str, object]:
+    """Every metric a probe measured, beside the baseline it is read against.
 
     The document carries no verdicts or aggregates: a probe is one unpaired run
     against a recorded baseline, so it states each metric's measurement, the
@@ -125,12 +125,11 @@ def render_probe_json(result: ProbeResult, *, budget: BudgetSummary | None = Non
 
     Args:
         result: The probe to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
-    document: dict[str, object] = {
+    return {
         "label": result.label,
         "samples": result.samples,
         "adapter": result.adapter,
@@ -138,7 +137,6 @@ def render_probe_json(result: ProbeResult, *, budget: BudgetSummary | None = Non
         "names": list(result.names),
         "metrics": {metric.name: _serialize_probe_metric(metric) for metric in result.metrics},
     }
-    return render_document(document, budget)
 
 
 def _serialize_variant(variant: MeasuredVariant) -> dict[str, object]:
@@ -205,9 +203,8 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
         field is null when ``verdict`` is ``None``. Otherwise ``noise_pct`` is
         null for an exact verdict, ``detectable_pct`` is null for an exact
         verdict and when no figure applies, ``p`` is set only for a permutation
-        verdict, ``band_pct`` repeats ``noise_pct`` for a band verdict and is null
-        for the other methods, and ``reason``, why a no-signal verdict was
-        withheld, is null for an exact verdict and when none was withheld.
+        verdict, and ``reason``, why a no-signal verdict was withheld, is null for
+        an exact verdict and when none was withheld.
     """
     name: str | None = None
     method: str | None = None
@@ -215,15 +212,12 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
     p: float | None = None
     noise_pct: float | None = None
     detectable_pct: float | None = None
-    band_pct: float | None = None
     reason: WithheldReason | None = None
     if verdict is not None:
         name = verdict.verdict
         method = verdict.method
         delta = verdict.delta
         p, noise_pct, reason, detectable_pct = verdict_stats(verdict)
-        if isinstance(verdict, BandVerdict):
-            band_pct = noise_pct
     return {
         "verdict": name,
         "method": method,
@@ -231,7 +225,6 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
         "noise_pct": noise_pct,
         "detectable_pct": detectable_pct,
         "p": p,
-        "band_pct": band_pct,
         "reason": reason,
     }
 
@@ -302,62 +295,79 @@ def _serialize_worktrees(cleanup: CleanupResult) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def render_iterate_json(result: IterateResult, *, budget: BudgetSummary | None = None) -> str:
-    """Seq, outcome, primary summary, per-metric verdicts, and confirm results."""
-    return render_document(_serialize_iteration(result.record), budget)
+def iterate_document(record: IterationRecord, hooks: Sequence[HookRecord]) -> dict[str, object]:
+    """Seq, outcome, primary summary, per-metric verdicts, confirm results, and hook runs.
+
+    Args:
+        record: The measured iteration to render.
+        hooks: The hook stages that ran around it, in run order; empty when none did.
+
+    Returns:
+        The document, for :func:`render_document` to serialize.
+    """
+    primary, confirm = record.primary, record.confirm
+    return {
+        "seq": record.seq,
+        "outcome": record.outcome,
+        # Written by hand: a dump puts ``delta_pct`` before ``kind``.
+        "primary": {"kind": primary.kind, "delta_pct": primary.delta_pct, "name": primary.name},
+        "metrics": {name: verdict.model_dump() for name, verdict in record.metrics.items()},
+        "confirm": None if confirm is None else confirm.model_dump(exclude={"samples"}),
+        "hooks": [
+            {"stage": hook.stage, "exit_code": hook.exit_code, "timed_out": hook.timed_out}
+            for hook in hooks
+        ],
+    }
 
 
-def render_stop_json(*, at: int, message: str, budget: BudgetSummary | None = None) -> str:
-    """Render a stop result as ``{"at": …, "message": …}`` with an optional budget."""
-    return render_document({"at": at, "message": message}, budget)
+def stop_document(record: StopRecord) -> dict[str, object]:
+    """When the session was stopped, and why."""
+    return {"at": record.at, "message": record.message}
 
 
-def render_iterate_stop_json(reason: str, *, budget: BudgetSummary | None = None) -> str:
+def iterate_stop_document(reason: str) -> dict[str, object]:
     """Emitted instead of the normal iteration document when a stop condition fires."""
-    return render_document({"stopped": True, "reason": reason}, budget)
+    return {"stopped": True, "reason": reason}
 
 
-def render_keep_json(result: KeepResult, *, budget: BudgetSummary | None = None) -> str:
+def keep_document(result: KeepResult) -> dict[str, object]:
     """Status, reason, nested checks outcome, commit SHA, and message.
 
     Args:
         result: The keep outcome to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
     record = result.record
-    document: dict[str, object] = {
+    return {
         "status": record.status,
         "reason": record.reason,
         "checks": record.checks.model_dump(),
         "commit": record.commit,
         "message": record.message,
     }
-    return render_document(document, budget)
 
 
-def render_discard_json(result: DiscardResult, *, budget: BudgetSummary | None = None) -> str:
-    """Render the discard's ``seq``, timestamp, and ``measured`` flag.
+def discard_document(result: DiscardResult) -> dict[str, object]:
+    """The discard's ``seq``, timestamp, and ``measured`` flag.
 
     Args:
         result: The discard outcome.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The JSON string of the discard document; its ``seq`` is ``null`` when
-        no iteration was measured.
+        The document, for :func:`render_document` to serialize; its ``seq`` is
+        ``None`` when no iteration was measured.
     """
     record = result.record
     measured = record is not None
     seq = record.seq if record is not None else None
-    return render_document({"seq": seq, "at": result.at, "measured": measured}, budget)
+    return {"seq": seq, "at": result.at, "measured": measured}
 
 
-def render_status_json(data: StatusData, *, budget: BudgetSummary | None = None) -> str:
+def status_document(data: StatusData) -> dict[str, object]:
     """Session identity, branch, nested baseline ref/SHA, and record counts."""
-    document: dict[str, object] = {
+    return {
         "session_id": data.session_id,
         "branch": data.branch,
         "baseline": {"ref": data.baseline_ref, "sha": data.baseline_sha},
@@ -368,30 +378,23 @@ def render_status_json(data: StatusData, *, budget: BudgetSummary | None = None)
         "finalized": data.finalized,
         "stopped": data.stopped,
     }
-    return render_document(document, budget)
 
 
-def render_start_json(
-    result: StartResult,
-    *,
-    runbook: str | None = None,
-    budget: BudgetSummary | None = None,
-) -> str:
+def start_document(result: StartResult, runbook: str | None) -> dict[str, object]:
     """Session identity, baseline, worktrees, resume state, and optional archive.
 
     Args:
         result: The start-session outcome to render.
         runbook: Resolved runbook path, or ``None`` when not configured.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
     session = result.session
     archived: dict[str, object] | None = None
     if result.archived is not None:
         archived = {"session_id": result.archived, "path": result.archived_path}
-    document: dict[str, object] = {
+    return {
         "session_id": session.session_id,
         "branch": session.branch,
         "baseline": {"ref": session.baseline.ref, "sha": session.baseline.sha},
@@ -405,87 +408,36 @@ def render_start_json(
         "runbook": runbook,
         "archived": archived,
     }
-    return render_document(document, budget)
 
 
-def render_finalize_json(
-    result: FinalizeResult,
-    *,
-    budget: BudgetSummary | None = None,
-) -> str:
+def finalize_document(result: FinalizeResult) -> dict[str, object]:
     """Branch, squash commit, message, and timestamp of the finalize.
 
     Args:
         result: The finalize outcome to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
     record = result.record
-    document: dict[str, object] = {
+    return {
         "branch": record.branch,
         "commit": record.commit,
         "message": record.message,
         "at": record.at,
     }
-    return render_document(document, budget)
 
 
-def render_sync_json(
-    result: SyncResult,
-    *,
-    budget: BudgetSummary | None = None,
-) -> str:
+def sync_document(result: SyncResult) -> dict[str, object]:
     """List of files synced to the experiment worktree.
 
     Args:
         result: The sync outcome to render.
-        budget: Pre-computed budget snapshot to include, or ``None`` to omit.
 
     Returns:
-        The document as a two-space-indented JSON string.
+        The document, for :func:`render_document` to serialize.
     """
-    document: dict[str, object] = {"files": list(result.files)}
-    return render_document(document, budget)
-
-
-def _serialize_iteration(record: IterationRecord) -> dict[str, object]:
-    primary: dict[str, object] = {
-        "kind": record.primary.kind,
-        "delta_pct": record.primary.delta_pct,
-        "name": record.primary.name,
-    }
-
-    confirm: dict[str, object] | None = None
-    if record.confirm is not None:
-        confirm = {
-            "ran": record.confirm.ran,
-            "filtered": list(record.confirm.filtered),
-            "absent": list(record.confirm.absent) if record.confirm.absent is not None else None,
-        }
-
-    metrics: dict[str, object] = {}
-    for name, verdict in record.metrics.items():
-        metrics[name] = {
-            "delta_pct": verdict.delta_pct,
-            "verdict": verdict.verdict,
-            "method": verdict.method,
-            "p": verdict.p,
-            "noise_pct": verdict.noise_pct,
-            "detectable_pct": verdict.detectable_pct,
-            "reason": verdict.reason,
-            "gating": verdict.gating,
-            "confirmed": verdict.confirmed,
-        }
-
-    return {
-        "seq": record.seq,
-        "outcome": record.outcome,
-        "primary": primary,
-        "metrics": metrics,
-        "confirm": confirm,
-    }
+    return {"files": list(result.files)}
 
 
 # ---------------------------------------------------------------------------
@@ -496,7 +448,8 @@ def _serialize_iteration(record: IterationRecord) -> dict[str, object]:
 def render_document(document: dict[str, object], budget: BudgetSummary | None = None) -> str:
     """Serialize a JSON document with a two-space indent, stamped with the schema version.
 
-    Every non-finite float serializes as ``null`` (see module docstring).
+    A non-finite float serializes as ``null`` and a lone surrogate as its JSON escape
+    (see module docstring).
 
     Args:
         document: The JSON document to serialize; left unchanged.
@@ -509,4 +462,11 @@ def render_document(document: dict[str, object], budget: BudgetSummary | None = 
     stamped: dict[str, object] = {"schema_version": _SCHEMA_VERSION, **document}
     if budget is not None:
         stamped["budget"] = asdict(budget)
-    return to_json(stamped, indent=2, inf_nan_mode="null").decode()
+    try:
+        return to_json(stamped, indent=2, inf_nan_mode="null").decode()
+    except PydanticSerializationError:
+        # pydantic refuses a lone surrogate; json.dumps passes it through raw.
+        rendered = json.dumps(
+            null_non_finite(stamped), indent=2, ensure_ascii=False, allow_nan=False
+        )
+        return escape_lone_surrogates(rendered)

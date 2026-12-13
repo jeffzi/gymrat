@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
     from typer.testing import Result
 
-ENTRY = [sys.executable, "-m", "gymrat.cli.app"]
+ENTRY = [sys.executable, "-m", "gymrat"]
 """The command that launches the CLI the way a user's shell would."""
 
 

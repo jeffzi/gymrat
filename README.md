@@ -375,7 +375,7 @@ command has finished, nothing needs a person's decision, and at least one iterat
 run ends with a settled session and the `-final` branch that `finalize` creates.
 
 Some iterations stay in the worktree for you: those whose checks failed, whose worktree changed
-after measuring, or whose hook failed. Unmeasured edits stay too, and the summary names each one.
+after measuring, or whose hook failed. Unmeasured edits stay too, and the summary counts them.
 Pass `--no-finalize` to leave the session open.
 
 Settling may overrun the wall-clock cap by up to two `timeout_seconds` periods: one waiting for a
@@ -434,9 +434,10 @@ stdin:
 A `before` hook gets the previous iteration's record in `last_iteration`, or `null` on the first
 iteration. An `after` hook gets the record gymrat just appended for this `seq`.
 
-gymrat reports a hook's non-zero exit in the iteration output; the iteration still succeeds. Under
-`supervise`, a failed hook ends the run and leaves the iteration it bracketed for a person to keep or
-discard. gymrat kills a hook that runs longer than 30 seconds.
+gymrat reports a hook's non-zero exit in the iteration output; the iteration still succeeds. With
+`--format json`, read the `hooks` list: it holds the `stage`, `exit_code` and `timed_out` of each
+hook that ran. Under `supervise`, a failed hook ends the run and leaves the iteration it bracketed
+for a person to keep or discard. gymrat kills a hook that runs longer than 30 seconds.
 
 An `after` hook must not modify the experiment worktree: gymrat captures the worktree's contents when
 it measures, so anything the hook changes afterwards goes unrecorded.
@@ -539,10 +540,12 @@ Each metric lands in one class:
   pairs: the medians do not move the way the pairs do.
 - **? inconclusive** — fewer than 6 pairs, too few for a statistical verdict.
 
-When a metric lands within noise, gymrat also states the smallest change the run could have
-detected for it, as a percentage of the baseline median. The text table prints it as
-`detects ≥X%` after the noise band; the JSON output and the session log carry it as
-`detectable_pct`. A real change smaller than that figure can go unseen at this sample count.
+When a metric that is not `exact` lands within noise, gymrat also states the smallest change the run
+could have detected for it, as a percentage of the baseline median. It leaves the figure out when
+none can be computed, for example when the baseline median is zero. With one candidate, the text
+table prints it as `detects ≥X%` after the noise band; with several, the table has no room for it.
+The JSON output and the session log carry it as `detectable_pct`. A real change smaller than that
+figure can go unseen at this sample count.
 
 JSON output stores identical and within-noise as `no-signal`. An inconclusive verdict keeps the
 value the noise band gave it (`improved`, `regressed`, `unstable`, or `no-signal`), with fewer than

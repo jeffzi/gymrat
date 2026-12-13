@@ -9,6 +9,7 @@ safe under ``pytest-xdist`` / ``pytest-randomly``. The only mocked boundary is t
 checks command (the consumer's own test suite); every git operation is real.
 """
 
+import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from gymrat.report.format import format_percent_delta
 from gymrat.session.paths import baseline_worktree_dir, experiment_worktree_dir
 from gymrat.session.records import (
     BaselineRecord,
+    Confirm,
     IterationRecord,
     KeepChecks,
 )
@@ -41,6 +43,7 @@ from tests.loop._settle import (
     CHECKS_STDERR,
     CHECKS_STDOUT,
     KEEP_EXEC,
+    RERUN_SAMPLES,
     UNUSED_EXEC,
     assert_settling_record,
     checks_config,
@@ -63,6 +66,7 @@ from tests.session.records._fixtures import (
     gate_block,
     iteration_record,
     log_records,
+    metric_verdict,
     settled_history,
 )
 
@@ -94,6 +98,9 @@ def long_output(prefix: str) -> str:
     """
     return "".join(f"{prefix}-{index:03d}".ljust(99, ".") + "\n" for index in range(200))
 
+
+#: A name holding a backslash in both places where rich markup would give it a meaning.
+BACKSLASH_NAME = "parse\\[1]\\"
 
 LONG_STDOUT = long_output("out")
 LONG_STDERR = long_output("err")
@@ -169,16 +176,38 @@ async def test_keep_session_when_checks_fail_does_block_reporting_both_streams_l
     assert (Path(worktree) / "README.md").read_text(encoding="utf-8") == "# edited by the agent\n"
 
 
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize(
+    "noisy",
+    [
+        pytest.param("FAIL [i] parse_config", id="brackets"),
+        pytest.param("FAIL a\\[1] parse_config", id="backslash-before-bracket"),
+        pytest.param("FAIL parse_config\\", id="ends-in-backslash"),
+    ],
+)
 async def test_keep_session_when_checks_output_holds_markup_metacharacters_does_report_it_literally(
-    repo: str, monkeypatch: pytest.MonkeyPatch
+    repo: str, monkeypatch: pytest.MonkeyPatch, noisy: str, color: bool
 ):
     _edited_after_iteration(repo)
-    noisy = "FAIL [i] parse_config"
     install_exec(monkeypatch, KEEP_EXEC, expected_result(noisy, exit_code=1))
 
-    result = await keep_session(repo, checks_config(), color=True)
+    result = await keep_session(repo, checks_config(), color=color)
 
-    assert noisy in strip_ansi(result.report)
+    assert noisy in strip_ansi(result.report).split("\n")
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+async def test_keep_session_when_message_holds_backslashes_does_report_it_exactly(
+    repo: str, monkeypatch: pytest.MonkeyPatch, color: bool
+):
+    _edited_after_iteration(repo)
+    checks_pass(monkeypatch)
+
+    result = await keep_session(
+        repo, checks_config(), KeepOptions(message=BACKSLASH_NAME), color=color
+    )
+
+    assert re.findall(r"parse\S*", strip_ansi(result.report)) == [BACKSLASH_NAME]
 
 
 async def test_keep_session_when_checks_time_out_does_block_naming_the_command_and_its_timeout(
@@ -272,6 +301,45 @@ async def test_keep_session_when_rerun_never_measured_regression_does_block_nami
     assert recorder.calls == []
     assert_settling_record(result.record, gate_block(1, "gating-regression"))
     assert "alloc_bytes" in result.report
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+async def test_keep_session_when_unmeasured_metric_holds_backslashes_does_name_it_exactly(
+    repo: str, monkeypatch: pytest.MonkeyPatch, color: bool
+):
+    measured = iteration_record(
+        metrics={BACKSLASH_NAME: metric_verdict(delta_pct=9.4, verdict="regressed")},
+        outcome="regressed",
+        confirm=Confirm(
+            ran=True, filtered=(BACKSLASH_NAME,), absent=(BACKSLASH_NAME,), samples=RERUN_SAMPLES
+        ),
+    )
+    start_with(repo, (measured,))
+    edit_experiment(repo)
+    checks_pass(monkeypatch)
+
+    result = await keep_session(repo, checks_config(), color=color)
+
+    named = re.findall(r"parse[^\s:,]*", strip_ansi(result.report))
+    assert named == [BACKSLASH_NAME, BACKSLASH_NAME]
+
+
+async def test_keep_session_when_bracket_opened_in_one_unmeasured_metric_closes_in_the_next_does_name_both(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    names = ("decode\\[b", "encode]")
+    measured = iteration_record(
+        metrics={name: metric_verdict(delta_pct=9.4, verdict="regressed") for name in names},
+        outcome="regressed",
+        confirm=Confirm(ran=True, filtered=names, absent=names, samples=RERUN_SAMPLES),
+    )
+    start_with(repo, (measured,))
+    edit_experiment(repo)
+    checks_pass(monkeypatch)
+
+    result = await keep_session(repo, checks_config(), color=False)
+
+    assert re.findall(r"^  ([^\s:]+): ", result.report, flags=re.MULTILINE) == list(names)
 
 
 # ---------------------------------------------------------------------------

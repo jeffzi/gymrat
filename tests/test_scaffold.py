@@ -23,6 +23,7 @@ from gymrat.scaffold import (
     ScaffoldRequest,
     scaffold,
 )
+from tests._platform import needs_symlinks
 from tests.config._toml import EXISTING_CONFIG
 
 # ---------------------------------------------------------------------------
@@ -125,6 +126,7 @@ def test_scaffold_when_artifacts_already_exist_does_keep_them(
     } == {relative: _PLANTED[relative] for relative in planted}
 
 
+@needs_symlinks
 def test_scaffold_when_config_is_a_symlink_to_a_config_does_write_the_other_artifacts(
     tmp_path: Path,
 ):
@@ -268,27 +270,32 @@ def _file_at(relative: str) -> Callable[[Path], None]:
             _dangling_symlink_at("gymrat-runbook.md"),
             "gymrat-runbook.md",
             id="runbook-dangling-symlink",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _dangling_symlink_at("gymrat.toml"),
             "gymrat.toml",
             id="config-dangling-symlink",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _file_symlink_at("gymrat-runbook.md"),
             "gymrat-runbook.md",
             id="runbook-symlink-to-a-file",
+            marks=needs_symlinks,
         ),
         pytest.param(
             _file_symlink_at(str(SKILL_RELATIVE_PATH)),
             str(SKILL_RELATIVE_PATH),
             id="skill-symlink-to-a-file",
+            marks=needs_symlinks,
         ),
         pytest.param(_file_at(".claude"), ".claude", id="skill-ancestor-a-file"),
         pytest.param(
             _dangling_symlink_at(".claude"),
             ".claude",
             id="skill-ancestor-a-dangling-symlink",
+            marks=needs_symlinks,
         ),
     ],
 )
@@ -401,6 +408,24 @@ def test_scaffold_when_config_write_fails_does_raise_naming_the_config_with_the_
     message = str(exc_info.value)
     assert ("gymrat.toml" in message, str(tmp_path) in message) == (True, True)
     assert exc_info.value.hint == "Read-only file system"
+
+
+def test_scaffold_when_directory_cannot_be_created_does_raise_with_the_os_reason_as_hint(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def exploding_mkdir(path: object, mode: int = 0o777) -> None:
+        msg = "Read-only file system"
+        raise OSError(msg)
+
+    monkeypatch.setattr("os.mkdir", create_autospec(os.mkdir, side_effect=exploding_mkdir))
+
+    with pytest.raises(GymratError) as exc_info:
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
+
+    assert (SKILL_RELATIVE_PATH in str(exc_info.value), exc_info.value.hint) == (
+        True,
+        "Read-only file system",
+    )
 
 
 def test_scaffold_when_base_directory_missing_does_raise_without_creating_it(tmp_path: Path):
@@ -534,6 +559,25 @@ def test_scaffold_when_directory_appears_before_its_creation_does_leave_that_dir
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
 
     assert _tree(tmp_path) == {".claude": None, ".claude/skills": None}
+
+
+def test_scaffold_when_file_takes_a_directory_path_before_its_creation_does_raise_and_roll_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # Another process puts a file at ``.claude`` after the blocked-path check.
+    real_mkdir = os.mkdir
+
+    def mkdir_that_finds_a_file(path: str | os.PathLike[str], mode: int = 0o777) -> None:
+        if Path(path).name == ".claude":
+            Path(path).write_text(STRAY_CONTENT, encoding="utf-8")
+        real_mkdir(path, mode)
+
+    monkeypatch.setattr("os.mkdir", create_autospec(os.mkdir, side_effect=mkdir_that_finds_a_file))
+
+    with pytest.raises(GymratError):
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
+
+    assert _tree(tmp_path) == {".claude": STRAY_CONTENT}
 
 
 # ---------------------------------------------------------------------------

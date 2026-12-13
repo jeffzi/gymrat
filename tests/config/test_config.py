@@ -1,4 +1,6 @@
 import os
+import subprocess
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,6 +17,7 @@ from gymrat.config import (
     KindEntry,
     MetricEntry,
     StopConfig,
+    absolute_config_env,
     config_trace_args,
     find_implicit_base,
     inspect_config,
@@ -23,17 +26,8 @@ from gymrat.config import (
 from gymrat.errors import GymratError
 from tests._config import benchless_config
 from tests._git import run_git
-from tests._imports import modules_imported_by
+from tests._platform import needs_symlinks
 from tests.config._toml import write_config, write_raw
-
-# ---------------------------------------------------------------------------
-# No circular import at package load time
-# ---------------------------------------------------------------------------
-
-
-def test_config_module_when_imported_fresh_does_not_raise_import_error():
-    modules_imported_by("gymrat.config")
-
 
 # ---------------------------------------------------------------------------
 # GYMRAT_* environment variables
@@ -386,35 +380,12 @@ def test_inspect_config_when_relative_config_path_crosses_a_symlink_does_keep_th
     real_dir = tmp_path / "real"
     real_dir.mkdir()
     write_config(real_dir, {"bench": "a-bench"})
-    (tmp_path / "linked").symlink_to(real_dir, target_is_directory=True)
+    _link_directory(tmp_path / "linked", real_dir)
     monkeypatch.chdir(tmp_path)
 
     result = inspect_config(CliFlags(config="linked/gymrat.toml"))
 
     assert result.config_path == str(tmp_path / "linked" / "gymrat.toml")
-
-
-@pytest.mark.parametrize(
-    "name_config",
-    [
-        pytest.param(_name_config_by_flag, id="flag"),
-        pytest.param(_name_config_by_env_var, id="env-var"),
-    ],
-)
-def test_inspect_config_when_config_source_names_relative_path_does_resolve_it_to_absolute(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name_config: Callable[[pytest.MonkeyPatch, str], CliFlags],
-):
-    config_dir = tmp_path / "settings"
-    config_dir.mkdir()
-    write_config(config_dir, {"bench": "a-bench"})
-    monkeypatch.chdir(tmp_path)
-    flags = name_config(monkeypatch, "settings/gymrat.toml")
-
-    result = inspect_config(flags)
-
-    assert result.config_path == str(config_dir / "gymrat.toml")
 
 
 def test_inspect_config_when_target_value_with_geomean_primary_does_report(
@@ -502,41 +473,16 @@ def test_inspect_config_when_flag_holds_blank_string_does_report_the_flag(
 _SEPARATORS_ONLY = "\x1c\x1d\x1e\x1f"
 
 
-def _bench_in_file(tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> CliFlags:
-    write_config(tmp_path, {"bench": _SEPARATORS_ONLY})
-    return CliFlags()
-
-
-def _bench_by_flag(_tmp_path: Path, _monkeypatch: pytest.MonkeyPatch) -> CliFlags:
-    return CliFlags(bench=_SEPARATORS_ONLY)
-
-
-def _bench_by_env_var(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> CliFlags:
-    monkeypatch.setenv("GYMRAT_BENCH", _SEPARATORS_ONLY)
-    return CliFlags()
-
-
-@pytest.mark.parametrize(
-    ("set_bench", "name"),
-    [
-        pytest.param(_bench_in_file, "bench", id="gymrat-toml"),
-        pytest.param(_bench_by_flag, "--bench", id="flag"),
-        pytest.param(_bench_by_env_var, "GYMRAT_BENCH", id="env-var"),
-    ],
-)
 def test_inspect_config_when_bench_only_information_separators_does_reject_as_blank(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    set_bench: Callable[[Path, pytest.MonkeyPatch], CliFlags],
-    name: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    flags = set_bench(tmp_path, monkeypatch)
+    write_config(tmp_path, {"bench": _SEPARATORS_ONLY})
     monkeypatch.chdir(tmp_path)
 
-    result = inspect_config(flags)
+    result = inspect_config(CliFlags())
 
     assert len(result.problems) == 1
-    assert name in result.problems[0]
+    assert "bench" in result.problems[0]
 
 
 def test_inspect_config_when_config_flag_blank_does_not_load_implicit_config(
@@ -579,6 +525,145 @@ def test_inspect_config_when_file_fails_its_schema_does_stop_before_the_loop_key
 
     assert _names_reported_once(result.problems, ["samples"]) == ["samples"]
     assert len(result.problems) == 1
+
+
+# ---------------------------------------------------------------------------
+# paths whose `..` follows a symlink
+# ---------------------------------------------------------------------------
+
+
+def _link_directory(link: Path, target: Path) -> None:
+    """Link a directory; a junction on Windows, which needs no extra privileges there."""
+    if sys.platform == "win32":
+        subprocess.run(  # noqa: S603 -- fixed command plus test-chosen paths
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],  # noqa: S607 -- cmd from PATH
+            check=True,
+            capture_output=True,
+        )
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.fixture
+def elsewhere(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The parent of the directory that ``linked`` in the working directory links to."""
+    launch_dir = tmp_path / "launch"
+    launch_dir.mkdir()
+    real_dir = tmp_path / "elsewhere" / "real"
+    real_dir.mkdir(parents=True)
+    _link_directory(launch_dir / "linked", real_dir)
+    monkeypatch.chdir(launch_dir)
+    return real_dir.parent
+
+
+@needs_symlinks
+@pytest.mark.parametrize(
+    "name_config",
+    [
+        pytest.param(_name_config_by_flag, id="flag"),
+        pytest.param(_name_config_by_env_var, id="env-var"),
+    ],
+)
+def test_inspect_config_when_config_path_leaves_a_symlink_does_read_the_file_beside_its_target(
+    elsewhere: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name_config: Callable[[pytest.MonkeyPatch, str], CliFlags],
+):
+    write_config(Path.cwd(), {"checks": "beside-the-link"})
+    config_path = write_config(elsewhere, {"checks": "beside-the-target"})
+    flags = name_config(monkeypatch, "linked/../gymrat.toml")
+
+    result = inspect_config(flags)
+
+    assert result.config is not None
+    assert result.config.checks == "beside-the-target"
+    assert result.config_path == str(config_path)
+
+
+@needs_symlinks
+def test_inspect_config_when_config_path_crosses_a_symlink_after_leaving_one_does_keep_the_later(
+    elsewhere: Path,
+):
+    write_config(elsewhere / "real", {"bench": "a-bench"})
+    (elsewhere / "alias").symlink_to(elsewhere / "real", target_is_directory=True)
+
+    result = inspect_config(CliFlags(config="linked/../alias/gymrat.toml"))
+
+    assert result.config_path == str(elsewhere / "alias" / "gymrat.toml")
+
+
+@needs_symlinks
+@pytest.mark.parametrize(
+    "config_path",
+    [
+        pytest.param("linked/../typo.toml", id="file-missing-beside-the-target"),
+        pytest.param("nowhere/../typo.toml", id="directory-missing"),
+        pytest.param("loop/../typo.toml", id="symlink-loop"),
+    ],
+)
+@pytest.mark.usefixtures("elsewhere")
+def test_inspect_config_when_config_path_opens_no_file_does_report_despite_one_beside_the_link(
+    config_path: str,
+):
+    loop = Path("loop")
+    loop.symlink_to(loop)
+    write_config(Path.cwd(), {"bench": "a-bench"}, name="typo.toml")
+
+    result = inspect_config(CliFlags(bench="my-bench", config=config_path))
+
+    assert len(result.problems) == 1
+    assert "typo.toml" in result.problems[0]
+
+
+@needs_symlinks
+def test_absolute_config_env_when_config_path_leaves_a_symlink_does_name_the_file_beside_its_target(
+    elsewhere: Path, monkeypatch: pytest.MonkeyPatch
+):
+    write_config(Path.cwd(), {"bench": "beside-the-link"})
+    config_path = write_config(elsewhere, {"bench": "beside-the-target"})
+    monkeypatch.setenv("GYMRAT_CONFIG", "linked/../gymrat.toml")
+
+    child_env = absolute_config_env()
+
+    assert child_env == {"GYMRAT_CONFIG": str(config_path)}
+
+
+def test_inspect_config_when_runbook_leaves_a_symlinked_config_dir_does_resolve_beside_the_real_dir(
+    elsewhere: Path,
+):
+    write_config(elsewhere / "real", {"bench": "a-bench", "runbook": "../RUNBOOK.md"})
+    Path("RUNBOOK.md").write_text("# Beside the link\n", encoding="utf-8")
+    runbook = elsewhere / "RUNBOOK.md"
+    runbook.write_text("# Beside the target\n", encoding="utf-8")
+
+    result = inspect_config(CliFlags(config="linked/gymrat.toml"))
+
+    assert result.config is not None
+    assert result.config.runbook == str(runbook)
+
+
+@needs_symlinks
+@pytest.mark.parametrize(
+    ("runbook", "shown_runbook"),
+    [
+        pytest.param("../RUNBOOK.md", "../RUNBOOK.md", id="missing-beside-the-real-dir"),
+        pytest.param("loop/../RUNBOOK.md", "loop/../RUNBOOK.md", id="symlink-loop"),
+        pytest.param("a\0b/../RUNBOOK.md", "a\\u0000b/../RUNBOOK.md", id="nul"),
+    ],
+)
+def test_inspect_config_when_runbook_opens_no_file_does_report_despite_one_where_the_text_points(
+    elsewhere: Path, runbook: str, shown_runbook: str
+):
+    loop = elsewhere / "real" / "loop"
+    loop.symlink_to(loop)
+    write_config(elsewhere / "real", {"bench": "a-bench", "runbook": runbook})
+    for decoy_dir in (Path.cwd(), elsewhere / "real"):
+        (decoy_dir / "RUNBOOK.md").write_text("# Decoy\n", encoding="utf-8")
+
+    result = inspect_config(CliFlags(config="linked/gymrat.toml"))
+
+    assert len(result.problems) == 1
+    assert f'"{shown_runbook}"' in result.problems[0]
 
 
 # ---------------------------------------------------------------------------

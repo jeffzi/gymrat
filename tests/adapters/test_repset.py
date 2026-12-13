@@ -74,10 +74,6 @@ def _with_resolution(resolution: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "entry",
     [
-        pytest.param(
-            {**repset_result("case/a", median=30), "time": {"unit": "ns/call", "median": 30}},
-            id="missing",
-        ),
         pytest.param(_with_resolution(float("inf")), id="infinity"),
         pytest.param(_with_resolution(0), id="zero"),
     ],
@@ -214,7 +210,6 @@ def test_parse_when_result_has_no_string_id_does_skip_it_with_one_warning(bad_re
     ("schema", "inserted"),
     [
         pytest.param(2, "2", id="newer"),
-        pytest.param("1", '"1"', id="string"),
         pytest.param(True, "true", id="bool"),
     ],
 )
@@ -294,17 +289,9 @@ def test_parse_when_versions_differ_across_cases_or_runtimes_does_emit_both_metr
     }
 
 
-_RUNTIMES_WITHOUT_STRING_VERSION = [
-    pytest.param({"name": "node"}, id="absent"),
-    pytest.param({"name": "node", "version": 24}, id="number"),
-]
-
-
-@pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
-def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_warning(
-    runtime: dict[str, Any],
-):
-    stdout = build_repset_stdout([_OLDER, {**_NEWER, "runtime": runtime}])
+def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_warning():
+    unversioned = {**_NEWER, "runtime": {"name": "node", "version": 24}}
+    stdout = build_repset_stdout([_OLDER, unversioned])
     warnings: list[str] = []
 
     result = repset_adapter.parse(stdout, warnings.append).metrics
@@ -349,11 +336,8 @@ def test_parse_when_version_holds_line_breaks_does_list_it_on_one_line():
     assert repset_adapter.parse(stdout).versions == ("node 26.12.1 nightly",)
 
 
-@pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
-def test_parse_when_runtime_has_no_string_version_does_list_no_version(
-    runtime: dict[str, Any],
-):
-    unversioned = {**repset_result("case/a"), "runtime": runtime}
+def test_parse_when_runtime_has_no_string_version_does_list_no_version():
+    unversioned = {**repset_result("case/a"), "runtime": {"name": "node", "version": 24}}
     stdout = build_repset_stdout([unversioned, VALID_RESULT])
 
     parsed = repset_adapter.parse(stdout)

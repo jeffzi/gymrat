@@ -1,0 +1,11 @@
+# serializer version: 1
+# name: test_iterate_command_when_run_does_show_the_session_facts_in_the_frame
+  '''
+  iterate #1 · session 20260808-141530-a3f2 · 0s elapsed
+  ○ prepare
+  ⠋ sampling · baseline                                           0/24 00:00/--:--
+  ○ judge (2 metrics · total_ms primary)
+  ○ confirm (only if a gating metric regresses)
+  ○ record
+  '''
+# ---

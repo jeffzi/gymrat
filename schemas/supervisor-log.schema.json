@@ -92,7 +92,7 @@
       "type": "object"
     },
     "FollowUpEvent": {
-      "description": "Emitted when the supervisor acts on a completed turn.\n\n``reason`` and ``text`` are ``None``-optional and omitted from the wire\nform when unset.",
+      "description": "Emitted when the supervisor replies to the agent, waits for it, or ends something.\n\n``reason`` and ``text`` are omitted when unset.",
       "not": {
         "required": [
           "schema"
@@ -100,7 +100,7 @@
       },
       "properties": {
         "action": {
-          "description": "Supervisor action taken after the turn.",
+          "description": "What the supervisor did. replied and waiting follow a completed turn. ended also comes mid-turn, when a tool call's result ends the run; at launch, when the session log cannot be read; once for each step that settles the session after the run; and when that settling fails.",
           "enum": [
             "replied",
             "waiting",
@@ -141,7 +141,7 @@
       "type": "object"
     },
     "LaunchEvent": {
-      "description": "Written by the supervisor as the log's first line: launch provenance.\n\n``max_usd``, ``model``, and ``effort`` are ``None``-optional and omitted\nfrom the wire form when unset.",
+      "description": "Opens each supervised run in the log: launch provenance.\n\nIt is the first line of a new log. A run that appends to an existing file\nwrites its own ``launch`` after the earlier runs' events. ``max_usd``,\n``model``, and ``effort`` are omitted when unset.",
       "properties": {
         "at": {
           "description": "Nanoseconds since the Unix epoch when the event was created.",
@@ -536,7 +536,7 @@
           "type": "string"
         },
         "text": {
-          "description": "Full text the agent produced in this turn.",
+          "description": "The last text block the agent wrote in this turn, leaving out its subagents' text; empty when it wrote none.",
           "title": "Text",
           "type": "string"
         },

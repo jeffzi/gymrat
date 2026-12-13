@@ -30,13 +30,13 @@ from gymrat.cli.options import (
     OutputFormat,
     SamplesOption,
 )
-from gymrat.cli.run_setup import SharedFlags, begin_run, run_with_signal_abort
+from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.cli.supervised import guard_supervised_origin
 from gymrat.command_run import with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
 from gymrat.loop.judge import EXPERIMENT_LABEL
 from gymrat.loop.probe import ProbeOptions, ProbeResult, probe_session
-from gymrat.report.json_doc import render_probe_json
+from gymrat.report.json_doc import probe_document
 from gymrat.report.probe_report import render_probe_report
 from gymrat.report.types import DEFAULT_REPORT_OPTIONS
 from gymrat.session.paths import repo_root
@@ -54,24 +54,21 @@ async def _probe_body(root: str, flags: SharedFlags, names: list[str]) -> ProbeR
     guard_supervised_origin(root, "probe")
     # Warn before the progress reporter starts, or the warning prints under a live display.
     warn_duration_over_budget(halve=True)
-    progress = begin_run(flags, 1, command="probe", variant_labels=[EXPERIMENT_LABEL])
+    progress = begin_run(flags, 1, command="probe", label=EXPERIMENT_LABEL)
     try:
         resolved = resolve_config(flags, root)
-        # ProbeOptions takes no abort event, so the one handed out here goes
-        # unused: the value of the wrapper is its cleanup, which kills the live
-        # bench process group before the signal handler exits the process.
-        return await run_with_signal_abort(
-            lambda _abort: probe_session(
-                root,
-                resolved,
-                ProbeOptions(
-                    names=names,
-                    samples=flags.samples,
-                    on_progress=progress.report,
-                    warn=progress.warn,
-                ),
-            )
+        result = await probe_session(
+            root,
+            resolved,
+            ProbeOptions(
+                names=names,
+                samples=flags.samples,
+                on_progress=progress.report,
+                warn=progress.warn,
+            ),
         )
+        progress.finish()
+        return result
     finally:
         progress.stop()
 
@@ -103,7 +100,7 @@ def probe(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the shared 
             flags,
             DEFAULT_REPORT_OPTIONS,
             text=render_probe_report,
-            json=render_probe_json,
+            document=probe_document,
         )
 
     run_cli(run)

@@ -15,10 +15,9 @@ import itertools
 from collections.abc import Sequence
 from typing import Final
 
-from gymrat.adapters.contract import defaults_from_suffixes
+from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.config import GEOMEAN_PRIMARY, KindEntry, MetricEntry, ResolvedConfig
-from gymrat.errors import GymratError
-from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
+from gymrat.model import GEOMEAN_DIRECTION, Direction, MetricUnit, ResolvedMetricMeta
 from gymrat.report.format import format_value
 from gymrat.sampling import VariantSamples, raise_steps
 from gymrat.utils import WarnSink, first_set, median, own_values, warn_to_stderr
@@ -33,6 +32,27 @@ _DEFAULT_GATING = True
 """Whether a metric gates when neither a ``metrics`` entry nor a ``kinds`` entry names it."""
 
 
+_SUFFIX_DEFAULTS: Final[tuple[tuple[str, MetricUnit, str, float | None], ...]] = (
+    (TIME_SUFFIX, "ns", "time", None),
+    (MEMORY_SUFFIX, "bytes", "memory", 1.0),
+)
+"""Metric name suffixes and the unit, kind and resolution each one implies.
+
+A memory metric counts whole bytes, so its resolution is one byte. A time metric has
+no resolution by name alone, because a timer's step depends on the machine; an
+adapter can still state one it reads from the output, through
+:attr:`~gymrat.adapters.contract.ParsedOutput.steps`.
+"""
+
+
+def _suffix_defaults(name: str) -> tuple[MetricUnit | None, str, str, float | None]:
+    """The unit, kind, short name and resolution a metric's name alone gives it."""
+    for suffix, unit, kind, resolution in _SUFFIX_DEFAULTS:
+        if name.endswith(suffix):
+            return unit, kind, name.removesuffix(suffix), resolution
+    return None, DEFAULT_METRIC_KIND, name, None
+
+
 def resolve_metric_meta(
     name: str,
     entry: MetricEntry | None,
@@ -42,12 +62,11 @@ def resolve_metric_meta(
 ) -> ResolvedMetricMeta:
     """Resolve one metric's metadata from its config entry, its kind and its name.
 
-    What the name's suffix says (:func:`~gymrat.adapters.contract.defaults_from_suffixes`)
-    is the base, with direction lower. The ``metrics`` entry overrides direction,
-    gating, exact and resolution wherever it sets them. Gating and resolution the
-    entry leaves unset come from the ``kinds`` entry of the metric's kind; past
-    that, gating is on and resolution is the stated step, else the suffix's. A
-    ``kinds`` entry for another kind is ignored.
+    What the name's suffix says is the base, with direction lower. The ``metrics``
+    entry overrides direction, gating, exact and resolution wherever it sets them.
+    Gating and resolution the entry leaves unset come from the ``kinds`` entry of
+    the metric's kind; past that, gating is on and resolution is the stated step,
+    else the suffix's. A ``kinds`` entry for another kind is ignored.
 
     Every reader of a metric's direction resolves it here, so a verdict and a
     display of the same metric cannot disagree about which way is better.
@@ -64,25 +83,23 @@ def resolve_metric_meta(
     Returns:
         The metric's resolved metadata.
     """
-    defaults = defaults_from_suffixes(name)
-    kind = first_set(defaults.kind, default=DEFAULT_METRIC_KIND)
+    unit, kind, short_name, suffix_resolution = _suffix_defaults(name)
     metric_entry = entry if entry is not None else MetricEntry()
     direction = first_set(metric_entry.direction, default=_DEFAULT_DIRECTION)
     kind_entry = (config_kinds or {}).get(kind, KindEntry())
 
     gating = first_set(metric_entry.gating, kind_entry.gating, default=_DEFAULT_GATING)
     resolution = first_set(
-        metric_entry.resolution, kind_entry.resolution, stated_step, default=defaults.resolution
+        metric_entry.resolution, kind_entry.resolution, stated_step, default=suffix_resolution
     )
 
     exact = first_set(metric_entry.exact, default=False)
-    short_name = first_set(defaults.short_name, default=name)
 
     return ResolvedMetricMeta(
         direction=direction,
         gating=gating,
         exact=exact,
-        unit=defaults.unit,
+        unit=unit,
         resolution=resolution,
         kind=kind,
         short_name=short_name,
@@ -150,16 +167,9 @@ def resolve_metric_meta_from_samples(
 
     Returns:
         The resolved metadata for each metric, keyed by metric name.
-
-    Raises:
-        GymratError: No sample set reported any metric. Adapters reject empty
-            output themselves, so this guards the otherwise-unreachable case.
     """
     sample_sets = [variant.samples for variant in variants]
     names = dict.fromkeys(name for samples in sample_sets for sample in samples for name in sample)
-    if not names:
-        message = "No metrics found in benchmark output"
-        raise GymratError(message)
 
     stated_steps: dict[str, float] = {}
     for variant in variants:

@@ -10,7 +10,7 @@ reproducible and testable without a console.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from gymrat.cli.milestone_lines import prepare_milestone
 from gymrat.cli.missing_delta import MISSING_DELTA
@@ -32,6 +32,9 @@ from gymrat.progress_events import (
 from gymrat.report.format import format_percent_delta
 from gymrat.session.budget import SIDES_PER_ITERATE
 from gymrat.utils import SamplingEta, StyledSegment, format_duration, pluralize
+
+if TYPE_CHECKING:
+    from gymrat.report.loop import RerunAnswer
 
 REGRESSED_NAME_CAP = 3
 """How many regressed metric names the judge's lines spell out."""
@@ -146,14 +149,12 @@ class IterateNodes:
     """Per-phase node states for a single iteration.
 
     Attributes:
-        before_hook: The before-hook row, present in ``all_nodes`` only when the
-            iteration runs one.
+        before_hook: The before-hook row, skipped when the iteration runs none.
         prepare: The worktree preparation row.
         passes: The measure-pass row.
         judge: The verdict row.
         confirm: The confirmation-pass row.
         record: The outcome row.
-        has_before_hook: Whether the before-hook row belongs in the checklist.
     """
 
     before_hook: NodeState
@@ -162,13 +163,18 @@ class IterateNodes:
     judge: NodeState
     confirm: NodeState
     record: NodeState
-    has_before_hook: bool
 
     @property
     def all_nodes(self) -> tuple[NodeState, ...]:
         """The checklist rows in display order."""
-        hook_rows = (self.before_hook,) if self.has_before_hook else ()
-        return (*hook_rows, self.prepare, self.passes, self.judge, self.confirm, self.record)
+        return (
+            self.before_hook,
+            self.prepare,
+            self.passes,
+            self.judge,
+            self.confirm,
+            self.record,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,14 +236,20 @@ def initial_state(facts: IterationFacts) -> IterateState:
         facts: What is known about the iteration before it runs.
 
     Returns:
-        A state with every row pending and no event applied yet.
+        A state with no event applied yet: every row pending, the before-hook row
+        skipped when the iteration runs no such hook.
     """
     total = facts.sample_count * SIDES_PER_ITERATE
     judge_hint = f"{facts.primary_metric} primary"
     if facts.metric_count > 0:
         judge_hint = f"{pluralize(facts.metric_count, 'metric')} · {judge_hint}"
     nodes = IterateNodes(
-        before_hook=NodeState(noun="before hook", gerund="before hook", past="before hook"),
+        before_hook=NodeState(
+            noun="before hook",
+            gerund="before hook",
+            past="before hook",
+            status="pending" if facts.has_before_hook else "skipped",
+        ),
         prepare=NodeState(noun="prepare", gerund="preparing", past="prepared"),
         passes=NodeState(noun="passes", gerund="sampling", past="sampled"),
         judge=NodeState(
@@ -259,7 +271,6 @@ def initial_state(facts: IterationFacts) -> IterateState:
             past="recorded",
             hint="then after hook" if facts.has_after_hook else "",
         ),
-        has_before_hook=facts.has_before_hook,
     )
     return IterateState(
         nodes=nodes,
@@ -427,7 +438,7 @@ def _confirm_finished(state: IterateState, event: ConfirmFinished) -> IterateSta
         status="done",
         note="",
         elapsed_ms=event.at_ms - confirm.start_ms,
-        detail=_confirm_detail(state, reproduced=event.reproduced),
+        detail=_confirm_detail(state, event.answer),
     )
     settled = replace(state.nodes.judge, alert=False)
     return replace(state, nodes=replace(state.nodes, judge=settled, confirm=done))
@@ -443,8 +454,15 @@ def _iteration_recorded(state: IterateState, event: IterationRecorded) -> Iterat
     return replace(state, nodes=replace(state.nodes, record=done))
 
 
-def _confirm_detail(state: IterateState, *, reproduced: bool) -> str:
-    outcome = "regressions reproduced" if reproduced else "regressions not reproduced"
+_CONFIRM_OUTCOMES: dict[RerunAnswer, str] = {
+    "confirmed": "regressions reproduced",
+    "absent": "not measured on rerun",
+    "disagreed": "regressions not reproduced",
+}
+
+
+def _confirm_detail(state: IterateState, answer: RerunAnswer) -> str:
+    outcome = _CONFIRM_OUTCOMES[answer]
     return f"{state.confirm_phase.eta.completed}/{state.total} · {outcome}"
 
 
@@ -482,7 +500,7 @@ def plain_line(before: IterateState, after: IterateState, event: ProgressEvent) 
             words = "".join(segment.text for segment in segments)
             return f"judge {words}"
         case ConfirmFinished():
-            return f"confirm {_confirm_detail(after, reproduced=event.reproduced)}"
+            return f"confirm {_confirm_detail(after, event.answer)}"
         case IterationRecorded():
             return f"recorded {_record_detail(after, event.outcome)}"
         case _:

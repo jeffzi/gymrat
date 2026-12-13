@@ -6,7 +6,9 @@ partial file.  ``SidecarWriter`` is a callback that translates ``PassStarted`` /
 ``PassFinished`` events into sidecar writes.
 """
 
+import os
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -23,19 +25,9 @@ from gymrat.session.progress_file import (
     read_progress,
     write_progress,
 )
-from tests._clock import freeze_now_ms
 from tests._mode_bits import needs_mode_bits
 
-
-def _make_snapshot(
-    *, passes_completed: int = 3, passes_total: int = 10, last_pass_duration_ms: float = 1234.5
-) -> ProgressSnapshot:
-    """Build a ProgressSnapshot with sensible defaults, overridable per-field."""
-    return ProgressSnapshot(
-        passes_completed=passes_completed,
-        passes_total=passes_total,
-        last_pass_duration_ms=last_pass_duration_ms,
-    )
+_SNAPSHOT = ProgressSnapshot(passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5)
 
 
 def _progress_file(root: str) -> Path:
@@ -47,36 +39,32 @@ def _progress_file(root: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_read_progress_when_file_absent_does_return_none(root: str):
-    result = read_progress(root)
-
-    assert result is None
-
-
-@pytest.mark.parametrize(
-    ("age_seconds", "survives"),
-    [
-        pytest.param(540, True, id="inside-the-ten-minute-bound"),
-        pytest.param(660, False, id="past-the-ten-minute-bound"),
-    ],
-)
-def test_read_progress_when_clock_advances_does_discard_only_past_the_bound(
-    root: str, monkeypatch: pytest.MonkeyPatch, age_seconds: int, survives: bool
-):
-    snapshot = _make_snapshot()
-    write_progress(root, snapshot)
-    written_ms = _progress_file(root).stat().st_mtime * 1000
-    freeze_now_ms(monkeypatch, written_ms + age_seconds * 1000)
+def test_read_progress_when_written_a_day_ago_does_return_the_snapshot(root: str):
+    write_progress(root, _SNAPSHOT)
+    sidecar = _progress_file(root)
+    day_old_s = sidecar.stat().st_mtime - timedelta(days=1).total_seconds()
+    os.utime(sidecar, (day_old_s, day_old_s))
 
     result = read_progress(root)
 
-    assert result == (snapshot if survives else None)
+    assert result == _SNAPSHOT
+
+
+def test_read_progress_when_sidecar_exists_does_report_when_it_was_written_in_whole_ms(root: str):
+    write_progress(root, _SNAPSHOT)
+    modified_ns = 1_700_000_000_123_900_000
+    os.utime(_progress_file(root), ns=(modified_ns, modified_ns))
+
+    result = read_progress(root)
+
+    assert result is not None
+    assert result.written_at_ms == 1_700_000_000_123
 
 
 @pytest.fixture
 def unsearchable_sidecar(root: str) -> Iterator[str]:
-    """A written sidecar whose session directory denies search, so the file cannot be stat'd."""
-    write_progress(root, _make_snapshot())
+    """A written sidecar whose session directory denies search, so the file cannot be read."""
+    write_progress(root, _SNAPSHOT)
     session = Path(session_dir(root))
     session.chmod(0o600)
     yield root
@@ -84,10 +72,36 @@ def unsearchable_sidecar(root: str) -> Iterator[str]:
 
 
 @needs_mode_bits
-def test_read_progress_when_sidecar_cannot_be_stat_does_return_none(unsearchable_sidecar: str):
+def test_read_progress_when_sidecar_cannot_be_read_does_return_none(unsearchable_sidecar: str):
     result = read_progress(unsearchable_sidecar)
 
     assert result is None
+
+
+def test_read_progress_when_sidecar_does_not_parse_does_return_none(root: str):
+    write_progress(root, _SNAPSHOT)
+    _progress_file(root).write_text("banana", encoding="utf-8")
+
+    result = read_progress(root)
+
+    assert result is None
+
+
+# ---------------------------------------------------------------------------
+# write_progress
+# ---------------------------------------------------------------------------
+
+
+def test_write_progress_when_snapshot_has_a_write_time_does_leave_it_out_of_the_file(root: str):
+    write_progress(root, _SNAPSHOT)
+    without_write_time = _progress_file(root).read_text(encoding="utf-8")
+    stamped = ProgressSnapshot(
+        passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5, written_at_ms=2000
+    )
+
+    write_progress(root, stamped)
+
+    assert _progress_file(root).read_text(encoding="utf-8") == without_write_time
 
 
 # ---------------------------------------------------------------------------

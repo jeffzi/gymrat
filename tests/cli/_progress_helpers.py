@@ -210,7 +210,7 @@ def progress_reporter(
     variant_count: int = 1,
     sample_count: int = 3,
     command: str | None = None,
-    variant_labels: tuple[str, ...] = (),
+    label: str = "",
 ) -> tuple[Console, Clock[float], ProgressReporter]:
     """Build a measure/compare progress reporter driven by a hand-advanced clock.
 
@@ -224,7 +224,7 @@ def progress_reporter(
         variant_count: Variants in the schedule.
         sample_count: Samples per variant.
         command: The command named in the display, or ``None``.
-        variant_labels: The labels of the variants, in order.
+        label: The variant label the header shows after the command.
 
     Returns:
         The console, the clock, and the reporter.
@@ -239,7 +239,7 @@ def progress_reporter(
             variant_count=variant_count,
             sample_count=sample_count,
             command=command,
-            variant_labels=variant_labels,
+            label=label,
         ),
         clock=clock,
     )

@@ -16,15 +16,22 @@ from collections.abc import Callable, Coroutine
 from typing import Any, NoReturn
 
 import typer
-from rich.markup import escape
 
 from gymrat.adapters.contract import AdapterError
 from gymrat.cli import console
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
+from gymrat.metric_name import escape_literal
 from gymrat.report.style import format_hint, highlight_inline_code, markup, render_lines
-from gymrat.utils import error_message, is_broken_pipe, point_stream_at_devnull, write_and_flush
+from gymrat.utils import (
+    error_message,
+    escape_lone_surrogates,
+    is_broken_pipe,
+    point_stream_at_devnull,
+    write_and_flush,
+)
 
-BUGS_URL = "https://github.com/jeffzi/gymrat/issues"
+REPOSITORY_URL = "https://github.com/jeffzi/gymrat"
+BUGS_URL = f"{REPOSITORY_URL}/issues"
 
 
 def format_cli_error(error: Exception, *, debug: bool = False) -> str:
@@ -40,7 +47,7 @@ def format_cli_error(error: Exception, *, debug: bool = False) -> str:
         debug: When set, include the full stack trace.
 
     Returns:
-        The assembled error string with Rich markup.
+        The rendered error, with ANSI codes when stderr shows color.
     """
     error_label = f"{markup('Error', 'red')}: "
 
@@ -50,11 +57,11 @@ def format_cli_error(error: Exception, *, debug: bool = False) -> str:
         else error_message(error)
     )
 
-    doc = f"{error_label}{escape(body)}"
+    doc = f"{error_label}{escape_literal(body, before_tag=False)}"
 
     if debug and error.__traceback__ is not None:
         stack = "".join(traceback.format_exception(type(error), error, error.__traceback__))
-        doc += f"\n{escape(stack.rstrip())}"
+        doc += f"\n{escape_literal(stack.rstrip(), before_tag=False)}"
 
     if isinstance(error, GymratError):
         if error.hint is not None:
@@ -107,13 +114,14 @@ def write_stdout(data: str) -> None:
     the command's exit status with 120.
 
     Args:
-        data: The text to write.
+        data: The text to write; a lone surrogate, such as an argument's
+            undecodable byte, prints as the escape stderr uses.
 
     Raises:
         OSError: When the write fails for any reason other than a closed pipe.
     """
     try:
-        write_and_flush(sys.stdout, data)
+        write_and_flush(sys.stdout, escape_lone_surrogates(data))
     except OSError as error:
         point_stream_at_devnull(sys.stdout)
         if not is_broken_pipe(error):

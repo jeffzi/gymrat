@@ -395,20 +395,13 @@ def kind_metric(
     return replace(metric, meta=replace(metric.meta, kind=kind, short_name=short_name))
 
 
-def mixed_methods_result(*, n: int) -> ComparisonResult:
-    """Banded, exact and unstable rows sharing one verdict column.
-
-    Args:
-        n: The pair count behind every row's verdict.
-
-    Returns:
-        The comparison result.
-    """
+def mixed_methods_result() -> ComparisonResult:
+    """Banded, exact and unstable rows sharing one verdict column."""
     return create_comparison_result(
         metrics={
-            "latency#other": permutation_metric(verdict="improved", delta=-10, n=n),
-            "heap#other": exact_metric(delta=-5, n=n),
-            "flaky#other": permutation_metric(verdict="unstable", delta=50, n=n),
+            "latency#other": permutation_metric(verdict="improved", delta=-10),
+            "heap#other": exact_metric(delta=-5),
+            "flaky#other": permutation_metric(verdict="unstable", delta=50),
         },
     )
 

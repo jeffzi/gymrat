@@ -45,7 +45,7 @@ from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import can_name_env, config_trace_args, resolve_config
 from gymrat.errors import GATE_EXIT_CODE, GymratError
-from gymrat.report.json_doc import render_json
+from gymrat.report.json_doc import compare_document
 from gymrat.report.tally import count_verdicts, each_candidate_verdict
 from gymrat.report.text_report import gated_geomean_trips, render_report
 from gymrat.report.types import (
@@ -316,12 +316,11 @@ def _trace_args(flags: CompareFlags, variants: list[VariantSpec]) -> dict[str, o
     )
 
 
-async def _compare_body(flags: CompareFlags, variants: list[VariantSpec]) -> ComparisonResult:
-    progress = begin_run(
-        flags,
-        len(variants),
-        variant_labels=[spec.display_label for spec in variants],
-    )
+async def _compare_body(
+    flags: CompareFlags, variants: list[VariantSpec]
+) -> tuple[ComparisonResult, tuple[str, ...]]:
+    """Compare the variants, and name the candidates a ``--fail-on`` gate cannot judge."""
+    progress = begin_run(flags, len(variants))
     try:
         config_resolved = resolve_config(flags)
         if flags.envs:
@@ -342,7 +341,12 @@ async def _compare_body(flags: CompareFlags, variants: list[VariantSpec]) -> Com
             candidates=candidates,
             unstable_noise_pct=config_resolved.unstable_noise_pct,
         )
-        return await engine.compare(options)
+        result = await engine.compare(options)
+        without_verdict = candidates_without_verdict(flags.fail_on, result)
+        # A candidate the gate cannot judge makes the run a refused one.
+        if not without_verdict:
+            progress.finish()
+        return result, without_verdict
     finally:
         progress.stop()
 
@@ -384,9 +388,8 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         warn_duration_over_budget(halve=False)
 
         async def body(trace: CommandTrace) -> tuple[ComparisonResult, tuple[str, ...], bool]:
-            comparison = await _compare_body(flags, variants)
+            comparison, without_verdict = await _compare_body(flags, variants)
             warn_empty_geomean_gates(flags.fail_on, comparison)
-            without_verdict = candidates_without_verdict(flags.fail_on, comparison)
             gate_tripped = not without_verdict and should_fail_gate(flags.fail_on, comparison)
             if without_verdict:
                 trace.refused = True
@@ -405,7 +408,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
             # A refused run has no gate outcome, so its report names no gate trip.
             ReportOptions(verbose=flags.verbose, fail_on=() if without_verdict else flags.fail_on),
             text=render_report,
-            json=render_json,
+            document=compare_document,
         )
         if without_verdict:
             raise _nothing_compared_error(without_verdict)

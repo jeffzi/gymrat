@@ -6,9 +6,9 @@ undefined, the primary and what it reads when there is no change, whether the
 judged primary reaches a configured target, and the outcome the verdicts add up
 to.
 
-The one boundary these tests mock is sampling; everything downstream — verdicts,
-the confirmation rerun, aggregation, the record, the report — runs against a
-throwaway repository. The suite is order-independent and safe under
+The one boundary these tests mock is the bench process; everything around it —
+sampling, verdicts, the confirmation rerun, aggregation, the record, the report —
+runs against a throwaway repository. The suite is order-independent and safe under
 ``pytest-xdist`` / ``pytest-randomly``.
 """
 
@@ -47,14 +47,14 @@ from tests._config import resolved_config
 from tests.loop.iterate._fixtures import (
     BASELINE_BYTES,
     BASELINE_MS,
+    COMMANDS_PER_RUN,
     FILTER,
     PairedRun,
-    assert_permutation,
+    assert_metric_verdict,
     baseline_rounds,
     improved_rounds,
     regressed_rounds,
     regressed_run,
-    report_a_pass_per_call,
     rounds,
     scaled,
     stub_runs,
@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     from gymrat.report.loop import LoopPrimary
     from gymrat.report.types import MetricComparison, MetricComparisons
     from gymrat.session.schema import Outcome
-    from tests.loop.iterate._fixtures import CollectSamplesRecorder
+    from tests.loop.iterate._fixtures import FakeBench
 
 
 def _filtered_rounds(name: str, values: list[float]) -> list[dict[str, float]]:
@@ -98,13 +98,11 @@ def _total_ms_gating_config() -> ResolvedConfig:
 )
 async def test_iterate_session_when_gating_regression_does_confirm_it_on_a_rerun(
     open_repo: str,
-    samples_mock: CollectSamplesRecorder,
-    monkeypatch: pytest.MonkeyPatch,
+    fake_bench: FakeBench,
     filter_template: str | None,
     filtered_metrics: tuple[str, ...] | None,
 ):
-    stub_runs(samples_mock, open_repo, [regressed_run(), regressed_run()])
-    report_a_pass_per_call(monkeypatch, samples_mock)
+    stub_runs(fake_bench, open_repo, [regressed_run(), regressed_run()])
     events: list[ProgressEvent] = []
 
     result = await iterate_session(
@@ -119,13 +117,13 @@ async def test_iterate_session_when_gating_regression_does_confirm_it_on_a_rerun
     assert [e.filtered_metrics for e in events if isinstance(e, ConfirmStarted)] == [
         filtered_metrics
     ]
-    assert [e.reproduced for e in events if isinstance(e, ConfirmFinished)] == [True]
+    assert [e.answer for e in events if isinstance(e, ConfirmFinished)] == ["confirmed"]
     assert [type(e) for e in events].count(JudgeStarted) == 1
     assert [
         type(e)
         for e in events
         if isinstance(e, (PassStarted, PassFinished)) and e.phase == "confirm"
-    ] == [PassStarted, PassFinished]
+    ] == [PassStarted, PassFinished] * COMMANDS_PER_RUN
     assert result.record.confirm == Confirm(
         ran=True,
         filtered=("total_ms", "alloc_bytes"),
@@ -133,16 +131,16 @@ async def test_iterate_session_when_gating_regression_does_confirm_it_on_a_rerun
             experiment=tuple(regressed_rounds()), baseline=tuple(baseline_rounds())
         ),
     )
-    assert_permutation(
+    assert_metric_verdict(
         result.record.metrics["total_ms"], delta=10, verdict="regressed", confirmed=True
     )
 
 
 async def test_iterate_session_when_rerun_disagrees_does_demote_to_no_signal(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     stub_runs(
-        samples_mock,
+        fake_bench,
         open_repo,
         [
             regressed_run(),
@@ -156,11 +154,50 @@ async def test_iterate_session_when_rerun_disagrees_does_demote_to_no_signal(
 
     result = await iterate_session(open_repo, resolved)
 
-    assert_permutation(
+    assert_metric_verdict(
         result.record.metrics["total_ms"], delta=10, verdict="no-signal", confirmed=False
     )
     assert result.record.primary.delta_pct == pytest.approx(10, abs=1e-6)
     assert result.record.outcome == "no-signal"
+
+
+@pytest.mark.parametrize(
+    ("rerun", "answer"),
+    [
+        pytest.param(
+            PairedRun(
+                _filtered_rounds("total_ms", scaled(BASELINE_MS, 1.2)),
+                _filtered_rounds("total_ms", BASELINE_MS),
+            ),
+            "confirmed",
+            id="one-confirmed-one-absent",
+        ),
+        pytest.param(
+            PairedRun(
+                _filtered_rounds("total_ms", scaled(BASELINE_MS, 0.9)),
+                _filtered_rounds("total_ms", BASELINE_MS),
+            ),
+            "absent",
+            id="one-disagreed-one-absent",
+        ),
+        pytest.param(
+            PairedRun(improved_rounds(), baseline_rounds()), "disagreed", id="all-disagreed"
+        ),
+    ],
+)
+async def test_iterate_session_when_rerun_finishes_does_report_its_overall_answer(
+    open_repo: str, fake_bench: FakeBench, rerun: PairedRun, answer: str
+):
+    stub_runs(fake_bench, open_repo, [regressed_run(), rerun])
+    events: list[ProgressEvent] = []
+
+    await iterate_session(
+        open_repo,
+        resolved_config(filter=FILTER),
+        options=IterateOptions(on_progress=events.append),
+    )
+
+    assert [e.answer for e in events if isinstance(e, ConfirmFinished)] == [answer]
 
 
 # ---------------------------------------------------------------------------
@@ -177,7 +214,7 @@ def _rerun_lines(*reruns: RerunConfirmation) -> list[str]:
 
 
 async def test_iterate_session_when_rerun_skips_a_metric_does_keep_it_regressed_as_absent(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     rerun = PairedRun(
         experiment=_filtered_rounds("total_ms", scaled(BASELINE_MS, 1.2)),
@@ -188,7 +225,7 @@ async def test_iterate_session_when_rerun_skips_a_metric_does_keep_it_regressed_
         RerunConfirmation("total_ms", "confirmed"),
         RerunConfirmation("alloc_bytes", "absent"),
     )
-    stub_runs(samples_mock, open_repo, [regressed_run(), rerun])
+    stub_runs(fake_bench, open_repo, [regressed_run(), rerun])
     expected_confirm = Confirm(
         ran=True,
         filtered=("total_ms", "alloc_bytes"),
@@ -218,9 +255,9 @@ async def test_iterate_session_when_rerun_skips_a_metric_does_keep_it_regressed_
 
 
 async def test_iterate_session_when_only_exact_gating_metrics_regress_does_gate_on_the_first_run_alone(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
-    stub_samples(samples_mock, open_repo, regressed_rounds(), baseline_rounds())
+    stub_samples(fake_bench, open_repo, regressed_rounds(), baseline_rounds())
     resolved = resolved_config(
         metrics={"total_ms": MetricEntry(exact=True), "alloc_bytes": MetricEntry(gating=False)}
     )
@@ -230,16 +267,16 @@ async def test_iterate_session_when_only_exact_gating_metrics_regress_does_gate_
         open_repo, resolved, options=IterateOptions(on_progress=events.append)
     )
 
-    assert samples_mock.call_count == 1
+    assert len(fake_bench.commands) == COMMANDS_PER_RUN
     assert [e.regressed for e in events if isinstance(e, JudgeFinished)] == [("total_ms",)]
     assert result.record.outcome == "regressed"
 
 
 async def test_iterate_session_when_a_non_exact_gating_metric_regresses_does_rerun_it_alone(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     stub_runs(
-        samples_mock,
+        fake_bench,
         open_repo,
         [
             regressed_run(),
@@ -253,7 +290,10 @@ async def test_iterate_session_when_a_non_exact_gating_metric_regresses_does_rer
 
     await iterate_session(open_repo, resolved)
 
-    assert samples_mock.calls[1].bench == "npm run bench -- --filter alloc_bytes"
+    assert (
+        fake_bench.commands[COMMANDS_PER_RUN:]
+        == ["npm run bench -- --filter alloc_bytes"] * COMMANDS_PER_RUN
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -262,10 +302,10 @@ async def test_iterate_session_when_a_non_exact_gating_metric_regresses_does_rer
 
 
 async def test_iterate_session_when_primary_delta_undefined_does_record_no_signal_with_only_that_delta_null(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     zero_total_ms_baseline = rounds([0.0 for _ in BASELINE_MS], BASELINE_BYTES)
-    stub_samples(samples_mock, open_repo, improved_rounds(), zero_total_ms_baseline)
+    stub_samples(fake_bench, open_repo, improved_rounds(), zero_total_ms_baseline)
 
     result = await iterate_session(open_repo, resolved_config(primary="total_ms"))
 
@@ -310,13 +350,13 @@ async def test_iterate_session_when_primary_delta_undefined_does_record_no_signa
 )
 async def test_iterate_session_when_primary_has_no_change_to_read_does_record_no_signal(
     open_repo: str,
-    samples_mock: CollectSamplesRecorder,
+    fake_bench: FakeBench,
     run: PairedRun,
     config: ResolvedConfig,
     *,
     primary: IterationPrimary,
 ):
-    stub_samples(samples_mock, open_repo, run.experiment, run.baseline)
+    stub_samples(fake_bench, open_repo, run.experiment, run.baseline)
 
     result = await iterate_session(open_repo, config)
 
@@ -355,12 +395,12 @@ async def test_iterate_session_when_primary_has_no_change_to_read_does_record_no
 )
 async def test_iterate_session_when_target_configured_does_record_whether_the_judged_primary_reached_it(
     open_repo: str,
-    samples_mock: CollectSamplesRecorder,
+    fake_bench: FakeBench,
     config: ResolvedConfig,
     *,
     reached: bool,
 ):
-    stub_samples(samples_mock, open_repo, improved_rounds(), baseline_rounds())
+    stub_samples(fake_bench, open_repo, improved_rounds(), baseline_rounds())
 
     result = await iterate_session(open_repo, config)
 
@@ -368,13 +408,13 @@ async def test_iterate_session_when_target_configured_does_record_whether_the_ju
 
 
 async def test_iterate_session_when_experiment_stops_reporting_the_targeted_primary_does_not_reach_the_target(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     experiment = [
         {name: value for name, value in sample.items() if name != "total_ms"}
         for sample in improved_rounds()
     ]
-    stub_samples(samples_mock, open_repo, experiment, baseline_rounds())
+    stub_samples(fake_bench, open_repo, experiment, baseline_rounds())
     config = resolved_config(primary="total_ms", stop=StopConfig(target_value=95))
 
     result = await iterate_session(open_repo, config)
@@ -460,6 +500,34 @@ def test_scoped_bench_when_win32_and_name_has_spaces_does_double_quote_it(
     command = scoped_bench(resolved_config(filter=FILTER), ("decode large payload", "total_ms"))
 
     assert '"decode large payload"' in command
+
+
+@pytest.mark.parametrize(
+    ("name", "quoted"),
+    [
+        pytest.param("decode\tlarge", '"decode\tlarge"', id="tab"),
+        pytest.param("decode&large", '"decode&large"', id="ampersand"),
+        pytest.param("decode|large", '"decode|large"', id="pipe"),
+        pytest.param("decode<large", '"decode<large"', id="less-than"),
+        pytest.param("decode>large", '"decode>large"', id="greater-than"),
+        pytest.param("decode^large", '"decode^large"', id="caret"),
+        pytest.param("decode%large", '"decode%large"', id="percent"),
+        pytest.param("decode!large", '"decode!large"', id="exclamation"),
+        pytest.param("decode(large", '"decode(large"', id="opening-parenthesis"),
+        pytest.param("decode)large", '"decode)large"', id="closing-parenthesis"),
+        pytest.param("decode=large", '"decode=large"', id="equals"),
+        pytest.param('decode"large', r'"decode\"large"', id="double-quote"),
+        pytest.param("decode&large\\", r'"decode&large\\"', id="trailing-backslash"),
+    ],
+)
+def test_scoped_bench_when_win32_and_name_holds_a_cmd_character_does_double_quote_only_that_name(
+    monkeypatch: pytest.MonkeyPatch, name: str, quoted: str
+):
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    command = scoped_bench(resolved_config(filter=FILTER), (name, "total_ms"))
+
+    assert command == f"npm run bench -- --filter {quoted} total_ms"
 
 
 # ---------------------------------------------------------------------------

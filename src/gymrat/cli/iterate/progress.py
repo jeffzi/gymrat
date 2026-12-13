@@ -65,7 +65,7 @@ if TYPE_CHECKING:
 
     from rich.progress import Progress, TaskID
 
-    from gymrat.cli.iterate.state import NodeState, PhaseCounters
+    from gymrat.cli.iterate.state import NodeState
     from gymrat.cli.progress import ClockColumn
 
 
@@ -222,8 +222,8 @@ def build_judge_detail(detail: JudgeDetail) -> Text:
 class _PhaseView:
     """The bar, clock column, and task id backing one sampling phase's row."""
 
-    bar: Progress | None = None
-    clock_col: ClockColumn | None = None
+    bar: Progress
+    clock_col: ClockColumn
     task_id: TaskID | None = None
 
 
@@ -255,35 +255,23 @@ class IterateRenderer(LiveDisplayMixin):
         self._console = console
         self._seq = facts.seq
         self._session_id = facts.session_id
-        self._verbose = verbose
         self._clock = clock
         self._start_clock_time: float | None = None
 
         self._state = initial_state(facts)
 
         self._spinners: dict[str, Spinner] = {}
-        self._pass_view = _PhaseView()
-        self._confirm_view = _PhaseView()
-        # The single bar a short terminal shows in place of the checklist.
-        self._compact_view = _PhaseView()
+        # A short terminal shows one bar in place of the checklist, and both
+        # sampling phases paint on it.
+        self._compact = console.height < COMPACT_HEIGHT_THRESHOLD
+        build = compact_progress if self._compact else passes_progress
+        self._pass_view = _PhaseView(*build(console, clock=clock))
+        self._confirm_view = (
+            self._pass_view if self._compact else _PhaseView(*build(console, clock=clock))
+        )
 
         if self._resolve_live(mode):
-            self._init_live()
-
-    def _init_live(self) -> None:
-        if self._console.height < COMPACT_HEIGHT_THRESHOLD:
-            self._compact_view.bar, self._compact_view.clock_col = compact_progress(
-                self._console, clock=self._clock
-            )
-        else:
-            self._pass_view.bar, self._pass_view.clock_col = passes_progress(
-                self._console, clock=self._clock
-            )
-            self._confirm_view.bar, self._confirm_view.clock_col = passes_progress(
-                self._console, clock=self._clock
-            )
-
-        self._mount_live(transient=not self._verbose, get_renderable=self.frame)
+            self._mount_live(transient=not verbose, get_renderable=self.frame)
 
     # -----------------------------------------------------------------------
     # Rendering
@@ -291,8 +279,8 @@ class IterateRenderer(LiveDisplayMixin):
 
     def frame(self) -> RenderableType:
         """Return the renderable the live display paints from."""
-        if self._compact_view.bar is not None:
-            return self._compact_view.bar
+        if self._compact:
+            return self._pass_view.bar
 
         rows = (
             render_row(
@@ -343,8 +331,6 @@ class IterateRenderer(LiveDisplayMixin):
     def _running_elapsed_ms(self, node: NodeState) -> float | None:
         if node is not self._state.nodes.judge or node.status != "running":
             return None
-        if node.start_ms <= 0:
-            return None
         return self._clock() * MS_PER_SECOND - node.start_ms
 
     # -----------------------------------------------------------------------
@@ -379,74 +365,33 @@ class IterateRenderer(LiveDisplayMixin):
             case _:
                 pass
 
+    def _view_for(self, event: PassStarted | PassFinished) -> _PhaseView:
+        """The bar the event's pass is painted on."""
+        return self._confirm_view if event.phase == "confirm" else self._pass_view
+
     def _sync_pass_started(self, event: PassStarted) -> None:
-        is_confirm = event.phase == "confirm"
-
-        compact = self._compact_view
-        if compact.bar is not None:
-            if compact.task_id is None:
-                compact.task_id = compact.bar.add_task(
-                    self._state.nodes.passes.gerund, total=self._state.total, variant=event.label
-                )
-            else:
-                compact.bar.update(compact.task_id, variant=event.label)
-            return
-
-        view = self._confirm_view if is_confirm else self._pass_view
-        if view.bar is None:
-            return
-        if view.task_id is not None:
+        view = self._view_for(event)
+        if view.task_id is None:
+            view.task_id = view.bar.add_task(
+                self._state.nodes.passes.gerund, total=self._state.total, variant=event.label
+            )
+        else:
             view.bar.update(view.task_id, variant=event.label)
-            return
-
-        node = self._state.nodes.confirm if is_confirm else self._state.nodes.passes
-        view.task_id = view.bar.add_task(
-            node.gerund,
-            total=self._state.total,
-            variant=event.label,
-        )
 
     def _sync_pass_finished(self, event: PassFinished) -> None:
-        is_confirm = event.phase == "confirm"
-        counters = self._counters(is_confirm=is_confirm)
-
-        eta_ms = counters.eta.eta_ms
-        if eta_ms is not None:
-            view = self._confirm_view if is_confirm else self._pass_view
-            for column in (view.clock_col, self._compact_view.clock_col):
-                if column is not None:
-                    column.set_eta(eta_ms)
-
-        self._advance_bar(is_confirm=is_confirm, completed=counters.eta.completed)
-
-    def _advance_bar(self, *, is_confirm: bool, completed: int) -> None:
-        compact = self._compact_view
-        if compact.bar is not None:
-            if compact.task_id is not None:
-                compact.bar.update(compact.task_id, completed=completed)
-            return
-        view = self._confirm_view if is_confirm else self._pass_view
-        if view.bar is not None and view.task_id is not None:
-            view.bar.update(view.task_id, completed=completed)
+        state = self._state
+        eta = (state.confirm_phase if event.phase == "confirm" else state.pass_phase).eta
+        view = self._view_for(event)
+        if eta.eta_ms is not None:
+            view.clock_col.set_eta(eta.eta_ms)
+        if view.task_id is not None:
+            view.bar.update(view.task_id, completed=eta.completed)
 
     def _start_confirm_task(self) -> None:
-        """Swap the compact bar over to the confirm run, or open the confirm row's bar."""
-        compact = self._compact_view
-        if compact.bar is not None:
-            if compact.task_id is not None:
-                compact.bar.remove_task(compact.task_id)
-            compact.task_id = compact.bar.add_task(
-                self._state.nodes.confirm.gerund, total=self._state.total
-            )
-            if compact.clock_col is not None:
-                compact.clock_col.set_eta(0)
-            return
-
-        if self._confirm_view.bar is not None and self._confirm_view.task_id is None:
-            confirm = self._state.nodes.confirm
-            self._confirm_view.task_id = self._confirm_view.bar.add_task(
-                confirm.gerund, total=self._state.total, note=confirm.note
-            )
-
-    def _counters(self, *, is_confirm: bool) -> PhaseCounters:
-        return self._state.confirm_phase if is_confirm else self._state.pass_phase
+        """Open the confirm run's task, in place of the finished measure task on a shared bar."""
+        view = self._confirm_view
+        if view.task_id is not None:
+            view.bar.remove_task(view.task_id)
+            view.clock_col.set_eta(None)
+        confirm = self._state.nodes.confirm
+        view.task_id = view.bar.add_task(confirm.gerund, total=self._state.total, note=confirm.note)

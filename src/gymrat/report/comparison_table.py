@@ -199,7 +199,7 @@ def _aggregate_rows(
 
 def geomean_column_cell(
     geomean: GeomeanResult,
-    outcomes: Sequence[DisplayClass | None],
+    outcomes: Sequence[DisplayClass],
 ) -> Text:
     """The geomean of one candidate column: the aggregate, then how many metrics back it.
 
@@ -209,7 +209,7 @@ def geomean_column_cell(
 
     Args:
         geomean: The candidate's aggregate over the scope's metrics.
-        outcomes: The display class of each metric behind the figure, for vetoing
+        outcomes: The display class of each verdict behind the figure, for vetoing
             the figure's color when every one is quiet.
 
     Returns:

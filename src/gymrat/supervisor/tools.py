@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
@@ -14,6 +13,7 @@ from gymrat.config import absolute_config_env
 from gymrat.errors import GATE_EXIT_CODE, TOOL_FAILURE_EXIT_CODE
 from gymrat.exec import ExecOptions, ExecResult, ExecTimeoutError, exec_argv
 from gymrat.supervisor.tool_names import ITERATE_TOOL_NAME, MCP_SERVER, PROBE_TOOL_NAME
+from gymrat.utils import env_with
 
 if TYPE_CHECKING:
     from claude_agent_sdk import McpSdkServerConfig, SdkMcpTool
@@ -117,13 +117,14 @@ class ToolHost:
         try:
             # The origin marks the run as one the agent made through a tool, so the
             # child can tell it apart from a command a person typed.
-            env = {
-                **os.environ,
-                "NO_COLOR": "1",
-                COMMAND_ORIGIN_ENV: TOOL_ORIGIN,
-                **absolute_config_env(),
-                **self._extra_env,
-            }
+            env = env_with(
+                {
+                    "NO_COLOR": "1",
+                    COMMAND_ORIGIN_ENV: TOOL_ORIGIN,
+                    **absolute_config_env(),
+                    **self._extra_env,
+                }
+            )
             exec_options = ExecOptions(cwd=self._root, abort=self._abort, env=env)
             outcome = await self._exec_fn(argv, exec_options)
             return self._map_result(outcome, cmd)

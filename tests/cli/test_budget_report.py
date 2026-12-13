@@ -27,7 +27,6 @@ from gymrat.cli import budget_report
 from gymrat.cli.options import OutputFormat
 from gymrat.cli.run_setup import SharedFlags
 from gymrat.errors import GymratError
-from gymrat.report.json_doc import BudgetSummary
 from gymrat.report.types import ReportOptions
 from gymrat.session.budget import Budget
 from gymrat.session.paths import (
@@ -108,14 +107,9 @@ def _render_text(result: str, _options: ReportOptions) -> str:
     return result
 
 
-def _render_result_json(result: str, /, *, budget: BudgetSummary | None = None) -> str:
-    """A JSON renderer that carries the result and the budget summary it was handed."""
-    return json.dumps(
-        {
-            "result": result,
-            "budget": None if budget is None else [budget.cap_minutes, budget.remaining_seconds],
-        }
-    )
+def _result_document(result: str) -> dict[str, object]:
+    """A JSON document that carries the result."""
+    return {"result": result}
 
 
 def _emit(output_format: Literal["text", "json"]) -> None:
@@ -125,7 +119,7 @@ def _emit(output_format: Literal["text", "json"]) -> None:
         SharedFlags(format=OutputFormat(output_format)),
         ReportOptions(color=False),
         text=_render_text,
-        json=_render_result_json,
+        document=_result_document,
     )
 
 
@@ -167,26 +161,28 @@ def test_emit_report_when_repo_root_fails_expectedly_does_write_the_report_witho
     assert capsys.readouterr().out == "report\n"
 
 
-@pytest.mark.parametrize(
-    ("output_format", "expected"),
-    [
-        pytest.param("text", f"report\n{format_time_left(720_999.0, 60)}\n", id="text-trailer"),
-        pytest.param(
-            "json", '{"result": "report", "budget": [60.0, 720]}\n', id="json-whole-seconds-left"
-        ),
-    ],
-)
-def test_emit_report_when_budget_active_does_write_the_report_with_the_budget(
-    output_format: Literal["text", "json"],
-    expected: str,
-    session_root: str,
-    capsys: pytest.CaptureFixture[str],
+def test_emit_report_when_budget_active_does_follow_the_text_report_with_the_time_left(
+    session_root: str, capsys: pytest.CaptureFixture[str]
 ):
     _seed_session(session_root, budget=_budget_left(720_999.0))
 
-    _emit(output_format)
+    _emit("text")
 
-    assert capsys.readouterr().out == expected
+    assert capsys.readouterr().out == f"report\n{format_time_left(720_999.0, 60)}\n"
+
+
+def test_emit_report_when_budget_active_does_state_the_whole_seconds_left_in_the_document(
+    session_root: str, capsys: pytest.CaptureFixture[str]
+):
+    _seed_session(session_root, budget=_budget_left(720_999.0))
+
+    _emit("json")
+
+    document = json.loads(capsys.readouterr().out)
+    assert (document["result"], document["budget"]) == (
+        "report",
+        {"cap_minutes": 60.0, "remaining_seconds": 720},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -353,11 +349,6 @@ def test_warn_duration_over_budget_when_over_budget_does_name_the_cost_the_comma
 # ---------------------------------------------------------------------------
 
 
-def _render_json(_summary: BudgetSummary | None) -> str:
-    """Render a JSON document; the text format never calls it."""
-    return json.dumps({"metric": "ops/s"})
-
-
 def test_write_budget_report_when_no_budget_is_live_does_write_the_report_alone(
     session_root: str, capsys: pytest.CaptureFixture[str]
 ):
@@ -366,7 +357,7 @@ def test_write_budget_report_when_no_budget_is_live_does_write_the_report_alone(
     budget_report.write_budget_report(
         session_root,
         SharedFlags(format=OutputFormat.text),
-        render_json=_render_json,
+        document=lambda: {"metric": "ops/s"},
         text_report="benchmark results here",
     )
 

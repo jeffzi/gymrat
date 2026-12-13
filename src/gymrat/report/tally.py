@@ -6,8 +6,6 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from rich.markup import escape
-
 from gymrat.report.display import GLYPHS, VERDICT_GLOSSES, display_class
 from gymrat.report.style import VERDICT_STYLES, markup
 
@@ -127,6 +125,6 @@ def verdict_summary_parts(metrics: MetricComparisons, candidate_index: int) -> l
             parts.append(markup(f"{glyph} {padded} {gloss}", "dim"))
         else:
             style = VERDICT_STYLES[shown]
-            colored = escape(padded) if style == "dim" else markup(padded, style)
-            parts.append(f"{escape(glyph)} {colored} {escape(gloss)}")
+            colored = padded if style == "dim" else markup(padded, style)
+            parts.append(f"{glyph} {colored} {gloss}")
     return parts

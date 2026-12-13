@@ -70,7 +70,6 @@ SUPERVISOR_LOG_ADDRESS = f"{SESSION_DIR_NAME}/{supervisor_log_name('<ms>')}"
 _SCHEMA_FORMAT = "application/schema+json;version=draft-2020-12"
 _SCHEMA_BASE_URL = "https://github.com/jeffzi/gymrat/schemas/"
 _DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
-_YAML_WIDTH = 100
 
 # ---------------------------------------------------------------------------
 # Model registries and reader specs
@@ -176,31 +175,22 @@ READERS: dict[str, ReaderSpec] = {
     "supervisor-guard": ReaderSpec(
         channel=_SESSION_LOG.channel,
         models=tuple(model for model in _SESSION_LOG.models if model is not CommandRecord),
-        description="Reads session log state for supervisor startup.",
+        description=(
+            "Reads the session log at launch, after each turn, and after a tool call that grew it."
+        ),
         note=(
             "Every record type except command. "
-            "keep and discard drive the discard streak "
-            "and the rest count as progress."
+            "Each one counts as progress, "
+            "and keep and discard also drive the discard streak."
         ),
     ),
     "dashboard": ReaderSpec(
         channel=_SUPERVISOR_LOG.channel,
-        models=(
-            LaunchEvent,
-            *(model for model in _SUPERVISOR_LOG.models if model is not LaunchEvent),
-        ),
+        models=_SUPERVISOR_LOG.models,
         description="Streams supervisor events for live dashboard display.",
     ),
 }
 """The documented log readers, keyed by operation name, in documentation order."""
-
-
-def _summary(class_name: str, schema_def: dict[str, Any], *, first_line_only: bool) -> str:
-    description = schema_def.get("description")
-    if not description:
-        return class_name
-    text = str(description)
-    return first_line(text) if first_line_only else text
 
 
 # ---------------------------------------------------------------------------
@@ -208,24 +198,20 @@ def _summary(class_name: str, schema_def: dict[str, Any], *, first_line_only: bo
 # ---------------------------------------------------------------------------
 
 
-def _build_messages(
-    wire_to_class: dict[str, str],
-    defs: dict[str, dict[str, Any]],
-    schema_file: str,
-) -> dict[str, object]:
-    """Build ``components.messages`` entries for one schema's message types."""
+def _build_messages(log: _LogSpec, defs: dict[str, dict[str, Any]]) -> dict[str, object]:
+    """Build ``components.messages`` entries for one log's message types."""
     return {
         wire: {
             "contentType": "application/json",
             "title": class_name,
-            "summary": _summary(class_name, defs[class_name], first_line_only=True),
+            "summary": first_line(defs[class_name]["description"]),
             "payload": {
                 "schemaFormat": _SCHEMA_FORMAT,
-                "schema": {"$ref": f"./{schema_file}#/$defs/{class_name}"},
+                "schema": {"$ref": f"./{log.schema_file}#/$defs/{class_name}"},
             },
             "traits": [{"$ref": "#/components/messageTraits/envelope"}],
         }
-        for wire, class_name in wire_to_class.items()
+        for wire, class_name in log.wire_to_class.items()
     }
 
 
@@ -254,12 +240,12 @@ def render_asyncapi(
         schemas: The (session_log, supervisor_log) tuple returned by render_json_schemas().
 
     Returns:
-        The AsyncAPI 3.0.0 document as a nested dict, ready for YAML
+        The AsyncAPI 3.0.0 document as a nested dict, ready for JSON
         serialization.
     """
     messages: dict[str, object] = {}
     for log, schema in zip(_LOGS, schemas, strict=True):
-        messages.update(_build_messages(log.wire_to_class, schema["$defs"], log.schema_file))
+        messages.update(_build_messages(log, schema["$defs"]))
 
     return {
         "asyncapi": "3.0.0",
@@ -315,7 +301,9 @@ Both files carry one JSON object per line, with snake_case keys.
 The `at` field is an integer: nanoseconds since the Unix epoch.
 Optional fields are absent rather than `null`;
 a field marked required may still be `null` when the schema allows it.
-The `schema` field appears on the first line only."""
+The `schema` field appears on every `session` record and every `launch` event, and nowhere else.
+A `launch` event opens each supervised run:
+`supervise --log` can append a run to an existing file, so one file can hold several."""
 
 _PROSE_WIDTH = 100
 
@@ -340,10 +328,7 @@ def _ref_link(ref: str) -> str:
 def _render_typed_prop(type_val: str, prop: dict[str, Any]) -> str:
     """Render a property whose ``type`` key is already resolved."""
     if type_val == "array":
-        items = prop.get("items", {})
-        if isinstance(items, dict) and "type" in items:
-            return f"array of {items['type']}"
-        return "array"
+        return f"array of {prop['items']['type']}"
     if type_val == "object":
         additional = prop.get("additionalProperties")
         if isinstance(additional, dict) and "$ref" in additional:
@@ -370,7 +355,7 @@ def _render_type(prop: dict[str, Any]) -> str:
     if "anyOf" in prop:
         return " \\| ".join(_render_type(variant) for variant in prop["anyOf"])
 
-    return _render_typed_prop(str(prop.get("type", "object")), prop)
+    return _render_typed_prop(prop.get("type", "object"), prop)
 
 
 # ---------------------------------------------------------------------------
@@ -467,7 +452,8 @@ def _render_type_block(
         subsections.
     """
     schema_def = defs[class_name]
-    doc = _summary(class_name, schema_def, first_line_only=first_line_only)
+    description = schema_def["description"]
+    doc = first_line(description) if first_line_only else description
     parts: list[str] = [heading, "", doc, "", _build_field_table(schema_def)]
     if schema_def.get("additionalProperties") is False:
         parts += ["", _CLOSED_NOTE]
@@ -572,36 +558,13 @@ def render_reference(schemas: tuple[dict[str, Any], dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _require_discriminator(schema_def: dict[str, Any]) -> None:
-    # A defaulted ``type`` field is optional to pydantic, but every reader dispatches on it
-    # and rejects an object without it, so the published schema must reject it too.
-    required = {*schema_def.get("required", []), "type"}
-    schema_def["required"] = [name for name in schema_def["properties"] if name in required]
-
-
-def _admits_null(prop: dict[str, Any], defs: dict[str, dict[str, Any]]) -> bool:
-    if "$ref" in prop:
-        return _admits_null(defs[_ref_name(str(prop["$ref"]))], defs)
-    for union in ("anyOf", "oneOf"):
-        if union in prop:
-            return any(_admits_null(variant, defs) for variant in prop[union])
-    if "const" in prop:
-        return prop["const"] is None
-    if "enum" in prop:
-        return None in prop["enum"]
-    if "type" in prop:
-        types = prop["type"]
-        return "null" in (types if isinstance(types, list) else [types])
-    return True
-
-
 def _drop_rejected_null_defaults(defs: dict[str, dict[str, Any]]) -> None:
     # An omit-when-None field keeps pydantic's ``default: null`` after its ``null`` branch is
     # hidden from the schema, so the published default would fail its own property schema.
     # The key is absent on the wire instead, which the field's optional status already says.
     for schema_def in defs.values():
         for prop in schema_def.get("properties", {}).values():
-            if "default" in prop and prop["default"] is None and not _admits_null(prop, defs):
+            if prop.get("default", ...) is None:
                 del prop["default"]
 
 
@@ -622,7 +585,11 @@ def _json_schema(log: _LogSpec) -> dict[str, Any]:
     schema = log.adapter.json_schema()
     _drop_rejected_null_defaults(schema["$defs"])
     for model in log.models:
-        _require_discriminator(schema["$defs"][model.__name__])
+        # A defaulted ``type`` field is optional to pydantic, but every reader dispatches on it
+        # and rejects an object without it, so the published schema must reject it too.
+        required = schema["$defs"][model.__name__]["required"]
+        if "type" not in required:
+            required.insert(0, "type")
     schema["$schema"] = _DRAFT_2020_12
     schema["title"] = log.title
     schema["$id"] = f"{_SCHEMA_BASE_URL}{log.schema_file}"
@@ -644,19 +611,14 @@ def render_json_schemas() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def render_all() -> dict[str, str]:
     """Return a dict mapping repo-relative path to rendered text for each artifact."""
-    # Imported here so that importing the module does not pull in PyYAML at load time.
-    import yaml  # noqa: PLC0415
-
     schemas = render_json_schemas()
-    asyncapi_yaml = yaml.safe_dump(
-        render_asyncapi(schemas), sort_keys=False, allow_unicode=True, width=_YAML_WIDTH
-    )
+    asyncapi = json.dumps(render_asyncapi(schemas), indent=2, ensure_ascii=False)
     return {
         **{
             f"schemas/{log.schema_file}": json.dumps(schema, indent=2, sort_keys=True) + "\n"
             for log, schema in zip(_LOGS, schemas, strict=True)
         },
-        "schemas/asyncapi.yaml": asyncapi_yaml,
+        "schemas/asyncapi.json": asyncapi + "\n",
         "docs/event-reference.md": render_reference(schemas),
     }
 

@@ -2,46 +2,57 @@
 
 The sidecar is a single JSON file written atomically on every progress event
 so that a concurrent reader (the dashboard or supervisor) never sees a partial
-write.  Staleness detection lets readers discard orphaned files left by a
-crashed iteration.
+write.  A file's age says nothing about whether its run is alive, since one pass
+may take arbitrarily long, so reading applies no age limit.  A snapshot read back
+carries the time its file was written instead: a file written before the running
+``iterate`` call started was left behind by a killed run, and the dashboard
+ignores it.  ``iterate`` also clears a leftover file before it measures.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from gymrat import utils
 from gymrat.progress_events import PassFinished, PassStarted, ProgressEvent
 from gymrat.session.paths import progress_path
 from gymrat.utils import (
-    MS_PER_SECOND,
+    NS_PER_MS,
     read_sidecar,
     remove_sidecar,
     warn_to_stderr,
     write_text_atomic,
 )
 
-STALENESS_BOUND_SECONDS: int = 600
-"""A reader discards files whose mtime is older than this many seconds.
 
-600 s (10 min) is well above the longest single benchmark pass.
-"""
-
-
-class ProgressSnapshot(BaseModel):
-    """Point-in-time progress state serialized to the sidecar.
+@dataclass(frozen=True, slots=True)
+class ProgressSnapshot:
+    """Point-in-time progress state carried by the sidecar.
 
     The dashboard computes ETAs from ``passes_completed`` / ``passes_total``
     and ``last_pass_duration_ms``; this snapshot carries no ETA itself.
-    Reading is strict: a count must be a JSON integer, never a boolean or a
-    float, and an unknown key rejects the whole file.
 
     Attributes:
         passes_completed: How many passes have finished in the current phase.
         passes_total: Total passes expected across all variants and rounds.
         last_pass_duration_ms: Wall-clock time of the most recently finished
             pass, in milliseconds.
+        written_at_ms: The sidecar's modification time, in milliseconds since
+            the Unix epoch, or ``None`` for a snapshot that was not read from a
+            file. It is not part of the file's content, and equality ignores it.
+    """
+
+    passes_completed: int
+    passes_total: int
+    last_pass_duration_ms: float
+    written_at_ms: int | None = field(default=None, compare=False)
+
+
+class _SidecarDocument(BaseModel):
+    """The sidecar's JSON object on disk.
+
+    Reading is strict: a count must be a JSON integer, never a boolean or a
+    float, and an unknown key rejects the whole file.
     """
 
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
@@ -59,9 +70,12 @@ def write_progress(root: str, snapshot: ProgressSnapshot) -> None:
 
     Args:
         root: Repository root under which the progress sidecar lives.
-        snapshot: The progress state to write.
+        snapshot: The progress state to write; its ``written_at_ms`` is not stored.
     """
-    write_text_atomic(Path(progress_path(root)), snapshot.model_dump_json())
+    document = _SidecarDocument(
+        **{name: getattr(snapshot, name) for name in _SidecarDocument.model_fields}
+    )
+    write_text_atomic(Path(progress_path(root)), document.model_dump_json())
 
 
 def read_progress(root: str) -> ProgressSnapshot | None:
@@ -71,33 +85,35 @@ def read_progress(root: str) -> ProgressSnapshot | None:
         root: Repository root under which the progress sidecar lives.
 
     Returns:
-        The snapshot, or ``None`` when the file is absent or unreadable,
-        contains invalid JSON, is not an object with exactly the snapshot's
-        keys and field types, or is stale (mtime older than
-        ``STALENESS_BOUND_SECONDS``).
+        The snapshot with the time its file was written, or ``None`` when the
+        file is absent or unreadable, contains invalid JSON, or is not an object
+        with exactly the expected keys and field types.
     """
     path = Path(progress_path(root))
+    # Take the time before the content: a write landing between the two then pairs new
+    # progress with an old time, never a leftover's progress with a new one.
     try:
-        stat = path.stat()
+        written_at_ms = path.stat().st_mtime_ns // NS_PER_MS
     except OSError:
         return None
-
-    age_ms = utils.now_ms() - stat.st_mtime * MS_PER_SECOND
-    if age_ms > STALENESS_BOUND_SECONDS * MS_PER_SECOND:
+    document = read_sidecar(path, _SidecarDocument)
+    if document is None:
         return None
-
-    return read_sidecar(path, ProgressSnapshot)
+    return ProgressSnapshot(**document.model_dump(), written_at_ms=written_at_ms)
 
 
 def clear_progress(root: str) -> None:
     """Remove the progress sidecar, best-effort.
 
-    A missing sidecar is a silent success. A removal the OS refuses is never
-    raised: the sidecar is cleared on the way out of an iteration, where an
-    error here would replace the iteration's own outcome. On win32 a reader
-    holding the sidecar open makes the removal fail with a sharing violation.
-    A sidecar left behind is discarded by readers once it is older than
-    ``STALENESS_BOUND_SECONDS``. The failure is warned on stderr instead.
+    Call it only while holding the repository lock: without it, the sidecar may
+    belong to another process's running iteration.
+
+    A missing sidecar is a silent success. A removal the OS refuses is warned on
+    stderr and never raised, since an error here would replace the iteration's
+    own outcome. On win32 a reader holding the sidecar open makes the removal
+    fail with a sharing violation. A sidecar left behind stays on disk until the
+    next iteration clears or overwrites it; the dashboard ignores it meanwhile,
+    since it was written before that iteration started.
 
     Args:
         root: Repository root under which the progress sidecar lives.

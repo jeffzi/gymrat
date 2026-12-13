@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Literal
 
 from rich.console import Console
 
+from gymrat.metric_name import escape_literal
 from gymrat.utils import color_from_env
 
 if TYPE_CHECKING:
@@ -78,28 +79,6 @@ SCOPE_SEPARATOR = "·"
 # A backtick-wrapped inline code span; the capture group is its content.
 _INLINE_CODE_PATTERN = re.compile(r"`([^`]+)`")
 
-# A run of backslashes (group 1) and what follows it (group 2): a bracket rich
-# reads as a tag, any other opening bracket, or the end of the text.
-_SPAN_ESCAPE_PATTERN = re.compile(r"(\\*)(\[[a-z#/@][^[]*?]|\[|\Z)")
-
-
-def _escape_span_text(match: re.Match[str]) -> str:
-    backslashes, rest = match.groups()
-    if rest == "":
-        # The span's closing tag follows: rich reads each backslash pair before
-        # a tag as one literal backslash.
-        return backslashes * 2
-    if rest == "[":
-        # Rich drops the one backslash right before a bracket that opens no tag.
-        return f"{backslashes}\\["
-    return f"{backslashes}{backslashes}\\{rest}"
-
-
-def _escape_exact(text: str) -> str:
-    # Valid only where a tag directly follows the text, as it does in every
-    # caller: the trailing backslash run is doubled for that tag.
-    return _SPAN_ESCAPE_PATTERN.sub(_escape_span_text, text)
-
 
 def markup(text: str, style: str) -> str:
     r"""Wrap ``text`` in a rich-markup span carrying ``style``, escaping the text.
@@ -118,7 +97,7 @@ def markup(text: str, style: str) -> str:
     Returns:
         The text wrapped in rich-markup style tags.
     """
-    return f"[{style}]{_escape_exact(text)}[/]"
+    return f"[{style}]{escape_literal(text, before_tag=True)}[/]"
 
 
 def join_header_parts(parts: Sequence[str]) -> str:
@@ -149,7 +128,7 @@ def highlight_inline_code(text: str) -> str:
 
 
 def _code_span(code: str) -> str:
-    return f"[blue]{_escape_exact(code)}[/blue]"
+    return f"[blue]{escape_literal(code, before_tag=True)}[/blue]"
 
 
 def format_hint(text: str) -> str:
@@ -173,7 +152,7 @@ def format_hint(text: str) -> str:
     """
     # Splitting on a pattern with one capture group alternates prose and code.
     parts = [
-        _code_span(piece) if index % 2 else _escape_exact(piece)
+        _code_span(piece) if index % 2 else escape_literal(piece, before_tag=True)
         for index, piece in enumerate(_INLINE_CODE_PATTERN.split(text))
     ]
     return f"[dim]{''.join(parts)}[/dim]"
@@ -260,10 +239,11 @@ def render_line_list(
 
     Args:
         *renderables: One or more rich renderables or markup strings to print.
-            A plain string is interpreted as rich markup, so dynamic text with
-            markup-significant characters (a metric named ``[i]``, say) must be
-            escaped by the caller with :func:`rich.markup.escape` to render
-            literally.
+            A plain string is interpreted as rich markup, so dynamic text in it
+            (a metric named ``[i]``, say) must come from :func:`markup`,
+            :func:`format_hint` or :func:`gymrat.metric_name.escape_literal` to
+            render exactly as given, backslashes included. A
+            :class:`~rich.text.Text` is never parsed and needs no escaping.
         color: The explicit color choice, or ``None`` to defer to the
             environment and TTY detection.
         width: The console width, as :func:`make_capture_console` takes it.
@@ -290,7 +270,8 @@ def render_lines(*renderables: RenderableType, color: bool | None = None) -> str
     """Render ``renderables`` as :func:`render_line_list` does, joined into one text.
 
     Args:
-        *renderables: One or more rich renderables or markup strings to print.
+        *renderables: One or more rich renderables or markup strings to print,
+            with dynamic text escaped as :func:`render_line_list` describes.
         color: The explicit color choice, or ``None`` to defer to the
             environment and TTY detection.
 

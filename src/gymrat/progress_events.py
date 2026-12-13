@@ -6,11 +6,16 @@ union and ``ProgressCallback`` alias give consumers a typed contract without
 coupling them to the sampler's internals.
 """
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Literal
+from __future__ import annotations
 
-from gymrat.session.schema import HookStage
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from gymrat.report.loop import RerunAnswer
+    from gymrat.session.schema import HookStage
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,9 +125,16 @@ class ConfirmStarted:
 
 @dataclass(frozen=True, slots=True)
 class ConfirmFinished:
-    """Emitted after a confirmation pass completes."""
+    """Emitted after a confirmation pass completes.
 
-    reproduced: bool
+    Attributes:
+        answer: What the pass settled about the regressions taken together:
+            ``confirmed`` when it confirmed any of them, otherwise ``absent``
+            when it left any unmeasured, otherwise ``disagreed``.
+        at_ms: Monotonic millisecond timestamp from the emitter's clock.
+    """
+
+    answer: RerunAnswer
     at_ms: float
 
 
@@ -137,7 +149,6 @@ class ConfirmSkipped:
 class IterationRecorded:
     """Emitted when an iteration's outcome is recorded."""
 
-    seq: int
     outcome: str
     at_ms: float
 

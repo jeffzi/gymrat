@@ -19,7 +19,6 @@ is writable before a session starts.
 """
 
 import json
-import math
 import os
 from collections.abc import Callable
 from pathlib import Path
@@ -38,6 +37,7 @@ from gymrat.utils import (
     abbreviate_home,
     collapse_whitespace,
     fan_out,
+    null_non_finite,
     warn_to_stderr,
 )
 
@@ -191,10 +191,11 @@ SUPERVISOR_SCHEMA_VERSION: SupervisorSchemaVersion = 1
 
 
 class LaunchEvent(_EventModel):
-    """Written by the supervisor as the log's first line: launch provenance.
+    """Opens each supervised run in the log: launch provenance.
 
-    ``max_usd``, ``model``, and ``effort`` are ``None``-optional and omitted
-    from the wire form when unset.
+    It is the first line of a new log. A run that appends to an existing file
+    writes its own ``launch`` after the earlier runs' events. ``max_usd``,
+    ``model``, and ``effort`` are omitted when unset.
     """
 
     type: Literal["launch"] = Field("launch", description="Event type discriminator.")
@@ -221,7 +222,12 @@ class TurnEndEvent(_EventModel):
 
     type: Literal["turn_end"] = Field("turn_end", description="Event type discriminator.")
     at: _At
-    text: str = Field(description="Full text the agent produced in this turn.")
+    text: str = Field(
+        description=(
+            "The last text block the agent wrote in this turn, leaving out its subagents' text;"
+            " empty when it wrote none."
+        )
+    )
     cost_usd: FiniteFloat = Field(
         description="Cumulative session cost in US dollars when the turn ended."
     )
@@ -243,16 +249,20 @@ class TurnEndEvent(_EventModel):
 
 
 class FollowUpEvent(_EventModel):
-    """Emitted when the supervisor acts on a completed turn.
+    """Emitted when the supervisor replies to the agent, waits for it, or ends something.
 
-    ``reason`` and ``text`` are ``None``-optional and omitted from the wire
-    form when unset.
+    ``reason`` and ``text`` are omitted when unset.
     """
 
     type: Literal["follow_up"] = Field("follow_up", description="Event type discriminator.")
     at: _At
     action: Literal["replied", "waiting", "ended"] = Field(
-        description="Supervisor action taken after the turn."
+        description=(
+            "What the supervisor did. replied and waiting follow a completed turn. ended also comes"
+            " mid-turn, when a tool call's result ends the run; at launch, when the session log"
+            " cannot be read; once for each step that settles the session after the run; and when"
+            " that settling fails."
+        )
     )
     reason: _OptStr = Field(default=None, description="Reason for the action, if applicable.")
     text: _OptStr = Field(default=None, description="Follow-up text sent to the agent, if any.")
@@ -319,24 +329,14 @@ def to_json_line(event: SessionEvent) -> str:
     try:
         return event.model_dump_json(fallback=str).translate(UNICODE_LINE_BREAKS)
     except PydanticSerializationError:
+        # The plain dump, not the JSON-mode one, which refuses a lone surrogate in a key.
         return json.dumps(
-            _null_non_finite(event.model_dump(mode="json", fallback=str)),
+            null_non_finite(event.model_dump()),
             separators=_COMPACT_JSON_SEPARATORS,
             ensure_ascii=True,
             allow_nan=False,
+            default=str,
         )
-
-
-def _null_non_finite(value: object) -> object:
-    # Mirrors pydantic's JSON mode, which writes NaN and infinities as null: the
-    # strict log decoder rejects the bare NaN/Infinity literals json.dumps emits.
-    if isinstance(value, float) and not math.isfinite(value):
-        return None
-    if isinstance(value, dict):
-        return {key: _null_non_finite(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_null_non_finite(item) for item in value]
-    return value
 
 
 def event_from_wire(obj: object) -> SessionEvent | None:

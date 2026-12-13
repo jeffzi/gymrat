@@ -423,6 +423,19 @@ def test_liveness_when_model_phase_reported_does_show_the_phase_with_its_elapsed
 # liveness — iterate sidecar
 # ---------------------------------------------------------------------------
 
+#: When :func:`fire_launch_and_iterate_start` stamps the iterate call, in milliseconds.
+_ITERATE_START_MS = 2000
+
+
+def _halfway(*, written_at_ms: int) -> ProgressSnapshot:
+    """An iterate sidecar halfway through its passes, written at *written_at_ms*."""
+    return ProgressSnapshot(
+        passes_completed=4,
+        passes_total=8,
+        last_pass_duration_ms=120_000.0,
+        written_at_ms=written_at_ms,
+    )
+
 
 @pytest.mark.parametrize(
     ("passes_completed", "expected_row"),
@@ -438,28 +451,71 @@ def test_liveness_when_iterate_tool_has_sidecar_does_show_its_passes(
         passes_completed=passes_completed,
         passes_total=10,
         last_pass_duration_ms=225_000.0,
+        written_at_ms=_ITERATE_START_MS + 1,
     )
     kit = make_reporter(read_progress=lambda _root: sidecar)
     fire_launch_and_iterate_start(kit)
-    kit.clock.now = 2000 + 31 * 60 * 1000
+    kit.clock.now = _ITERATE_START_MS + 31 * 60 * 1000
 
     frame = render_frame(kit.reporter)
 
     assert _rows_below_loop(frame) == ["00:00:02  Bash   gymrat iterate  31m 0s", expected_row]
 
 
+def test_liveness_when_running_iterate_wrote_its_sidecar_hours_ago_does_still_show_its_passes():
+    sidecar = _halfway(written_at_ms=_ITERATE_START_MS + 1)
+    kit = make_reporter(read_progress=lambda _root: sidecar)
+    fire_launch_and_iterate_start(kit)
+    kit.clock.now = _ITERATE_START_MS + 5 * 60 * 60 * 1000
+
+    frame = render_frame(kit.reporter)
+
+    assert _rows_below_loop(frame) == [
+        "00:00:02  Bash   gymrat iterate  5h 00m",
+        f"passes 4/8 · 5h 00m · {format_eta(4 * 120_000)}",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "written_at_ms", "expected_row"),
+    [
+        pytest.param(
+            "Bash",
+            _ITERATE_START_MS - 1,
+            "00:00:02  Bash   gymrat iterate  3s",
+            id="bash-call-older-sidecar",
+        ),
+        pytest.param(
+            "mcp__gymrat__iterate",
+            _ITERATE_START_MS,
+            "00:00:02  mcp__gymrat__iterate  gymrat iterate  3s",
+            id="iterate-tool-sidecar-from-the-same-millisecond",
+        ),
+    ],
+)
+def test_liveness_when_sidecar_not_written_after_the_iterate_call_does_omit_its_passes(
+    tool_name: str, written_at_ms: int, expected_row: str
+):
+    sidecar = _halfway(written_at_ms=written_at_ms)
+    kit = make_reporter(read_progress=lambda _root: sidecar)
+    fire_launch_and_iterate_start(kit, tool_name=tool_name)
+    kit.clock.now = _ITERATE_START_MS + 3000
+
+    frame = render_frame(kit.reporter)
+
+    assert _rows_below_loop(frame) == [expected_row]
+
+
 # ---------------------------------------------------------------------------
 # MCP iterate tool detection
 # ---------------------------------------------------------------------------
 
-#: An iterate sidecar halfway through its passes.
-_HALFWAY = ProgressSnapshot(passes_completed=4, passes_total=8, last_pass_duration_ms=120_000.0)
-
 
 def test_liveness_when_mcp_iterate_tool_in_flight_does_show_the_sidecar_passes():
-    kit = make_reporter(read_progress=lambda _root: _HALFWAY)
+    sidecar = _halfway(written_at_ms=_ITERATE_START_MS + 1)
+    kit = make_reporter(read_progress=lambda _root: sidecar)
     fire_launch_and_iterate_start(kit, tool_name="mcp__gymrat__iterate")
-    kit.clock.now = 2000 + 10 * 60 * 1000
+    kit.clock.now = _ITERATE_START_MS + 10 * 60 * 1000
 
     frame = render_frame(kit.reporter)
 
@@ -492,7 +548,8 @@ def test_liveness_when_mcp_iterate_tool_in_flight_does_show_the_sidecar_passes()
 def test_liveness_when_non_iterate_tool_in_flight_does_show_its_summary_without_the_sidecar(
     tool_name: str, input_summary: str, expected_row: str
 ):
-    kit = launched(make_reporter(read_progress=lambda _root: _HALFWAY))
+    sidecar = _halfway(written_at_ms=_ITERATE_START_MS + 1)
+    kit = launched(make_reporter(read_progress=lambda _root: sidecar))
     kit.clock.now = 2000
     kit.reporter.observer(tool_start_event(tool_name, "tool-2", 2000, input_summary=input_summary))
     kit.clock.now = 5000

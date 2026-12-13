@@ -10,7 +10,9 @@ Both files carry one JSON object per line, with snake_case keys.
 The `at` field is an integer: nanoseconds since the Unix epoch.
 Optional fields are absent rather than `null`;
 a field marked required may still be `null` when the schema allows it.
-The `schema` field appears on the first line only.
+The `schema` field appears on every `session` record and every `launch` event, and nowhere else.
+A `launch` event opens each supervised run:
+`supervise --log` can append a run to an existing file, so one file can hold several.
 
 ## Session Log
 
@@ -72,7 +74,7 @@ Rejects keys not listed above.
 
 #### `SessionHooks`
 
-The hook commands a session was started with; an absent stage ran nothing.
+The hook commands configured when the session started; an absent stage had none.
 
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
@@ -130,7 +132,7 @@ Rejects keys not listed above.
 
 How one metric moved, with the statistics behind the judgement.
 
-``delta_pct`` is ``None`` when a zero baseline median left the ratio
+``delta_pct`` is ``null`` when a zero baseline median left the ratio
 undefined; the field is always present so a dropped delta reads as a broken
 writer, not a degenerate measurement.
 
@@ -140,7 +142,7 @@ writer, not a degenerate measurement.
 | `verdict` | `"improved"` \| `"regressed"` \| `"no-signal"` \| `"unstable"` | required | How the metric moved: improved, regressed, no-signal, or unstable when its samples were too noisy to judge. |
 | `method` | `"permutation"` \| `"band"` \| `"exact"` | required | Statistical test used to judge the metric. |
 | `p` | number | optional | P-value from the statistical test. |
-| `noise_pct` | number | optional | Estimated noise as a percentage of the baseline median. |
+| `noise_pct` | number | optional | The noise band, in percent: 1.5 times the larger of the two sides' half-ranges, each relative to that side's own median. It is never below 0.5 nor, for a metric with a known measurement step, below 1.25 steps relative to the baseline median. |
 | `detectable_pct` | number | optional | The smallest change, as a percentage of the baseline median, the run could have detected for this metric, never below its measurement step. Absent for exact verdicts and when no finite figure applies. |
 | `reason` | `"non-finite-delta"` \| `"resolution"` \| `"noise"` \| `"direction-mismatch"` \| `"unconfirmed"` | optional | Why the verdict is no-signal although the medians differ: non-finite-delta (the delta has no finite percentage), resolution (it does not clear the measurement-step floor), noise (the noise band, the pair count, or the p-value rejects it), direction-mismatch (the paired differences move the other way from the medians), or unconfirmed (a confirmation rerun disowned the regression). |
 | `gating` | boolean | required | Whether this metric gates the iteration outcome. |
@@ -153,7 +155,7 @@ Rejects keys not listed above.
 A confirmation rerun: which metrics it re-measured, and the samples it took.
 
 ``absent`` names metrics the rerun was asked about but skipped; it is
-``None`` when the rerun skipped none.
+omitted when the rerun skipped none.
 
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
@@ -183,7 +185,7 @@ The settlement of an iteration: committed, or blocked with a reason.
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
 | `at` | integer | required | Nanoseconds since the Unix epoch when the record was created. |
-| `seq` | integer | required | Iteration sequence number this keep settles. |
+| `seq` | integer | required | Iteration sequence number this keep settles. A keep refused because nothing was measured settles none and takes the next unused number. |
 | `type` | `"keep"` | required | Record type discriminator. |
 | `status` | `"committed"` \| `"blocked"` | required | Whether the iteration was committed or blocked. |
 | `commit` | string | optional | Git commit SHA when status is committed. |
@@ -201,8 +203,8 @@ The outcome of a keep's configured checks, with relayed output sizes.
 | --- | --- | --- | --- |
 | `configured` | boolean | required | Whether checks were configured for this session. |
 | `passed` | boolean | optional | Whether all configured checks passed. |
-| `stdout_bytes` | integer | optional | Bytes the check command wrote to stdout. |
-| `stderr_bytes` | integer | optional | Bytes the check command wrote to stderr. |
+| `stdout_bytes` | integer | optional | Bytes the failing check command wrote to stdout. |
+| `stderr_bytes` | integer | optional | Bytes the failing check command wrote to stderr. |
 
 Rejects keys not listed above.
 
@@ -213,7 +215,7 @@ The reverted settlement of an iteration.
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
 | `at` | integer | required | Nanoseconds since the Unix epoch when the record was created. |
-| `seq` | integer | required | Iteration sequence number this discard settles. |
+| `seq` | integer | required | Iteration sequence number this discard settles. A discard that clears a keep blocked by a gating regression takes the next unused number instead. |
 | `type` | `"discard"` | required | Record type discriminator. |
 
 Rejects keys not listed above.
@@ -228,7 +230,7 @@ One hook invocation around an iteration.
 | `seq` | integer | required | Iteration sequence number this hook is associated with. |
 | `type` | `"hook"` | required | Record type discriminator. |
 | `stage` | `"before"` \| `"after"` | required | Whether the hook ran before or after the iteration. |
-| `exit_code` | integer | required | Process exit code of the hook command. |
+| `exit_code` | integer | required | Exit code of the hook command, or 1 when it has none of its own: it timed out, could not start, or was killed by a signal. |
 | `duration_ms` | number \| integer | required | Wall-clock milliseconds the hook command ran. |
 | `stdout_bytes` | integer | required | Bytes the hook command wrote to stdout. |
 | `stderr_bytes` | integer | optional | Bytes the hook command wrote to stderr. |
@@ -401,7 +403,7 @@ Emitted when the model transitions between processing phases within a turn.
 
 ### `launch`
 
-Written by the supervisor as the log's first line: launch provenance.
+Opens each supervised run in the log: launch provenance.
 
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
@@ -434,7 +436,7 @@ Emitted when the agent finishes a conversational turn.
 | --- | --- | --- | --- |
 | `type` | `"turn_end"` | required | Event type discriminator. |
 | `at` | integer | required | Nanoseconds since the Unix epoch when the event was created. |
-| `text` | string | required | Full text the agent produced in this turn. |
+| `text` | string | required | The last text block the agent wrote in this turn, leaving out its subagents' text; empty when it wrote none. |
 | `cost_usd` | number | required | Cumulative session cost in US dollars when the turn ended. |
 | `origin` | `"agent"` \| `"injected"` | required | Whether the turn is the agent's response, or one the session injected (a background-task notification, for example). |
 | `budget_exhausted` | boolean | required | Whether the turn exhausted the remaining budget. |
@@ -442,13 +444,13 @@ Emitted when the agent finishes a conversational turn.
 
 ### `follow_up`
 
-Emitted when the supervisor acts on a completed turn.
+Emitted when the supervisor replies to the agent, waits for it, or ends something.
 
 | Name | Type | Status | Description |
 | --- | --- | --- | --- |
 | `type` | `"follow_up"` | required | Event type discriminator. |
 | `at` | integer | required | Nanoseconds since the Unix epoch when the event was created. |
-| `action` | `"replied"` \| `"waiting"` \| `"ended"` | required | Supervisor action taken after the turn. |
+| `action` | `"replied"` \| `"waiting"` \| `"ended"` | required | What the supervisor did. replied and waiting follow a completed turn. ended also comes mid-turn, when a tool call's result ends the run; at launch, when the session log cannot be read; once for each step that settles the session after the run; and when that settling fails. |
 | `reason` | string | optional | Reason for the action, if applicable. |
 | `text` | string | optional | Follow-up text sent to the agent, if any. |
 
@@ -469,8 +471,9 @@ Each reader operation consumes a subset of record or event types from one log fi
   Types: `session`, `iteration`, `keep`, `discard`, `finalize`, `stop`
 - **status-history** (channel: `session-log`): Builds an ordered history of iteration outcomes.
   Types: `baseline`, `iteration`, `keep`, `discard`, `stop`
-- **supervisor-guard** (channel: `session-log`): Reads session log state for supervisor startup.
-  Types: `session`, `baseline`, `iteration`, `keep`, `discard`, `hook`, `finalize`, `stop`
+- **supervisor-guard** (channel: `session-log`): Reads the session log at launch, after each turn,
+  and after a tool call that grew it. Types: `session`, `baseline`, `iteration`, `keep`, `discard`,
+  `hook`, `finalize`, `stop`
 - **dashboard** (channel: `supervisor-log`): Streams supervisor events for live dashboard display.
-  Types: `launch`, `thinking_update`, `tool_start`, `tool_end`, `text_delta`, `usage_update`, `cap`,
-  `model_phase`, `turn_end`, `follow_up`, `compaction`
+  Types: `thinking_update`, `tool_start`, `tool_end`, `text_delta`, `usage_update`, `cap`,
+  `model_phase`, `launch`, `turn_end`, `follow_up`, `compaction`

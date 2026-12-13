@@ -6,7 +6,6 @@ import pytest
 
 from gymrat.config import (
     ConfigFile,
-    ConfigFileResult,
     load_config_file_collecting,
     validate_config_dict,
 )
@@ -31,9 +30,9 @@ def test_load_config_file_collecting_when_integral_float_given_does_parse_it_as_
 ):
     config_path = write_raw(tmp_path, "samples = 5.0")
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert result == ConfigFileResult(config_file=ConfigFile(samples=5), exists=True, problems=[])
+    assert (config_file, problems) == (ConfigFile(samples=5), [])
 
 
 # ---------------------------------------------------------------------------
@@ -53,10 +52,10 @@ def test_load_config_file_collecting_when_parser_rejects_document_does_report_pa
 ):
     config_path = write_raw(tmp_path, document)
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, result.exists, len(result.problems)) == (None, True, 1)
-    assert str(config_path) in result.problems[0]
+    assert (config_file, len(problems)) == (None, 1)
+    assert str(config_path) in problems[0]
 
 
 # ---------------------------------------------------------------------------
@@ -64,13 +63,22 @@ def test_load_config_file_collecting_when_parser_rejects_document_does_report_pa
 # ---------------------------------------------------------------------------
 
 
-def test_load_config_file_collecting_when_key_unknown_does_report_its_path(tmp_path: Path):
-    config_path = write_config(tmp_path, {"bench": "name", "badKey": "value"})
+@pytest.mark.parametrize(
+    ("config", "key_path"),
+    [
+        pytest.param({"bench": "name", "badKey": "value"}, "badKey", id="top-level"),
+        pytest.param({"hooks": {"badKey": "value"}}, "hooks.badKey", id="nested-table"),
+    ],
+)
+def test_load_config_file_collecting_when_key_unknown_does_report_its_path(
+    tmp_path: Path, config: dict[str, object], key_path: str
+):
+    config_path = write_config(tmp_path, config)
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, len(result.problems)) == (None, 1)
-    assert result.problems[0].endswith(": badKey")
+    assert (config_file, len(problems)) == (None, 1)
+    assert problems[0].endswith(f": {key_path}")
 
 
 # ---------------------------------------------------------------------------
@@ -83,11 +91,11 @@ def test_load_config_file_collecting_when_metrics_not_a_mapping_does_name_key_pa
 ):
     config_path = write_config(tmp_path, {"metrics": 42})
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, len(result.problems)) == (None, 1)
-    assert "metrics" in result.problems[0]
-    assert result.problems[0].endswith("42")
+    assert (config_file, len(problems)) == (None, 1)
+    assert "metrics" in problems[0]
+    assert problems[0].endswith("42")
 
 
 def test_load_config_file_collecting_when_multiple_fields_invalid_does_report_every_problem(
@@ -95,12 +103,12 @@ def test_load_config_file_collecting_when_multiple_fields_invalid_does_report_ev
 ):
     config_path = write_config(tmp_path, {"bench": 42, "samples": 0})
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert result.config_file is None
-    assert len(result.problems) == 2
-    assert any("bench" in problem for problem in result.problems)
-    assert any("samples" in problem for problem in result.problems)
+    assert config_file is None
+    assert len(problems) == 2
+    assert any("bench" in problem for problem in problems)
+    assert any("samples" in problem for problem in problems)
 
 
 # ---------------------------------------------------------------------------
@@ -114,14 +122,14 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
     smuggled = "latency\ndirection: 999, gating: 0"
     config_path = write_config(tmp_path, {"metrics": {smuggled: {"gating": False}}})
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
     # The rejected value is an object; only its key is bad, so the message names
     # the escaped key instead of echoing the whole rejected object.
-    assert (result.config_file, len(result.problems)) == (None, 1)
-    assert "metrics" in result.problems[0]
-    assert json.dumps(smuggled) in result.problems[0]
-    assert json.dumps({smuggled: {"gating": False}}) not in result.problems[0]
+    assert (config_file, len(problems)) == (None, 1)
+    assert "metrics" in problems[0]
+    assert json.dumps(smuggled) in problems[0]
+    assert json.dumps({smuggled: {"gating": False}}) not in problems[0]
 
 
 # ---------------------------------------------------------------------------
@@ -143,11 +151,11 @@ def test_load_config_file_collecting_when_env_variable_unusable_does_report_its_
 ):
     config_path = write_config(tmp_path, {"env": {"node26": {"vars": {variable: value}}}})
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, len(result.problems)) == (None, 1)
-    assert "node26" in result.problems[0]
-    assert shown_variable in result.problems[0]
+    assert (config_file, len(problems)) == (None, 1)
+    assert "node26" in problems[0]
+    assert shown_variable in problems[0]
 
 
 @pytest.mark.parametrize(
@@ -162,10 +170,33 @@ def test_load_config_file_collecting_when_env_name_unusable_does_report_the_name
 ):
     config_path = write_config(tmp_path, {"env": {name: {"vars": {"NODE_OPTIONS": ""}}}})
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, len(result.problems)) == (None, 1)
-    assert shown_name in result.problems[0]
+    assert (config_file, len(problems)) == (None, 1)
+    assert shown_name in problems[0]
+
+
+def test_load_config_file_collecting_when_env_name_embeds_line_break_does_not_blame_an_equals_sign(
+    tmp_path: Path,
+):
+    config_path = write_config(tmp_path, {"env": {"node\n26": {"vars": {"NODE_OPTIONS": ""}}}})
+
+    config_file, problems = load_config_file_collecting(config_path, required=False)
+
+    assert (config_file, len(problems)) == (None, 1)
+    assert "node\\n26" in problems[0]
+    assert "=" not in problems[0]
+
+
+def test_load_config_file_collecting_when_env_name_and_contents_invalid_does_report_contents_first(
+    tmp_path: Path,
+):
+    config_path = write_config(tmp_path, {"env": {"node\n26": {"vars": {"NODE=VERSION": "26"}}}})
+
+    config_file, problems = load_config_file_collecting(config_path, required=False)
+
+    assert config_file is None
+    assert "NODE=VERSION" in problems[0]
 
 
 # ---------------------------------------------------------------------------
@@ -243,8 +274,8 @@ def test_load_config_file_collecting_when_file_cannot_be_read_does_report_path_a
 ):
     config_path = arrange(tmp_path)
 
-    result = load_config_file_collecting(config_path, required=False)
+    config_file, problems = load_config_file_collecting(config_path, required=False)
 
-    assert (result.config_file, result.exists, len(result.problems)) == (None, True, 1)
-    assert str(config_path) in result.problems[0]
-    assert result.problems[0].endswith(f": {_read_failure_reason(config_path)}")
+    assert (config_file, len(problems)) == (None, 1)
+    assert str(config_path) in problems[0]
+    assert problems[0].endswith(f": {_read_failure_reason(config_path)}")

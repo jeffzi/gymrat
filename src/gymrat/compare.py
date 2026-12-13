@@ -188,12 +188,9 @@ def _baseline_paired_values(
     """
     paired = [
         sample[metric_name]
-        for index, sample in enumerate(baseline_samples)
+        for sample, *candidate_samples in zip(baseline_samples, *candidate_sample_sets, strict=True)
         if metric_name in sample
-        and any(
-            index < len(samples) and metric_name in samples[index]
-            for samples in candidate_sample_sets
-        )
+        and any(metric_name in candidate for candidate in candidate_samples)
     ]
     return paired or own_values(baseline_samples, metric_name)
 
@@ -281,7 +278,7 @@ def build_comparison_result(
 
 def _measured_variant(collected: VariantSamples) -> MeasuredVariant:
     return MeasuredVariant(
-        label=collected.ctx.label, env=collected.ctx.env, versions=collected.versions
+        label=collected.ctx.label, env=collected.ctx.env, versions=tuple(collected.versions)
     )
 
 

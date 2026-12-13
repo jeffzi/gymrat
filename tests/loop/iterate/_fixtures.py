@@ -1,12 +1,12 @@
-"""Sampling stubs and record helpers shared by the iterate tests.
+"""A fake bench and record helpers shared by the iterate tests.
 
-The one boundary these fixtures mock is sampling: it shells out to the
-consumer's bench script, which no test can run. Everything downstream of it —
-verdicts, aggregation, the record, the report — runs for real, so the stubs key
-their answers on the worktree *directory* each context names rather than on call
-order. A side that landed in the wrong half of the record could then only have
-come from the wrong worktree, which is what lets the assertions downstream read
-as evidence.
+The one boundary these fixtures mock is the bench process: the consumer's bench
+script, which no test can run. Everything around it — the sampling schedule and
+its progress events, the adapter, verdicts, aggregation, the record, the report —
+runs for real, so the fake answers each command by the worktree *directory* it
+runs in rather than by call order. A side that landed in the wrong half of the
+record could then only have come from the wrong worktree, which is what lets the
+assertions downstream read as evidence.
 
 The ``_`` prefix marks a shared helper rather than a test module; it is
 imported as ``tests.loop.iterate._fixtures``.
@@ -15,15 +15,15 @@ imported as ``tests.loop.iterate._fixtures``.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import chain, cycle
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+from unittest.mock import create_autospec
 
 import pytest
 
-from gymrat.errors import GymratError
-from gymrat.progress_events import PassFinished, PassStarted
-from gymrat.sampling import SamplingOptions, VariantContext, VariantSamples
+from gymrat.exec import exec as run_exec
 from gymrat.session.paths import session_jsonl_path
 from gymrat.session.records import (
     IterationMetricVerdict,
@@ -34,6 +34,7 @@ from gymrat.session.records import (
 )
 from gymrat.session.workspace import Worktrees
 from tests._ansi import stripped_lines
+from tests._exec_fixtures import SAMPLING_EXEC, expected_result
 from tests.session.records._fixtures import (
     SESSION_ID,
     log_records,
@@ -42,16 +43,18 @@ from tests.session.records._fixtures import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Callable, Iterator
 
-#: Where ``iterate_session`` looks up ``collect_samples``, the one sampling seam the stubs replace.
-COLLECT_SAMPLES_TARGET = "gymrat.loop.judge.collect_samples"
+    from gymrat.exec import ExecOptions, ExecResult
 
 #: Ten rounds of a bench that stayed near 100.
 BASELINE_MS: list[float] = [100, 101, 99, 100, 102, 98, 100, 101, 99, 100]
 
 #: The same ten rounds, an order of magnitude larger, so a second metric reads differently.
 BASELINE_BYTES: list[float] = [value * 10 for value in BASELINE_MS]
+
+#: How many bench commands one sampling of ten rounds runs: each round benches both worktrees.
+COMMANDS_PER_RUN = 2 * len(BASELINE_MS)
 
 
 def scaled(values: list[float], factor: float) -> list[float]:
@@ -119,74 +122,66 @@ def iterate_session_header(root: str) -> SessionRecord:
     )
 
 
-def write_iterate_session(root: str, history: tuple[SessionLogRecord, ...] = ()) -> SessionRecord:
+def write_iterate_session(root: str, history: tuple[SessionLogRecord, ...] = ()) -> None:
     """Write an open iterate session log: the side-worktree header, then ``history``.
 
     Args:
         root: The repository whose session log is written.
         history: The records that follow the header; empty leaves a fresh session.
-
-    Returns:
-        The session header written.
     """
-    header = iterate_session_header(root)
-    write_session_log(root, header, history)
-    return header
+    write_session_log(root, iterate_session_header(root), history)
 
 
 @dataclass(frozen=True, slots=True)
 class PairedRun:
-    """One paired run's answer to a sampling call: the rounds each worktree reports."""
+    """One sampling of the pair: the rounds each worktree reports."""
 
     experiment: list[dict[str, float]]
     baseline: list[dict[str, float]]
 
 
-class CollectSamplesRecorder:
-    """A stand-in for ``collect_samples`` that records every call it answers.
+@dataclass(slots=True)
+class FakeBench:
+    """A stand-in for the bench process, answering each command by the directory it runs in.
 
-    The recorder is installed once by :func:`install_collect_samples`; a test
-    then configures how it answers with :func:`stub_samples` or
-    :func:`stub_runs`. Every call's options are stored in ``calls``, so a test
-    can read the bench command a call was handed.
+    :func:`install_fake_bench` installs it once; a test then sets what it
+    reports with :func:`stub_samples` or :func:`stub_runs`.
+
+    Attributes:
+        commands: Every command run, in order.
+        before_each: The work a command does before it reports, such as
+            advancing a fake clock.
+        rounds: What each worktree directory's next commands report, one entry
+            per command.
     """
 
-    def __init__(self) -> None:
-        self.calls: list[SamplingOptions] = []
-        self._answer: Any = None
+    commands: list[str] = field(default_factory=list)
+    before_each: Callable[[], None] = lambda: None
+    rounds: dict[str, Iterator[dict[str, float]]] = field(default_factory=dict)
 
-    async def __call__(
-        self,
-        adapter: object,
-        variants: Any,
-        options: SamplingOptions,
-        abort: object,
-    ) -> list[VariantSamples]:
-        """Record the call, then answer it with the configured stub.
+    async def run(self, command: str, options: ExecOptions) -> ExecResult:
+        """Record one command and answer it with its worktree's next round.
 
         Args:
-            adapter: The adapter the caller passed; ignored.
-            variants: The variants to sample; handed to the stub.
-            options: The sampling options; recorded.
-            abort: The caller's abort signal; ignored.
+            command: The shell command line sampling asked to run.
+            options: The options it was handed; only the directory is read.
 
         Returns:
-            The stub's samples for the recorded variants.
+            A successful run printing one ``METRIC`` line per reading.
 
         Raises:
-            AssertionError: No stub has been installed yet.
+            AssertionError: The directory has no round left to report, so an
+                unexpected extra rerun fails rather than reusing samples.
         """
-        variant_list = list(variants)
-        self.calls.append(options)
-        if self._answer is None:
-            message = "collect_samples was called before a stub was installed"
+        self.commands.append(command)
+        self.before_each()
+        sample = next(self.rounds.get(options.cwd, iter(())), None)
+        if sample is None:
+            message = f"unexpected bench command {len(self.commands)} in {options.cwd}"
             raise AssertionError(message)
-        return self._answer(variant_list)
-
-    @property
-    def call_count(self) -> int:
-        """How many sampling calls the recorder has received, failed ones included."""
-        return len(self.calls)
+        return expected_result(
+            "".join(f"METRIC {name}={value!r}\n" for name, value in sample.items())
+        )
 
 
 def regressed_run() -> PairedRun:
@@ -194,7 +189,7 @@ def regressed_run() -> PairedRun:
     return PairedRun(regressed_rounds(), baseline_rounds())
 
 
-def assert_permutation(
+def assert_metric_verdict(
     metric: IterationMetricVerdict, *, delta: float, verdict: str, confirmed: bool
 ) -> None:
     """Assert ``metric`` carries the given delta, verdict and confirmation.
@@ -210,148 +205,61 @@ def assert_permutation(
     assert metric.confirmed is confirmed
 
 
-def install_collect_samples(monkeypatch: pytest.MonkeyPatch) -> CollectSamplesRecorder:
-    """Replace ``gymrat.loop.judge.collect_samples`` with a fresh recorder."""
-    recorder = CollectSamplesRecorder()
-    monkeypatch.setattr(COLLECT_SAMPLES_TARGET, recorder)
-    return recorder
-
-
-def run_before_each_call(
-    monkeypatch: pytest.MonkeyPatch,
-    recorder: CollectSamplesRecorder,
-    before: Callable[[SamplingOptions], Awaitable[None]],
-) -> None:
-    """Wrap ``recorder`` so every sampling call first runs ``before``, then is answered.
-
-    Args:
-        monkeypatch: The patcher that installs the wrapper over ``collect_samples``.
-        recorder: The installed recorder that still answers each call.
-        before: The work a call does before its samples come back, such as
-            advancing a fake clock or writing into the worktree. It is handed
-            the options the call was given.
-    """
-
-    async def sample_after_before(
-        adapter: object,
-        variants: Sequence[VariantContext],
-        options: SamplingOptions,
-        abort: object,
-    ) -> list[VariantSamples]:
-        await before(options)
-        return await recorder(adapter, variants, options, abort)
-
-    monkeypatch.setattr(COLLECT_SAMPLES_TARGET, sample_after_before)
-
-
-def report_a_pass_per_call(
-    monkeypatch: pytest.MonkeyPatch, recorder: CollectSamplesRecorder
-) -> None:
-    """Wrap ``recorder`` so every sampling call reports one pass the way sampling does.
-
-    The pass is reported through the ``on_progress`` the call was handed, so a
-    run that stopped forwarding sampling progress shows no pass at all.
-
-    Args:
-        monkeypatch: The patcher that installs the wrapper over ``collect_samples``.
-        recorder: The installed recorder that still answers each call.
-    """
-
-    async def report_a_pass(options: SamplingOptions) -> None:
-        if options.on_progress is not None:
-            for event_type in (PassStarted, PassFinished):
-                options.on_progress(
-                    event_type(round=1, total_rounds=1, variant_count=1, label="x", at_ms=0)
-                )
-
-    run_before_each_call(monkeypatch, recorder, report_a_pass)
-
-
-def _samples_by_dir(
-    variants: list[VariantContext], by_dir: dict[str, list[dict[str, float]]], stub: str
-) -> list[VariantSamples]:
-    """Answer each variant with the rounds ``by_dir`` holds for its worktree directory."""
-    collected: list[VariantSamples] = []
-    for ctx in variants:
-        try:
-            samples = by_dir[ctx.dir]
-        except KeyError as error:
-            message = f"{stub}: unrecognized worktree dir {ctx.dir}"
-            raise AssertionError(message) from error
-        collected.append(VariantSamples(ctx=ctx, samples=samples, steps={}))
-    return collected
+def install_fake_bench(monkeypatch: pytest.MonkeyPatch) -> FakeBench:
+    """Replace the command runner sampling calls with a fresh fake bench."""
+    bench = FakeBench()
+    monkeypatch.setattr(SAMPLING_EXEC, create_autospec(run_exec, side_effect=bench.run))
+    return bench
 
 
 def stub_samples(
-    mock: CollectSamplesRecorder,
+    bench: FakeBench,
     root: str,
     experiment: list[dict[str, float]],
     baseline: list[dict[str, float]],
 ) -> None:
-    """Answer every sampling call with ``experiment`` and ``baseline`` keyed on worktree dir."""
+    """Report ``experiment`` and ``baseline`` from their worktrees, round by round, over and over."""
     worktrees = iterate_session_header(root).worktrees
-    by_dir = {worktrees.experiment: experiment, worktrees.baseline: baseline}
-
-    def answer(variants: list[VariantContext]) -> list[VariantSamples]:
-        return _samples_by_dir(variants, by_dir, "stub_samples")
-
-    mock._answer = answer
+    bench.rounds = {worktrees.experiment: cycle(experiment), worktrees.baseline: cycle(baseline)}
 
 
-def stub_improved_samples(mock: CollectSamplesRecorder, root: str) -> None:
-    """Answer every sampling call with an experiment 10% faster and 20% leaner than the baseline."""
-    stub_samples(mock, root, improved_rounds(), baseline_rounds())
+def stub_improved_samples(bench: FakeBench, root: str) -> None:
+    """Report an experiment 10% faster and 20% leaner than the baseline."""
+    stub_samples(bench, root, improved_rounds(), baseline_rounds())
 
 
-def install_improved_samples(monkeypatch: pytest.MonkeyPatch, root: str) -> CollectSamplesRecorder:
-    """Install a sampling recorder that answers every call with an improved run.
+def install_improved_bench(monkeypatch: pytest.MonkeyPatch, root: str) -> FakeBench:
+    """Install a fake bench whose experiment worktree reports an improvement.
 
     Args:
-        monkeypatch: The fixture ``collect_samples`` is replaced through.
+        monkeypatch: The fixture the command runner is replaced through.
         root: The repository whose session header names the worktrees answered for.
 
     Returns:
-        The installed recorder.
+        The installed fake bench.
     """
-    recorder = install_collect_samples(monkeypatch)
-    stub_improved_samples(recorder, root)
-    return recorder
+    bench = install_fake_bench(monkeypatch)
+    stub_improved_samples(bench, root)
+    return bench
 
 
-def stub_runs(
-    mock: CollectSamplesRecorder,
-    root: str,
-    runs: list[PairedRun | GymratError],
-) -> None:
-    """Answer each sampling call with the next paired run, keyed on worktree dir.
+def stub_runs(bench: FakeBench, root: str, runs: list[PairedRun]) -> None:
+    """Report each paired run in turn, one per sampling of the pair.
 
-    A call past the last run rejects, so an unexpected extra rerun surfaces as a
-    failure rather than as silently reused samples.
+    A command past the last run fails, so an unexpected extra rerun never
+    silently reuses samples.
 
     Args:
-        mock: The sampling recorder whose answers to set.
+        bench: The fake bench whose answers to set.
         root: The repository whose session header names the worktrees.
-        runs: One entry per expected sampling call, in order. A
-            :class:`GymratError` entry rejects that call, standing in for a
-            bench that failed mid-run.
+        runs: One entry per expected sampling, in order, each holding as many
+            rounds as the config samples.
     """
     worktrees = iterate_session_header(root).worktrees
-    state = {"index": 0}
-
-    def answer(variants: list[VariantContext]) -> list[VariantSamples]:
-        index = state["index"]
-        state["index"] = index + 1
-        try:
-            run = runs[index]
-        except IndexError as error:
-            message = f"unexpected sampling call {index + 1}"
-            raise AssertionError(message) from error
-        if isinstance(run, GymratError):
-            raise run
-        by_dir = {worktrees.experiment: run.experiment, worktrees.baseline: run.baseline}
-        return _samples_by_dir(variants, by_dir, "stub_runs")
-
-    mock._answer = answer
+    bench.rounds = {
+        worktrees.experiment: chain.from_iterable(run.experiment for run in runs),
+        worktrees.baseline: chain.from_iterable(run.baseline for run in runs),
+    }
 
 
 def trimmed_report_lines(report: str) -> list[str]:

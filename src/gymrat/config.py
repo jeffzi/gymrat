@@ -60,7 +60,6 @@ from gymrat.utils import (
     VALUE_ERROR_PREFIX,
     coerce_integer,
     describe_key,
-    drop_prefix_errors,
     expected_got,
     first_set,
     is_blank,
@@ -104,19 +103,36 @@ def absolute_config_env() -> dict[str, str]:
     raw = os.environ.get(CONFIG_ENV)
     if raw is None or is_blank(raw):
         return {}
-    return {CONFIG_ENV: _absolute_lexical(raw)}
+    return {CONFIG_ENV: _absolute_as_opened(raw)}
 
 
-def _absolute_lexical(path: str) -> str:
-    # Lexical, not resolved, so the path keeps the symlinks the user named.
-    return os.path.normpath(Path(path).absolute())
+def _absolute_as_opened(path: str | Path) -> str:
+    # A `..` after a symlink leaves the link's target, so the part up to the last `..`
+    # is resolved on disk. The rest keeps the symlinks the user named.
+    absolute = Path(path).absolute()
+    parts = absolute.parts
+    if ".." not in parts:
+        return str(absolute)
+    rest_start = len(parts) - parts[::-1].index("..")
+    climbed = Path(*parts[:rest_start])
+    try:
+        # `resolve` alone accepts a missing directory, and on Python 3.12 raises
+        # RuntimeError on a symlink loop; `stat` fails on both with an OSError.
+        climbed.stat()
+        resolved = climbed.resolve()
+    except (OSError, ValueError):
+        # Left as written, so opening the path reports the reason to the user.
+        return str(absolute)
+    return str(resolved.joinpath(*parts[rest_start:]))
 
 
 def _env_problem(env_var: str, phrase: str, raw: str) -> str:
     return f"Invalid value for {env_var}: {expected_got(phrase, raw)}"
 
 
-def _env_string(env_var: str, problems: list[str]) -> str | None:
+def _env_string(flag: str | None, env_var: str, problems: list[str]) -> str | None:
+    if flag is not None:
+        return flag
     # A whitespace-only value is rejected alongside the empty string: these vars
     # name work to do -- a command to run, or a config path to load -- and a blank
     # value would run as a no-op shell or resolve to a meaningless path.
@@ -129,7 +145,11 @@ def _env_string(env_var: str, problems: list[str]) -> str | None:
     return raw
 
 
-def _env_positive_int(env_var: str, maximum: int, problems: list[str]) -> int | None:
+def _env_positive_int(
+    flag: int | None, env_var: str, maximum: int, problems: list[str]
+) -> int | None:
+    if flag is not None:
+        return flag
     raw = os.environ.get(env_var)
     if raw is None:
         return None
@@ -145,10 +165,6 @@ def _env_positive_int(env_var: str, maximum: int, problems: list[str]) -> int | 
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
 """The effort dial the CLI and config file both accept for a supervised session."""
-
-# Unknown keys must fail validation so the pipeline reports an "Unknown config key"
-# problem; every nested dataclass sets this, not only ``ConfigFile``.
-_FORBID_EXTRA = ConfigDict(extra="forbid")
 
 
 def _reject_line_break_keys(value: object) -> object:
@@ -177,8 +193,7 @@ def _reject_line_break_keys(value: object) -> object:
 
 
 _NoLineBreakKeys = BeforeValidator(_reject_line_break_keys)
-_Str = Annotated[str, Strict()]
-_NonEmptyStr = Annotated[str, Strict(), Field(pattern=NON_BLANK_PATTERN)]
+_NonEmptyStr = Annotated[str, Field(pattern=NON_BLANK_PATTERN)]
 _Bool = Annotated[bool, Strict()]
 _FiniteFloat = Annotated[float, Strict(), Field(allow_inf_nan=False)]
 # TOML writes ``5.0`` for a whole number as readily as ``5``; fold it before the strict check.
@@ -204,8 +219,6 @@ class MetricEntry:
             own unit; a finite number above 0.
     """
 
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
-
     direction: Direction | None = None
     gating: _Bool | None = None
     exact: _Bool | None = None
@@ -223,8 +236,6 @@ class KindEntry:
         resolution: The smallest step metrics of this kind are measured in, in
             their own unit; a finite number above 0.
     """
-
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
 
     gating: _Bool | None = None
     resolution: _PositiveFloat | None = None
@@ -268,9 +279,7 @@ class EnvEntry:
         vars: The variables' values by name; empty when the env sets none.
     """
 
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
-
-    vars: Annotated[dict[str, _Str], AfterValidator(_reject_unusable_variables)] = field(
+    vars: Annotated[dict[str, str], AfterValidator(_reject_unusable_variables)] = field(
         default_factory=dict
     )
 
@@ -302,8 +311,6 @@ def _reject_unusable_env_names(envs: dict[str, EnvEntry]) -> dict[str, EnvEntry]
 class StopConfig:
     """Loop stopping criteria declared under the ``stop`` section."""
 
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
-
     target_value: _FiniteFloat | None = None
     max_iterations: _PositiveInt | None = None
 
@@ -311,8 +318,6 @@ class StopConfig:
 @dataclass(frozen=True, slots=True)
 class HooksConfig:
     """Loop lifecycle commands declared under the ``hooks`` section."""
-
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
 
     before: _NonEmptyStr | None = None
     after: _NonEmptyStr | None = None
@@ -322,8 +327,6 @@ class HooksConfig:
 class SuperviseConfig:
     """Agent supervision settings declared under the ``supervise`` section."""
 
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
-
     model: _NonEmptyStr | None = None
     effort: Effort | None = None
 
@@ -332,7 +335,10 @@ class SuperviseConfig:
 class ConfigFile:
     """Parsed ``gymrat.toml`` contents; every key is optional."""
 
-    __pydantic_config__: ClassVar[ConfigDict] = _FORBID_EXTRA
+    # Unknown keys must fail validation so the pipeline reports an "Unknown config
+    # key" problem. Pydantic applies this to every nested table that sets no config
+    # of its own.
+    __pydantic_config__: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     bench: _NonEmptyStr | None = None
     prepare: _NonEmptyStr | None = None
@@ -343,33 +349,20 @@ class ConfigFile:
     metrics: Annotated[dict[str, MetricEntry], _NoLineBreakKeys] | None = None
     kinds: Annotated[dict[str, KindEntry], _NoLineBreakKeys] | None = None
     env: (
-        Annotated[dict[str, EnvEntry], AfterValidator(_reject_unusable_env_names), _NoLineBreakKeys]
+        Annotated[
+            dict[str, EnvEntry],
+            AfterValidator(_reject_line_break_keys),
+            AfterValidator(_reject_unusable_env_names),
+        ]
         | None
     ) = None
     checks: _NonEmptyStr | None = None
     runbook: _NonEmptyStr | None = None
-    filter: _Str | None = None
+    filter: str | None = None
     primary: _NonEmptyStr | None = None
     stop: StopConfig | None = None
     hooks: HooksConfig | None = None
     supervise: SuperviseConfig | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class ConfigFileResult:
-    """Outcome of a collecting load.
-
-    Attributes:
-        config_file: The parsed config, an empty ``ConfigFile`` when an optional
-            file is missing, or ``None`` when the file cannot be read, parsed or
-            validated, or a required one is missing.
-        exists: Whether the config file existed.
-        problems: Every validation problem found; empty when the load succeeded.
-    """
-
-    config_file: ConfigFile | None
-    exists: bool
-    problems: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -545,7 +538,7 @@ def validate_config_file(data: dict[str, object]) -> tuple[ConfigFile | None, li
     try:
         config_file = _CONFIG_ADAPTER.validate_python(data)
     except ValidationError as exc:
-        return None, [_message_for_error(error) for error in drop_prefix_errors(exc.errors())]
+        return None, [_message_for_error(error) for error in exc.errors()]
     return config_file, []
 
 
@@ -554,12 +547,9 @@ def validate_config_file(data: dict[str, object]) -> tuple[ConfigFile | None, li
 # ---------------------------------------------------------------------------
 
 
-def _reason(exc: OSError | ValueError) -> str:
-    # A ValueError here is undecodable config bytes or a NUL byte in the path: no OS wording.
-    return os_error_reason(exc) if isinstance(exc, OSError) else str(exc)
-
-
-def load_config_file_collecting(path: str | Path, *, required: bool) -> ConfigFileResult:
+def load_config_file_collecting(
+    path: str | Path, *, required: bool
+) -> tuple[ConfigFile | None, list[str]]:
     """Load and validate a config file, collecting every problem.
 
     A read failure is reported as a problem rather than raised, and so is a
@@ -573,31 +563,24 @@ def load_config_file_collecting(path: str | Path, *, required: bool) -> ConfigFi
         required: When ``True``, an absent file is itself a reported problem.
 
     Returns:
-        A :class:`ConfigFileResult` carrying the parsed config (when valid),
-        whether the file existed, and every validation problem found.
+        A ``(config_file, problems)`` pair: the parsed config, ``None`` when the
+        file is missing or anything is wrong with it, and every problem found. Both
+        are empty only for a missing file that was not ``required``.
     """
     config_path = Path(path)
     try:
         text = config_path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
-        if required:
-            return ConfigFileResult(
-                config_file=None,
-                exists=False,
-                problems=[f"Config file not found at {config_path}"],
-            )
-        return ConfigFileResult(config_file=ConfigFile(), exists=False, problems=[])
+        return None, [f"Config file not found at {config_path}"] if required else []
     except (OSError, ValueError) as exc:
-        problem = f"Cannot read config file at {config_path}: {_reason(exc)}"
-        return ConfigFileResult(config_file=None, exists=True, problems=[problem])
+        # A ValueError here is undecodable bytes or a NUL in the path.
+        return None, [f"Cannot read config file at {config_path}: {os_error_reason(exc)}"]
 
     try:
         data = tomllib.loads(text)
     except (ValueError, RecursionError) as exc:
-        problem = f"Failed to parse config file at {config_path}: {exc}"
-        return ConfigFileResult(config_file=None, exists=True, problems=[problem])
-    config_file, problems = validate_config_file(data)
-    return ConfigFileResult(config_file=config_file, exists=True, problems=problems)
+        return None, [f"Failed to parse config file at {config_path}: {exc}"]
+    return validate_config_file(data)
 
 
 # ---------------------------------------------------------------------------
@@ -775,27 +758,14 @@ def _collect_env_flags(flags: CliFlags) -> tuple[CliFlags, list[str]]:
         filled from its env var, and any validation problems encountered.
     """
     problems: list[str] = []
-    # Keyword arguments evaluate left to right, which fixes the problem order; a
-    # conditional expression reads the env var only when its flag is unset.
+    # Keyword arguments evaluate left to right, which fixes the problem order.
     effective = replace(
         flags,
-        bench=flags.bench if flags.bench is not None else _env_string("GYMRAT_BENCH", problems),
-        prepare=(
-            flags.prepare if flags.prepare is not None else _env_string("GYMRAT_PREPARE", problems)
-        ),
-        adapter=(
-            flags.adapter if flags.adapter is not None else _env_string("GYMRAT_ADAPTER", problems)
-        ),
-        samples=(
-            flags.samples
-            if flags.samples is not None
-            else _env_positive_int("GYMRAT_SAMPLES", MAX_SAFE_INTEGER, problems)
-        ),
-        timeout=(
-            flags.timeout
-            if flags.timeout is not None
-            else _env_positive_int("GYMRAT_TIMEOUT", MAX_TIMEOUT_SECONDS, problems)
-        ),
+        bench=_env_string(flags.bench, "GYMRAT_BENCH", problems),
+        prepare=_env_string(flags.prepare, "GYMRAT_PREPARE", problems),
+        adapter=_env_string(flags.adapter, "GYMRAT_ADAPTER", problems),
+        samples=_env_positive_int(flags.samples, "GYMRAT_SAMPLES", MAX_SAFE_INTEGER, problems),
+        timeout=_env_positive_int(flags.timeout, "GYMRAT_TIMEOUT", MAX_TIMEOUT_SECONDS, problems),
     )
     return effective, problems
 
@@ -818,7 +788,8 @@ def _resolve_config_source(
         A ``(config_path, config_file, problems)`` triple: the resolved path,
         absolute for an explicit one (``None`` when no file applies), the
         parsed config (``None`` on fatal read/parse failure, an empty
-        ``ConfigFile`` when the config source is blank), and any problems found.
+        ``ConfigFile`` when the config source is blank or no file applies), and any
+        problems found.
 
     Raises:
         GymratError: When the implicit lookup runs and git declines to answer
@@ -827,7 +798,7 @@ def _resolve_config_source(
     explicit_config = flags.config
     if explicit_config is None:
         env_problems: list[str] = []
-        explicit_config = _env_string(CONFIG_ENV, env_problems)
+        explicit_config = _env_string(None, CONFIG_ENV, env_problems)
         if env_problems:
             return None, ConfigFile(), env_problems
     elif is_blank(explicit_config):
@@ -839,15 +810,15 @@ def _resolve_config_source(
     if explicit_config is not None:
         # Absolute, so a child process started in another working directory loads
         # the same file.
-        resolved_path = _absolute_lexical(explicit_config)
+        resolved_path = _absolute_as_opened(explicit_config)
     else:
         anchor = base_dir if base_dir is not None else find_implicit_base()
         resolved_path = str(Path(anchor) / CONFIG_FILENAME)
     required = explicit_config is not None
-    file_result = load_config_file_collecting(resolved_path, required=required)
-
-    config_path = resolved_path if (required or file_result.exists) else None
-    return config_path, file_result.config_file, file_result.problems
+    config_file, problems = load_config_file_collecting(resolved_path, required=required)
+    if config_file is None and not problems:
+        return None, ConfigFile(), []
+    return resolved_path, config_file, problems
 
 
 def _resolve_runbook(
@@ -865,20 +836,25 @@ def _resolve_runbook(
             runbook cannot be resolved.
 
     Returns:
-        The config with ``runbook`` joined onto the config file's directory and
-        normalized (absolute only when ``config_path`` is), or unchanged when no
-        resolution is needed or a problem was recorded.
+        The config with ``runbook`` made absolute against the directory the config
+        file sits in, or unchanged when no resolution is needed or a problem was
+        recorded.
     """
     if config.runbook is None or config_path is None:
         return config
-    config_dir = Path(config_path).parent
-    resolved = os.path.normpath(config_dir / config.runbook)
+    base = Path(config_path).parent
+    if ".." in Path(config.runbook).parts:
+        # Windows collapses `..` before it follows a link, so joining onto the path as
+        # named would land beside the link there.
+        base = base.resolve()
+    resolved = _absolute_as_opened(base / config.runbook)
     try:
         info = Path(resolved).stat()
     except FileNotFoundError:
         info = None
     except (OSError, ValueError) as exc:
-        problems.append(f"Cannot read runbook path {json.dumps(config.runbook)}: {_reason(exc)}")
+        shown = json.dumps(config.runbook)
+        problems.append(f"Cannot read runbook path {shown}: {os_error_reason(exc)}")
         return config
     if info is None or not stat.S_ISREG(info.st_mode):
         problems.append(

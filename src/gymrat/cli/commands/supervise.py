@@ -544,7 +544,7 @@ def _execute(options: Options) -> None:
             pre-flight refuses the run, or the event log path is not writable.
     """
     root = repo_root()
-    doctor_gate(root, color=options.color)
+    doctor_gate(root)
 
     release = acquire_lock(supervise_lockfile_path(root), "supervise")
     try:

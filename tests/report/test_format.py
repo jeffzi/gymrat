@@ -10,6 +10,7 @@ from gymrat.report.format import (
     MetricCellParts,
     format_evidence,
     format_metric_cell_parts,
+    format_percent_ceiling,
     format_percent_delta,
     format_value,
 )
@@ -177,3 +178,21 @@ def test_format_percent_delta_when_finite_does_round_to_a_signed_one_decimal_per
 )
 def test_format_percent_delta_when_missing_or_non_finite_does_render_nothing(delta: float | None):
     assert format_percent_delta(delta) == ""
+
+
+# ---------------------------------------------------------------------------
+# format_percent_ceiling
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("pct", "expected"),
+    [
+        pytest.param(0.006, "0.1%", id="nearest-would-print-zero"),
+        pytest.param(2.04, "2.1%", id="nearest-would-round-down"),
+        pytest.param(2.1, "2.1%", id="exact-decimal-stays"),
+        pytest.param(0.07 * 100, "7.0%", id="float-noise-above-an-exact-decimal-stays"),
+    ],
+)
+def test_format_percent_ceiling_when_finite_does_round_up_to_one_decimal(pct: float, expected: str):
+    assert format_percent_ceiling(pct) == expected

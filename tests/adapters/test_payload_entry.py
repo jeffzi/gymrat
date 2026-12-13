@@ -7,7 +7,8 @@ import sys
 import pytest
 from pydantic import BaseModel
 
-from gymrat.adapters.contract import AdapterError
+from gymrat.adapters.contract import TIME_SUFFIX, AdapterError
+from gymrat.adapters.mitata import mitata_adapter
 from gymrat.adapters.payload_entry import (
     JsonArrayAdapter,
     NameWording,
@@ -18,10 +19,23 @@ from gymrat.adapters.payload_entry import (
     named_subject,
     record_metric,
 )
+from gymrat.adapters.repset import repset_adapter
+from gymrat.adapters.tinybench import tinybench_adapter
 from gymrat.metric_name import EmptyPathSegmentError
 from gymrat.utils import WarnSink, expected_got, phrase_for_error
 from tests._validation import validation_error
-from tests.adapters._inputs import STEPPED_ADAPTER
+from tests.adapters._inputs import (
+    STEPPED_ADAPTER,
+    VALID_BENCHMARK,
+    VALID_RESULT,
+    VALID_TASK,
+    benchmark,
+    build_repset_stdout,
+    build_stdout,
+    build_tinybench_stdout,
+    repset_result,
+    task,
+)
 
 
 def _copy_entry(
@@ -190,6 +204,92 @@ def test_first_problem_when_validation_fails_does_phrase_the_first_error_as_a_ta
     tail = first_problem(error, prefix)
 
     assert tail == expected
+
+
+# ---------------------------------------------------------------------------
+# non-finite numbers in a payload
+# ---------------------------------------------------------------------------
+
+_VALID_TIME = f"valid{TIME_SUFFIX}"
+
+
+@pytest.mark.parametrize(
+    ("adapter", "stdout", "key", "expected"),
+    [
+        pytest.param(
+            mitata_adapter,
+            build_stdout([benchmark("bad", p50=math.inf), VALID_BENCHMARK]),
+            "stats.p50",
+            {_VALID_TIME: 1},
+            id="mitata-time",
+        ),
+        pytest.param(
+            mitata_adapter,
+            build_stdout([benchmark("bad", stats={"p50": 42, "heap": {"avg": math.inf}})]),
+            "heap.avg",
+            {f"bad{TIME_SUFFIX}": 42},
+            id="mitata-memory",
+        ),
+        pytest.param(
+            repset_adapter,
+            build_repset_stdout([repset_result("bad", median=math.inf), VALID_RESULT]),
+            "time.median",
+            {f"node/{_VALID_TIME}": 1000},
+            id="repset-time",
+        ),
+        pytest.param(
+            repset_adapter,
+            build_repset_stdout([repset_result("bad", median=30, memory=math.inf)]),
+            "memory.median",
+            {f"node/bad{TIME_SUFFIX}": 30},
+            id="repset-memory",
+        ),
+        pytest.param(
+            repset_adapter,
+            build_repset_stdout([repset_result("bad", median=30, resolution=math.inf)]),
+            "time.resolution",
+            {f"node/bad{TIME_SUFFIX}": 30},
+            id="repset-resolution",
+        ),
+        pytest.param(
+            tinybench_adapter,
+            build_tinybench_stdout([task("bad", p50=math.inf), VALID_TASK]),
+            "latency.p50",
+            {_VALID_TIME: 500_000},
+            id="tinybench-time",
+        ),
+    ],
+)
+def test_parse_when_payload_number_is_infinite_does_skip_its_metric_expecting_a_number(
+    adapter: JsonArrayAdapter, stdout: str, key: str, expected: dict[str, float]
+):
+    warnings: list[str] = []
+
+    result = adapter.parse(stdout, warnings.append).metrics
+
+    assert result == expected
+    assert len(warnings) == 1
+    assert f"{key}: {expected_got('a number', math.inf)}" in warnings[0]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(math.nan, id="nan"),
+        pytest.param(10**400, id="integer-overflows-float"),
+    ],
+)
+def test_parse_when_payload_number_is_nan_or_past_float_range_does_skip_its_metric_expecting_a_number(
+    value: float,
+):
+    stdout = build_stdout([benchmark("bad", p50=value), VALID_BENCHMARK])
+    warnings: list[str] = []
+
+    result = mitata_adapter.parse(stdout, warnings.append).metrics
+
+    assert result == {_VALID_TIME: 1}
+    assert len(warnings) == 1
+    assert f"stats.p50: {expected_got('a number', value)}" in warnings[0]
 
 
 # ---------------------------------------------------------------------------

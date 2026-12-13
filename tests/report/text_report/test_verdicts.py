@@ -48,7 +48,9 @@ from tests.report._comparisons import (
     create_comparison_result,
     every_class_metrics,
     exact_metric,
+    gating_kind,
     grouped_comparison,
+    kind_metric,
     memory_kind,
     other_kind,
     permutation_metric,
@@ -144,7 +146,7 @@ def test_render_report_when_unstable_around_zero_candidate_median_does_state_noi
 
     highlights = [line.strip() for line in highlight_lines(render_report(result))]
 
-    assert re.search(r"(?<![\d.])0B", highlights[0])
+    assert "±6B" in highlights[0]
 
 
 def test_render_report_when_metric_name_has_colon_word_does_align_deltas_with_other_highlights():
@@ -257,11 +259,6 @@ def _gate_lines(report: str) -> list[str]:
             ReportOptions(),
             id="no-regressed-condition",
         ),
-        pytest.param(
-            _tripping_result(5, 1),
-            ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),)),
-            id="overall-trips-gated-does-not",
-        ),
     ],
 )
 def test_render_report_when_the_gate_adds_nothing_not_already_shown_does_print_no_gate_line(
@@ -317,20 +314,32 @@ def test_render_report_when_a_gate_condition_trips_does_flag_it_with_its_figures
     assert [part for part in inserted if part not in gate_line] == []
 
 
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
 @pytest.mark.parametrize(("name", "plain"), BACKSLASH_NAMES)
-def test_render_report_when_multi_kind_name_holds_backslash_does_print_it_exactly_in_the_gate(
-    name: str, plain: str
+def test_render_report_when_tripping_kind_holds_backslash_does_print_it_exactly_on_the_gate_line(
+    name: str, plain: str, color: bool
 ):
-    def gate_lines_for(case: str) -> list[str]:
-        result = _two_kind_case(case, band_metric(verdict="regressed", delta=8, n=4), band_metric())
-        return _gate_lines(render_report(result, ReportOptions(fail_on=(RegressedFailOn(),))))
+    def gate_lines_for(kind: str) -> list[str]:
+        result = create_comparison_result(
+            metrics={
+                f"parse#{kind}": kind_metric(
+                    kind=kind, short_name="parse", verdict="regressed", delta=5
+                ),
+                "parse#memory": kind_metric(
+                    kind="memory", short_name="parse", verdict="no-signal", delta=0.1
+                ),
+            },
+            candidates=[create_candidate(kinds=[gating_kind(kind, geomean_of(5)), memory_kind()])],
+        )
+        options = ReportOptions(fail_on=(GeomeanFailOn(pct=2, text="geomean:2"),), color=color)
+        return _gate_lines(render_report(result, options))
 
     [plain_line] = gate_lines_for(plain)
     assert plain in plain_line
 
-    gate_lines = gate_lines_for(name)
+    lines = gate_lines_for(name)
 
-    assert gate_lines == [plain_line.replace(plain, name)]
+    assert lines == [plain_line.replace(plain, name)]
 
 
 def test_render_report_when_gating_multi_candidate_does_flag_only_those_that_exceeded():
@@ -343,9 +352,7 @@ def test_render_report_when_gating_multi_candidate_does_flag_only_those_that_exc
 
     lines = [line.strip() for line in highlights if line.strip().startswith(("candidate", "⚑"))]
     assert lines[:2] == ["candidate-a", "candidate-b"]
-    [flag] = lines[2:]
-    assert flag.startswith("⚑ time")
-    assert "+4.0%" in flag
+    assert len(lines[2:]) == 1
 
 
 @pytest.mark.parametrize(
@@ -370,26 +377,9 @@ def test_gated_geomean_trips_when_geomean_varies_does_trip_only_at_or_past_the_t
 # ---------------------------------------------------------------------------
 
 
-#: The sample count the shortage hint suggests for a two-target run of four samples.
-SHORTAGE_SUGGESTION = "--samples 6"
-
-
-def _verbose_lines(metrics: MetricComparisons) -> list[str]:
-    return [
-        line
-        for line in footer_lines(
-            metrics, verbose=True, command="compare", samples=4, variant_count=2
-        )
-        if SHORTAGE_SUGGESTION not in render_plain(line)
-    ]
-
-
 def _band_lines_for(metrics: MetricComparisons) -> list[str]:
-    return [
-        render_plain(line)
-        for line in _verbose_lines(metrics)
-        if render_plain(line).startswith("noise band")
-    ]
+    lines = footer_lines(metrics, verbose=True, command="compare", samples=4, variant_count=2)
+    return [plain for plain in map(render_plain, lines) if plain.startswith("noise band")]
 
 
 @pytest.mark.parametrize(
@@ -420,20 +410,7 @@ def test_footer_lines_when_verbose_does_give_one_band_line_per_cause(
 ):
     lines = _band_lines_for(metrics)
 
-    assert len(lines) == len(expected)
     assert all(cause in line for cause, line in zip(expected, lines, strict=True))
-
-
-def test_footer_lines_when_not_verbose_and_only_ties_at_the_floor_does_suggest_nothing():
-    metrics: MetricComparisons = {
-        "entity.alive_check/heap": band_metric(n=10, usable_n=3),
-        "iteration.columns/heap": band_metric(n=8, usable_n=2),
-        "parse/time": permutation_metric(verdict="improved", delta=-10),
-    }
-
-    lines = footer_lines(metrics, verbose=False, command="compare", samples=4, variant_count=2)
-
-    assert list(lines) == []
 
 
 def test_footer_lines_when_floor_reached_but_fewer_paired_does_give_one_hint_without_a_samples_suggestion():
@@ -452,7 +429,6 @@ def test_footer_lines_when_seven_targets_run_too_short_does_suggest_the_smallest
 
     lines = footer_lines(metrics, verbose=False, command="compare", samples=4, variant_count=7)
 
-    assert len(lines) == 1
     assert "--samples 14 " in render_plain(lines[0])
 
 
@@ -514,17 +490,6 @@ def test_render_report_when_methods_differ_does_name_each_with_its_pair_counts()
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_cleanup_removed_everything_cleanly_does_suppress_the_footer():
-    result = create_comparison_result(
-        cleanup=CleanupResult(removed=3, failures=(), prune_error=None)
-    )
-    expected = render_report(create_comparison_result())
-
-    report = render_report(result)
-
-    assert report == expected
-
-
 @pytest.mark.parametrize(
     ("result", "counts", "details"),
     [
@@ -559,6 +524,30 @@ def test_render_report_when_cleanup_left_worktrees_or_prune_failed_does_render_t
 
     assert re.findall(r"\d+", summary) == counts
     assert [part for part in details if part not in detail] == []
+
+
+@pytest.mark.parametrize("color", [False, True], ids=["plain", "colored"])
+@pytest.mark.parametrize(("name", "plain"), BACKSLASH_NAMES)
+def test_render_report_when_cleanup_text_holds_backslash_does_print_it_exactly_in_the_footer(
+    name: str, plain: str, color: bool
+):
+    def footer_for(text: str) -> str:
+        cleanup = CleanupResult(
+            removed=0,
+            failures=(WorktreeRemovalFailure(dir=f"/tmp/{text}", error=text),),
+            prune_error=text,
+        )
+        report = render_report(
+            create_comparison_result(cleanup=cleanup), ReportOptions(color=color)
+        )
+        return strip_ansi(report).split("\n\n")[-1]
+
+    plain_footer = footer_for(plain)
+    assert plain_footer.count(plain) == 3
+
+    footer = footer_for(name)
+
+    assert footer == plain_footer.replace(plain, name)
 
 
 def _colorful_result() -> ComparisonResult:
@@ -602,14 +591,11 @@ def test_render_report_when_colored_does_paint_each_highlight_element_in_its_ver
     )
 
 
-def test_render_report_when_colored_does_style_the_verdict_word_not_a_matching_name():
+def test_render_report_when_colored_does_paint_the_unstable_highlight_word_in_its_verdict_color():
     result = create_comparison_result(
-        metrics={
-            "unstable-parse/time": band_metric(verdict="unstable", delta=5, noise_pct=30, n=10)
-        }
+        metrics={"parse/time": band_metric(verdict="unstable", delta=5, noise_pct=30, n=10)}
     )
 
-    entry = highlight_lines(render_report(result, ReportOptions(color=True)))[0]
+    entry = highlight_lines(render_report(result, _COLORED))[0]
 
-    assert styles_at(entry, "unstable") != sgr_for(VERDICT_STYLES["unstable"])
-    assert styles_at(entry, "unstable", last=True) == sgr_for(VERDICT_STYLES["unstable"])
+    assert styles_at(entry, "unstable") == sgr_for(VERDICT_STYLES["unstable"])

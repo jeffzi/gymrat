@@ -143,8 +143,7 @@ def test_geomean_value_style_when_value_inside_or_beyond_band_does_color_only_be
 @pytest.mark.parametrize(
     ("outcomes", "expected"),
     [
-        pytest.param([None, "within-noise"], "bold", id="missing-outcomes-ignored-by-the-veto"),
-        pytest.param([None], EMPHASIZED_DIRECTION_STYLES["improved"], id="no-outcome-leaves-band"),
+        pytest.param(["within-noise", "identical"], "bold", id="every-outcome-quiet"),
         pytest.param(
             ["within-noise", "improved"],
             EMPHASIZED_DIRECTION_STYLES["improved"],
@@ -153,7 +152,7 @@ def test_geomean_value_style_when_value_inside_or_beyond_band_does_color_only_be
     ],
 )
 def test_geomean_value_style_when_outcomes_vary_does_veto_color_only_when_every_one_is_quiet(
-    outcomes: list[DisplayClass | None], expected: str
+    outcomes: list[DisplayClass], expected: str
 ):
     geomean = geomean_of(value=-6, band=5)
 

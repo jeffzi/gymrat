@@ -3,8 +3,8 @@
 import pytest
 
 from tests.loop.iterate._fixtures import (
-    CollectSamplesRecorder,
-    install_collect_samples,
+    FakeBench,
+    install_fake_bench,
     stub_improved_samples,
     write_iterate_session,
 )
@@ -13,23 +13,23 @@ from tests.session.records._fixtures import settled_history
 
 
 @pytest.fixture
-def samples_mock(monkeypatch: pytest.MonkeyPatch) -> CollectSamplesRecorder:
-    """A recorder installed in place of ``collect_samples``, not yet wired."""
-    return install_collect_samples(monkeypatch)
+def fake_bench(monkeypatch: pytest.MonkeyPatch) -> FakeBench:
+    """A fake bench process that fails any command until the test sets what it reports."""
+    return install_fake_bench(monkeypatch)
 
 
 @pytest.fixture
 def open_repo(repo: str) -> str:
-    """A fresh open session on disk, no history, sampling left for the test to stub."""
+    """A fresh open session on disk, no history, what the bench reports left to the test."""
     write_iterate_session(repo)
     return repo
 
 
 @pytest.fixture
-def settled(repo: str, samples_mock: CollectSamplesRecorder) -> str:
-    """A settled session on disk — one kept iteration — with sampling stubbed improved."""
+def settled(repo: str, fake_bench: FakeBench) -> str:
+    """A settled session on disk — one kept iteration — with the bench reporting an improvement."""
     write_iterate_session(repo, settled_history())
-    stub_improved_samples(samples_mock, repo)
+    stub_improved_samples(fake_bench, repo)
     return repo
 
 

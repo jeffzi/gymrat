@@ -35,6 +35,7 @@ from tests._rich import (
 )
 from tests.cli._progress_helpers import iterate_renderer, record_mounted_lives, report_full_pass
 from tests.cli._progress_helpers import ms_from_clock as _ms
+from tests.cli._progress_helpers import pass_finished as _pass_finished
 from tests.cli._progress_helpers import pass_started as _pass_started
 
 if TYPE_CHECKING:
@@ -210,6 +211,27 @@ def test_frame_when_confirm_runs_after_an_alerting_judge_does_show_its_progress_
     assert _frame(renderer, clock) == snapshot
 
 
+def test_frame_when_last_confirm_pass_finished_does_hold_its_clock_with_no_time_left(
+    snapshot: SnapshotAssertion,
+):
+    _console, clock, renderer = _live(sample_count=1)
+    renderer.report(JudgeFinished(primary_delta_pct=2.5, regressed=("latency",), at_ms=0))
+    renderer.report(ConfirmStarted(filtered_metrics=("latency",), at_ms=0))
+    started = functools.partial(_pass_started, variant_count=2, phase="confirm")
+    finished = functools.partial(_pass_finished, variant_count=2, phase="confirm")
+    renderer.report(started(1, 1, label="baseline", at_ms=_ms(clock)))
+    clock.tick(2)
+    renderer.report(finished(1, 1, label="baseline", at_ms=_ms(clock)))
+    renderer.report(started(1, 1, label="candidate", at_ms=_ms(clock)))
+    clock.tick(3)
+    renderer.report(finished(1, 1, label="candidate", at_ms=_ms(clock)))
+    clock.tick(30)
+
+    result = _frame(renderer, clock)
+
+    assert result == snapshot
+
+
 def test_frame_when_confirm_skipped_after_a_regression_does_keep_a_skipped_confirm_row(
     snapshot: SnapshotAssertion,
 ):
@@ -218,7 +240,7 @@ def test_frame_when_confirm_skipped_after_a_regression_does_keep_a_skipped_confi
     renderer.report(JudgeFinished(primary_delta_pct=2.0, regressed=("latency",), at_ms=_ms(clock)))
     renderer.report(ConfirmSkipped(at_ms=_ms(clock)))
     clock.tick(1)
-    renderer.report(IterationRecorded(seq=1, outcome="regressed", at_ms=_ms(clock)))
+    renderer.report(IterationRecorded(outcome="regressed", at_ms=_ms(clock)))
 
     result = _frame(renderer, clock)
 
@@ -261,6 +283,19 @@ def test_frame_when_compact_second_variant_starts_does_show_it_with_progress_and
     )
 
 
+def test_frame_when_compact_last_pass_finished_does_hold_the_clock_with_no_time_left():
+    _console, clock, renderer = _live(height=10, sample_count=1)
+    renderer.report(PrepareFinished(label="bench", at_ms=0))
+    _sample_one_round(renderer, clock)
+    clock.tick(30)
+
+    result = _frame(renderer, clock)
+
+    assert result == (
+        "  sampling ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 100% · candidate · 00:05/00:05"
+    )
+
+
 def test_frame_when_compact_confirm_started_does_restart_progress_for_confirm():
     _console, clock, renderer = _live(height=10, sample_count=1, metric_count=3)
     renderer.report(PrepareFinished(label="bench", at_ms=0))
@@ -270,7 +305,7 @@ def test_frame_when_compact_confirm_started_does_restart_progress_for_confirm():
     renderer.report(ConfirmStarted(filtered_metrics=("latency",), at_ms=_ms(clock)))
 
     assert _frame(renderer, clock) == (
-        "⠹ confirming                                            0%  00:00/00:00"
+        "⠹ confirming                                            0%  00:00/--:--"
     )
 
 
@@ -281,7 +316,8 @@ def test_frame_when_compact_confirm_started_does_restart_progress_for_confirm():
 
 def test_report_when_plain_mode_does_print_only_milestones_stamped_from_the_run_start():
     console, clock, renderer = iterate_renderer("plain", seq=2, sample_count=1)
-    renderer.report(HookFinished(stage="before", at_ms=0))
+    clock.tick(7)
+    renderer.report(HookFinished(stage="before", at_ms=_ms(clock)))
     clock.tick(1)
     renderer.report(PrepareStarted(label="baseline", at_ms=_ms(clock)))
     clock.tick(3)

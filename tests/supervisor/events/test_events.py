@@ -90,6 +90,21 @@ def test_to_json_line_when_lone_surrogate_beside_nested_non_finite_floats_does_w
     }
 
 
+def test_to_json_line_when_a_lone_surrogate_sits_in_an_input_key_does_write_the_event():
+    event = ToolStartEvent(
+        at=2_000_000_000,
+        tool_use_id="t1",
+        tool_name="Probe",
+        input={_SURROGATE_TEXT: Path("bench")},
+        input_summary="probe",
+    )
+
+    line = to_json_line(event)
+
+    assert line.isascii()
+    assert json.loads(line)["input"] == {_SURROGATE_TEXT: "bench"}
+
+
 # ---------------------------------------------------------------------------
 # event_from_wire — snake_case wire
 # ---------------------------------------------------------------------------

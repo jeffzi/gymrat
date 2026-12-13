@@ -66,7 +66,8 @@ Read the verdict block:
 - **IMPROVED** — the primary metric moved in the right direction.
 - **REGRESSED** — a gating metric regressed. For inexact metrics, a rerun confirms the regression;
   exact metrics gate without a rerun. A metric absent from the rerun still gates.
-- **NO-SIGNAL** — the change had no measurable effect.
+- **NO-SIGNAL** — no gating metric regressed, and the primary metric did not improve or was not
+  measured.
 
 Then settle:
 
@@ -94,9 +95,10 @@ gymrat status
 ```
 
 Text output shows the runbook path, the baseline medians, one line per iteration with its verdict
-and delta, and whether the last iteration is unsettled. `--format json` carries counts only: no
-runbook path, no per-iteration history. Run it after every settle and after any interrupted
-command.
+and delta, and whether the last iteration is unsettled. `--format json` carries the session id, the
+branch, the baseline ref and SHA, the iteration, keep and discard counts, and whether the session is
+unsettled, finalized or stopped: no runbook path, no per-iteration history. Run it after every settle
+and after any interrupted command.
 
 ### 5. Record a closing report
 
@@ -225,11 +227,11 @@ Levers, in order of leverage:
 - **6 samples on probes, never below.** `probe` defaults to 6, so leave `--samples` off; never
   pass fewer. The significance test needs 6 differing pairs, and 6 is the smallest count that can
   reach significance at all, so below 6 a `compare` verdict falls back to a coarse noise band and a
-  NO-SIGNAL at 3 samples means nothing. 6 is the knife edge: one tied pair drops the run to the
-  band while a verdict still prints, so on metrics that repeat readings (integer counts, exact
-  metrics) use more and read the method with `--verbose`. On `measure`, below 6 one slow run swings
-  the spread past most real effects. When raising the count on `measure` or `compare`, pass
-  `--samples`; never edit `samples` in `gymrat.toml` mid-session.
+  NO-SIGNAL at 4 samples means nothing. 6 is the knife edge: one tied pair drops the run to the
+  band while a verdict still prints, so on metrics that repeat readings (integer counts) use more
+  and read the method with `--verbose`. On `measure`, below 6 one slow run swings the spread past
+  most real effects. When raising the count on `measure` or `compare`, pass `--samples`; never edit
+  `samples` in `gymrat.toml` mid-session.
 - **Read `detectable_pct` before buying more samples.** A NO-SIGNAL metric's verdict carries
   `detectable_pct`: the smallest change, in percent of the baseline median, that run could have
   detected. Weigh it against the change the edit is meant to make.
@@ -284,11 +286,14 @@ further measurement and report what the probes measured.
    `gymrat stop -m "<report>"` so it survives in the session log. Under supervise, the supervisor
    ends the run as soon as a stop condition is met; otherwise `gymrat stop` is the last command
    before the final turn.
-   `gymrat stop` refuses (exit 2) while an iteration is unsettled, while a gating-regression block
-   stands, or when the log already ends on a stop; settle with `keep` or `discard` first.
+   In an open session, `gymrat stop` refuses (exit 2) three states, each with its own remedy: an
+   unsettled iteration (`keep` or `discard` it), a standing gating-regression block (`discard`, or a
+   new `iterate`), and a log that already ends on a stop (`iterate` to continue the session).
 
 2. **When a hook fails outside supervise, report the failure and pause for the user to decide.**
    `iterate` succeeds even when a hook fails, so a silently-ignored failure reaches `keep` unnoticed.
+   With `--format json`, check `hooks` after each `iterate`: an entry with a non-zero `exit_code`, or
+   with `timed_out` true, is a hook that failed.
 
 3. **Never run concurrent sessions.** Every command that runs the bench — `measure` and `compare`
    included — or mutates the session holds a per-repository lock, and a second gymrat process
@@ -303,7 +308,7 @@ further measurement and report what the probes measured.
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "The full suite is a safer probe"                                | It runs the full suite 6 times to answer what `gymrat probe <names>` answers.                                                                                                                      |
 | "This probe is close enough; `iterate` is faster than reprobing" | `iterate` benches both worktrees at `samples` runs each (24 at the default 12, against a probe's 6), spends a `max_iterations` slot, and leaves the session unsettled. Reprobe with tighter names. |
-| "`--samples 3` is enough to see the direction"                   | Below 6 the verdict is a noise band; a NO-SIGNAL at 3 means nothing.                                                                                                                               |
+| "`--samples 4` is enough to see the direction"                   | Below 6 the verdict is a noise band; a NO-SIGNAL at 4 means nothing.                                                                                                                               |
 | "The cap is close, but `iterate` might just make it"             | A measurement the cap kills records nothing. Report what the probes measured.                                                                                                                      |
 | "Two NO-SIGNALs; the target is unreachable"                      | Report only after sustained NO-SIGNAL, and only when no configured stop condition is still unfired.                                                                                                |
 | "NO-SIGNAL, but the code is cleaner, so keep it"                 | `keep` refuses it. `--allow-unimproved` is for a stepping stone the runbook names, never for taste.                                                                                                |

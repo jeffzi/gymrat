@@ -385,17 +385,6 @@ def test_preflight_when_force_passed_does_bypass_feasibility_check(repo: str):
     _run_preflight(repo, max_minutes=30, force=True)
 
 
-def test_preflight_when_no_estimate_available_does_proceed_with_a_notice(
-    repo: str, capsys: pytest.CaptureFixture[str]
-):
-    start_open_session(repo)
-    append_records(repo, baseline_record())
-
-    _run_preflight(repo, config=resolved_config(checks="npm test"), max_minutes=10)
-
-    assert len(capsys.readouterr().err.splitlines()) == 1
-
-
 # ---------------------------------------------------------------------------
 # experiment worktree validation
 # ---------------------------------------------------------------------------

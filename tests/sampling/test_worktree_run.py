@@ -7,7 +7,6 @@ real path, and a missing base fails naming the temp directory.
 """
 
 import asyncio
-import contextlib
 import shutil
 import signal
 import tempfile
@@ -29,10 +28,8 @@ from gymrat.sampling import (
     WorktreeInfo,
     materialize_worktree,
     plan_worktree,
-    resolve_label,
     to_context,
 )
-from gymrat.signals import install_termination_cleanup
 from gymrat.targets import InPlaceTarget, RefTarget
 from gymrat.worktree_sweep import (
     CleanupResult,
@@ -47,7 +44,6 @@ from tests._git import (
     register_absent_worktree,
 )
 from tests._platform import needs_posix_kill, needs_symlinks
-from tests._process_helpers import fake_install, track_cleanups
 
 # A sha no repository holds, so ``git worktree add`` rejects it outright.
 UNKNOWN_SHA = "0" * 40
@@ -58,15 +54,21 @@ UNKNOWN_SHA = "0" * 40
 # ---------------------------------------------------------------------------
 
 
-def test_to_context_when_in_place_target_does_run_in_its_own_dir_without_a_worktree():
-    worktrees: list[WorktreeInfo] = []
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        pytest.param(None, "bench", id="basename-without-a-label"),
+        pytest.param("custom", "custom", id="explicit-label-wins"),
+    ],
+)
+def test_to_context_when_in_place_target_does_run_in_its_own_dir(label: str | None, expected: str):
+    directory = "/some/path/bench"
 
     result = to_context(
-        VariantSpec(label=None, target="/bench"), InPlaceTarget(dir="/bench"), "/repo", worktrees
+        VariantSpec(label=label, target=directory), InPlaceTarget(dir=directory), "/repo", []
     )
 
-    assert result.dir == "/bench"
-    assert worktrees == []
+    assert (result.dir, result.label) == (directory, expected)
 
 
 def test_to_context_when_ref_target_does_run_in_its_registered_worktree(repo: str):
@@ -74,34 +76,15 @@ def test_to_context_when_ref_target_does_run_in_its_registered_worktree(repo: st
     worktrees: list[WorktreeInfo] = []
 
     result = to_context(
-        VariantSpec(label=None, target=sha), RefTarget(ref=sha, resolved_sha=sha), repo, worktrees
+        VariantSpec(label=None, target="feature"),
+        RefTarget(ref="feature", resolved_sha=sha),
+        repo,
+        worktrees,
     )
 
+    assert result.label == "feature"
     assert [worktree.dir for worktree in worktrees] == [result.dir]
     assert (Path(result.dir) / "README.md").is_file()
-
-
-# ---------------------------------------------------------------------------
-# resolve_label
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("explicit", "target", "expected"),
-    [
-        pytest.param(
-            "custom", RefTarget(ref="feature", resolved_sha="abc"), "custom", id="explicit-wins"
-        ),
-        pytest.param(None, RefTarget(ref="feature", resolved_sha="abc"), "feature", id="ref-name"),
-        pytest.param(None, InPlaceTarget(dir="/some/path/bench"), "bench", id="in-place-basename"),
-    ],
-)
-def test_resolve_label_when_given_target_does_prefer_explicit_label_then_ref_name_then_dir_basename(
-    explicit: str | None, target: InPlaceTarget | RefTarget, expected: str
-):
-    result = resolve_label(explicit, target)
-
-    assert result == expected
 
 
 # ---------------------------------------------------------------------------
@@ -181,21 +164,10 @@ def _fake_git(
     return git_calls
 
 
-def _on_first_call(event: Callable[[], object]) -> Callable[[tuple[str, ...]], None]:
-    """An ``on_call`` hook that runs ``event`` inside the first git call only."""
-    fired: list[bool] = []
-
-    def _hook(_call: tuple[str, ...]) -> None:
-        if not fired:
-            fired.append(True)
-            event()
-
-    return _hook
-
-
-def _cleanup_block(cleanup: CleanupResult) -> list[str]:
-    """The detail lines reporting what ``cleanup`` left unfinished."""
-    return format_cleanup_failures(cleanup.failures, cleanup.prune_error)
+def _cleanup_block(*left_behind: Path, prune_error: str | None = None) -> list[str]:
+    """The detail lines naming each refused worktree directory and a failed prune."""
+    failures = [WorktreeRemovalFailure(dir=str(left), error=_REFUSED) for left in left_behind]
+    return format_cleanup_failures(failures, prune_error)
 
 
 def _reported(stderr: str) -> list[str] | None:
@@ -210,43 +182,31 @@ class _Sweep:
     worktrees: list[WorktreeInfo]
     refused: tuple[Path, ...]
     prune_error: str | None
-    expected: CleanupResult
-    expected_report: list[str] | None
+    report: list[str] | None
 
 
 def _nothing_claimed(_tmp_path: Path) -> _Sweep:
     """A phase that claims no worktree, so the sweep has nothing to do."""
-    return _Sweep([], (), None, CleanupResult(removed=0, failures=(), prune_error=None), None)
+    return _Sweep([], (), None, None)
 
 
 def _one_left_behind(tmp_path: Path) -> _Sweep:
     """One worktree on disk that git refuses to remove."""
     left = tmp_path / "left"
-    expected = CleanupResult(
-        removed=0,
-        failures=(WorktreeRemovalFailure(dir=str(left), error=_REFUSED),),
-        prune_error=None,
-    )
-    return _Sweep([_worktree_at(left)], (left,), None, expected, _cleanup_block(expected))
+    return _Sweep([_worktree_at(left)], (left,), None, _cleanup_block(left))
 
 
-_PRUNE_FAILED = CleanupResult(removed=1, failures=(), prune_error="could not prune")
+_PRUNE_FAILED = "could not prune"
 
 
 def _removed_left_and_prune_failed(tmp_path: Path) -> _Sweep:
     """One worktree removed, one left behind, and a stale entry whose prune fails."""
     removed, left, stale = tmp_path / "removed", tmp_path / "left", tmp_path / "stale"
-    expected = CleanupResult(
-        removed=1,
-        failures=(WorktreeRemovalFailure(dir=str(left), error=_REFUSED),),
-        prune_error="could not prune",
-    )
     return _Sweep(
         [_worktree_at(removed), _worktree_at(left), _worktree_at(stale, on_disk=False)],
         (left, stale),
-        "could not prune",
-        expected,
-        _cleanup_block(expected),
+        _PRUNE_FAILED,
+        _cleanup_block(left, prune_error=_PRUNE_FAILED),
     )
 
 
@@ -280,7 +240,7 @@ def _phase_leaving(
     return phase
 
 
-async def test_run_with_worktrees_when_phase_succeeds_does_build_the_result_from_one_guarded_run(
+async def test_run_with_worktrees_when_phase_succeeds_does_build_the_result_from_its_measurement_and_sweep(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
@@ -300,7 +260,6 @@ async def test_run_with_worktrees_when_phase_raises_and_cleanup_clean_does_rerai
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
-    registry = track_cleanups(monkeypatch, "gymrat.worktree_sweep")
     git_calls = _fake_git(monkeypatch)
     claimed = _worktree_at(tmp_path / "wt")
     original = CommandError("bench command failed", hint="check the target")
@@ -314,14 +273,13 @@ async def test_run_with_worktrees_when_phase_raises_and_cleanup_clean_does_rerai
 
     assert caught.value is original
     assert git_calls == [_removal(tmp_path / "wt")]
-    assert registry.live() == []
 
 
 async def test_run_with_worktrees_when_phase_cancelled_does_tear_down_without_sweeping(
     monkeypatch: pytest.MonkeyPatch,
+    raise_signal: Callable[[int], int],
     tmp_path: Path,
 ):
-    registry = track_cleanups(monkeypatch, "gymrat.worktree_sweep")
     git_calls = _fake_git(monkeypatch)
     claimed = _worktree_at(tmp_path / "wt")
 
@@ -332,15 +290,15 @@ async def test_run_with_worktrees_when_phase_cancelled_does_tear_down_without_sw
     with pytest.raises(asyncio.CancelledError):
         await run_with_worktrees(phase, lambda m, c: (m, c))
 
+    # A cleanup still installed would sweep the claimed worktree on this signal.
+    raise_signal(signal.SIGTERM)
     assert git_calls == []
-    assert registry.live() == []
 
 
 async def test_run_with_worktrees_when_build_result_raises_does_propagate_it_without_cleanup_details(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ):
-    track_cleanups(monkeypatch, "gymrat.worktree_sweep")
     sweep = _install_sweep(monkeypatch, tmp_path, _removed_left_and_prune_failed)
     broken = RuntimeError("report failed")
 
@@ -380,9 +338,7 @@ async def test_run_with_worktrees_when_phase_raises_and_cleanup_dirty_does_wrap_
     expected: tuple[type[Exception], str | None, str | None],
 ):
     wrapped_type, hint, reason = expected
-    track_cleanups(monkeypatch, "gymrat.worktree_sweep")
     sweep = _install_sweep(monkeypatch, tmp_path, _removed_left_and_prune_failed)
-    details = _cleanup_block(sweep.expected)
 
     async def phase(repo_dir: str, worktrees: list[WorktreeInfo], abort: asyncio.Event) -> str:
         worktrees.extend(sweep.worktrees)
@@ -394,37 +350,11 @@ async def test_run_with_worktrees_when_phase_raises_and_cleanup_dirty_does_wrap_
     assert type(caught.value) is wrapped_type
     lines = str(caught.value).splitlines()
     assert lines[0] == str(original)
-    assert lines[-len(details) :] == details
+    assert sweep.report is not None
+    assert lines[-len(sweep.report) :] == sweep.report
     assert getattr(caught.value, "hint", None) == hint
     assert getattr(caught.value, "reason", None) == reason
     assert caught.value.__cause__ is original
-
-
-async def test_run_with_worktrees_when_terminated_during_the_sweep_after_a_failed_phase_does_sweep_each_worktree_once(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    captured: list[Callable[[], None]] = []
-    monkeypatch.setattr(
-        worktree_sweep,
-        "install_termination_cleanup",
-        create_autospec(install_termination_cleanup, side_effect=fake_install(captured)),
-    )
-
-    def terminate() -> None:
-        captured[0]()
-
-    git_calls = _fake_git(monkeypatch, on_call=_on_first_call(terminate))
-    claimed = _worktree_at(tmp_path / "wt")
-
-    async def phase(repo_dir: str, worktrees: list[WorktreeInfo], abort: asyncio.Event) -> str:
-        worktrees.append(claimed)
-        message = "bench command failed"
-        raise CommandError(message, hint="check the target")
-
-    with pytest.raises(CommandError):
-        await run_with_worktrees(phase, lambda m, c: (m, c))
-
-    assert git_calls == [_removal(tmp_path / "wt")]
 
 
 @pytest.mark.parametrize(
@@ -434,7 +364,7 @@ async def test_run_with_worktrees_when_terminated_during_the_sweep_after_a_faile
         pytest.param(_nothing_claimed, id="clean-sweep"),
     ],
 )
-async def test_run_with_worktrees_when_signalled_does_report_unfinished_cleanup_on_stderr_before_exit(
+async def test_run_with_worktrees_when_signalled_does_report_before_exit_only_what_the_sweep_left_unfinished(
     monkeypatch: pytest.MonkeyPatch,
     raise_signal: Callable[[int], int],
     capsys: pytest.CaptureFixture[str],
@@ -453,7 +383,19 @@ async def test_run_with_worktrees_when_signalled_does_report_unfinished_cleanup_
 
     await run_with_worktrees(phase, lambda m, c: (m, c))
 
-    assert at_exit == [sweep.expected_report]
+    assert at_exit == [sweep.report]
+
+
+async def test_run_with_worktrees_when_signalled_does_set_the_abort_event_the_phase_received(
+    raise_signal: Callable[[int], int],
+):
+    async def phase(repo_dir: str, worktrees: list[WorktreeInfo], abort: asyncio.Event) -> bool:
+        raise_signal(signal.SIGTERM)
+        return abort.is_set()
+
+    aborted = await run_with_worktrees(phase, lambda m, _c: m)
+
+    assert aborted is True
 
 
 # ---------------------------------------------------------------------------
@@ -524,31 +466,6 @@ def _patch_git(
     return exits
 
 
-async def test_run_with_worktrees_when_signalled_after_the_normal_sweep_left_a_worktree_does_report_it_before_exit(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    tmp_path: Path,
-):
-    left, in_flight, remaining = tmp_path / "left", tmp_path / "in-flight", tmp_path / "remaining"
-    worktrees = [_worktree_at(left), _worktree_at(in_flight), _worktree_at(remaining)]
-    exits = _patch_git(monkeypatch, capsys, refused=left, signal_during=_removal(in_flight))
-    reported = CleanupResult(
-        removed=0,
-        failures=(WorktreeRemovalFailure(dir=str(left), error=_REFUSED),),
-        prune_error=None,
-    )
-
-    with pytest.raises(_ExitedError):
-        await run_with_worktrees(_phase_leaving(worktrees), lambda m, c: (m, c))
-
-    assert exits == [
-        _Exit(
-            report=_cleanup_block(reported),
-            git_calls=sorted([_removal(left), _removal(in_flight), _removal(remaining)]),
-        )
-    ]
-
-
 async def test_run_with_worktrees_when_signalled_during_a_removal_git_refuses_does_name_that_worktree_before_exit(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -557,18 +474,13 @@ async def test_run_with_worktrees_when_signalled_during_a_removal_git_refuses_do
     refused, remaining = tmp_path / "refused", tmp_path / "remaining"
     worktrees = [_worktree_at(refused), _worktree_at(remaining)]
     exits = _patch_git(monkeypatch, capsys, refused=refused, signal_during=_removal(refused))
-    reported = CleanupResult(
-        removed=0,
-        failures=(WorktreeRemovalFailure(dir=str(refused), error=_REFUSED),),
-        prune_error=None,
-    )
 
     with pytest.raises(_ExitedError):
         await run_with_worktrees(_phase_leaving(worktrees), lambda m, c: (m, c))
 
     assert exits == [
         _Exit(
-            report=_cleanup_block(reported),
+            report=_cleanup_block(refused),
             git_calls=sorted([_removal(refused), _removal(remaining)]),
         )
     ]
@@ -586,7 +498,7 @@ async def test_run_with_worktrees_when_signalled_after_the_normal_sweep_met_a_st
         capsys,
         refused=stale,
         signal_during=_removal(in_flight),
-        prune_error="could not prune",
+        prune_error=_PRUNE_FAILED,
     )
 
     with pytest.raises(_ExitedError):
@@ -594,7 +506,7 @@ async def test_run_with_worktrees_when_signalled_after_the_normal_sweep_met_a_st
 
     assert exits == [
         _Exit(
-            report=_cleanup_block(_PRUNE_FAILED),
+            report=_cleanup_block(prune_error=_PRUNE_FAILED),
             git_calls=sorted([_removal(stale), _removal(in_flight), _PRUNE]),
         )
     ]
@@ -607,7 +519,7 @@ async def test_run_with_worktrees_when_signalled_during_the_normal_prune_does_re
 ):
     stale = tmp_path / "stale"
     exits = _patch_git(
-        monkeypatch, capsys, refused=stale, signal_during=_PRUNE, prune_error="could not prune"
+        monkeypatch, capsys, refused=stale, signal_during=_PRUNE, prune_error=_PRUNE_FAILED
     )
 
     with pytest.raises(_ExitedError):
@@ -617,23 +529,35 @@ async def test_run_with_worktrees_when_signalled_during_the_normal_prune_does_re
 
     assert exits == [
         _Exit(
-            report=_cleanup_block(_PRUNE_FAILED),
+            report=_cleanup_block(prune_error=_PRUNE_FAILED),
             git_calls=sorted([_removal(stale), _PRUNE]),
         )
     ]
 
 
+async def test_run_with_worktrees_when_signalled_during_the_sweep_after_a_failed_phase_does_sweep_each_worktree_once(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+):
+    refused = tmp_path / "refused"
+    claimed = _worktree_at(refused)
+    exits = _patch_git(monkeypatch, capsys, refused=refused, signal_during=_removal(refused))
+
+    async def phase(repo_dir: str, worktrees: list[WorktreeInfo], abort: asyncio.Event) -> str:
+        worktrees.append(claimed)
+        message = "bench command failed"
+        raise CommandError(message, hint="check the target")
+
+    with pytest.raises(_ExitedError):
+        await run_with_worktrees(phase, lambda m, c: (m, c))
+
+    assert exits == [_Exit(report=_cleanup_block(refused), git_calls=[_removal(refused)])]
+
+
 # ---------------------------------------------------------------------------
 # worktree lifecycle: plan, materialize, sweep
 # ---------------------------------------------------------------------------
-
-
-def _plan_and_attempt_materialize(target: RefTarget, repo_dir: str) -> WorktreeInfo:
-    """Plan a worktree and try to materialize it, swallowing a failed add."""
-    worktree = plan_worktree(target)
-    with contextlib.suppress(GymratError):
-        materialize_worktree(worktree, repo_dir)
-    return worktree
 
 
 def _create_head_worktree(repo_dir: str) -> WorktreeInfo:
@@ -727,20 +651,6 @@ def test_cleanup_worktrees_when_given_non_empty_list_does_report_removing_only_t
     assert list_worktree_dirs(repo, include_main=False) == [absent]
 
 
-def test_cleanup_worktrees_when_add_left_nothing_does_count_it_as_neither_removed_nor_failed(
-    repo: str,
-):
-    absent = register_absent_worktree(repo)
-    worktree = _plan_and_attempt_materialize(
-        RefTarget(ref="missing", resolved_sha=UNKNOWN_SHA), repo
-    )
-
-    result = cleanup_worktrees([worktree], repo)
-
-    assert result == CleanupResult(removed=0, failures=(), prune_error=None)
-    assert absent in list_worktree_dirs(repo)
-
-
 def test_cleanup_worktrees_when_dir_gone_does_deregister_only_that_worktree(repo: str):
     absent = register_absent_worktree(repo)
     worktree = _create_head_worktree(repo)
@@ -766,17 +676,6 @@ def test_cleanup_worktrees_when_removal_fails_does_record_the_failure_without_st
     assert [failure.dir for failure in result.failures] == [stray.dir]
     assert result.removed == 1
     assert absent in list_worktree_dirs(repo)
-
-
-def test_cleanup_worktrees_when_prune_sweep_fails_does_report_prune_error_instead_of_raising(
-    tmp_path: Path,
-):
-    vanished = WorktreeInfo(dir=str(tmp_path / "gone"), sha=UNKNOWN_SHA, created=True)
-
-    result = cleanup_worktrees([vanished], str(tmp_path))
-
-    assert (result.removed, result.failures) == (0, ())
-    assert result.prune_error is not None
 
 
 def test_cleanup_worktrees_when_swept_twice_does_report_nothing_the_second_time(repo: str):

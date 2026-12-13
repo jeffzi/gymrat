@@ -34,10 +34,10 @@ from gymrat.loop.start import StartResult, start_session
 from gymrat.loop.stop import StopResult, stop_session
 from gymrat.loop.sync import SyncResult, sync_to_experiment
 from gymrat.report.json_doc import (
-    render_finalize_json,
-    render_start_json,
-    render_stop_json,
-    render_sync_json,
+    finalize_document,
+    start_document,
+    stop_document,
+    sync_document,
 )
 from gymrat.report.loop import format_start_summary
 from gymrat.session.paths import repo_root
@@ -86,7 +86,7 @@ def start(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the shared 
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_start_json(result, runbook=runbook, budget=summary),
+            document=lambda: start_document(result, runbook),
             text_report=format_start_summary(result, runbook),
         )
 
@@ -135,7 +135,7 @@ def finalize(
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_finalize_json(result, budget=summary),
+            document=lambda: finalize_document(result),
             text_report=result.report,
         )
 
@@ -177,9 +177,7 @@ def stop(
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_stop_json(
-                at=result.record.at, message=result.record.message, budget=summary
-            ),
+            document=lambda: stop_document(result.record),
             text_report=result.report,
         )
 
@@ -211,7 +209,7 @@ def sync(
         write_budget_report(
             root,
             flags,
-            render_json=lambda summary: render_sync_json(result, budget=summary),
+            document=lambda: sync_document(result),
             text_report=result.report,
         )
 
