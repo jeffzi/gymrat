@@ -137,13 +137,13 @@ def _geomean_cell(
     )
 
 
-def _side(row: ComparisonRow) -> CandidateCell:
-    """The one candidate's side of a single-candidate row."""
+def _only_cell(row: ComparisonRow) -> CandidateCell:
+    """The one candidate's cell of a single-candidate row."""
     return row.candidates[0]
 
 
 def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
-    """Render a two-revision comparison table (one baseline vs. one candidate).
+    """Render a two-variant comparison table (one baseline vs. one candidate).
 
     Args:
         result: The comparison to draw; its first candidate is the one shown.
@@ -153,8 +153,8 @@ def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
         The rendered table lines.
     """
     candidate = result.candidates[0]
-    baseline = result.baseline_label
-    headers = (baseline, candidate.label, f"vs {baseline}")
+    baseline = result.baseline.label
+    headers = (baseline, candidate.variant.label, f"vs {baseline}")
 
     layout = plan_sections(
         result.metrics,
@@ -168,11 +168,11 @@ def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
         baseline,
     )
     body = skeleton.body
-    candidate_fields = value_widths([_side(row).value for row in layout.ordered])
+    candidate_fields = value_widths([_only_cell(row).value for row in layout.ordered])
 
     aggregate_lines = [line for line in body if isinstance(line, AggregateLine)]
     verdict_fields = verdict_widths(
-        [v.parts for row in layout.ordered if (v := _side(row).verdict) is not None],
+        [v.parts for row in layout.ordered if (v := _only_cell(row).verdict) is not None],
         aggregates=[line.cell.parts for line in aggregate_lines],
     )
 
@@ -180,7 +180,7 @@ def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
         return (
             Text(skeleton.name_cell(row)),
             Text(skeleton.value_cell(row)),
-            Text(join_value_cell(_side(row).value, candidate_fields)),
+            Text(join_value_cell(_only_cell(row).value, candidate_fields)),
             _metric_verdict_cell(row, verdict_fields),
         )
 
@@ -255,7 +255,7 @@ def _column_widths(
 
 def _metric_verdict_cell(row: ComparisonRow, verdict_fields: VerdictWidths) -> Text:
     """One metric row's verdict cell: its glyph in the verdict color, the band dimmed."""
-    verdict = _side(row).verdict
+    verdict = _only_cell(row).verdict
     if verdict is None:
         return Text()
     outcome = verdict.outcome

@@ -4,7 +4,8 @@ These drive the command through :class:`typer.testing.CliRunner` against refs of
 a scratch repository whose bench script differs per branch, so config
 resolution and the compare engine run for real. They cover the fail-on gate
 tripping to exit 1, the refusal of a candidate it had nothing to judge, the
-empty-geomean warning, and the command trace. The fail-on gate evaluation is
+empty-geomean warning, what ``--env`` compares and refuses, the missing
+positionals, and the command trace. The fail-on gate evaluation is
 also driven directly. The budget time-left line and
 the tight-budget warning come from the shared ``emit_report`` path, pinned in
 ``tests/cli/test_budget_report.py``.
@@ -12,6 +13,7 @@ the tight-budget warning come from the shared ``emit_report`` path, pinned in
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +57,15 @@ _RENAMED_BENCH = "#!/bin/sh\necho 'METRIC y=10'\n"
 #: A bench that reports ``main``'s metric beside one ``main`` never reports.
 _WIDER_BENCH = emit_bench(10) + "echo 'METRIC y=10'\n"
 
+#: The envs the config of ``envs_repo`` defines, each one's ``LEVEL`` by its name.
+_LEVELS = {"small": "1", "medium": "2", "large": "3"}
+
+#: A bench that reports an env's ``LEVEL`` as ``x``, or 7, which no env defines, when ``LEVEL`` is unset.
+_LEVEL_BENCH = '#!/bin/sh\necho "METRIC x=${LEVEL:-7}"\n'
+
+#: A bench that reports ten times what ``_LEVEL_BENCH`` does.
+_TENFOLD_LEVEL_BENCH = '#!/bin/sh\necho "METRIC x=${LEVEL:-7}0"\n'
+
 
 def _commit_bench(repo: str, script: str, message: str) -> None:
     """Commit ``script`` as ``bench.sh`` on the branch checked out in ``repo``."""
@@ -76,6 +87,11 @@ def _messages(stderr: str) -> str:
     return unwrap_panel("\n".join(line for line in lines if not line.startswith("[")))
 
 
+def _column(table: dict[str, Any], field: str) -> list[Any]:
+    """``field`` of the baseline of ``table``, then of each of its candidates."""
+    return [variant[field] for variant in (table["baseline"], *table["candidates"])]
+
+
 @pytest.fixture
 def compare_repo(repo: str) -> str:
     """A repo whose ``main`` reports ``x`` as 10, with one branch per way a candidate compares to it.
@@ -95,6 +111,19 @@ def compare_repo(repo: str) -> str:
     _branch_with_bench(repo, "wider", _WIDER_BENCH)
     open_session(repo)
     write_config(Path(repo), {"bench": "sh bench.sh", "unstable_noise_pct": 10})
+    return repo
+
+
+@pytest.fixture
+def envs_repo(repo: str) -> str:
+    """A repo with an open session, whose bench reports an env's ``LEVEL`` as ``x``."""
+    _commit_bench(repo, _LEVEL_BENCH, "bench")
+    # ``main`` reports the level as is. The uncommitted edit reports ten times the
+    # level, so a reading tells which of the two ran.
+    Path(repo, "bench.sh").write_text(_TENFOLD_LEVEL_BENCH, encoding="utf-8")
+    open_session(repo)
+    envs = {name: {"vars": {"LEVEL": level}} for name, level in _LEVELS.items()}
+    write_config(Path(repo), {"bench": "sh bench.sh", "env": envs})
     return repo
 
 
@@ -261,8 +290,190 @@ def test_should_fail_gate_when_evaluated_does_trip_only_on_a_matching_gating_con
 
 
 # ---------------------------------------------------------------------------
+# --env
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("target", "medians"),
+    [
+        pytest.param([], [30, 10, 20], id="current-directory-by-default"),
+        pytest.param(["main"], [3, 1, 2], id="given-target"),
+    ],
+)
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_envs_given_does_compare_them_on_one_target_in_flag_order(
+    target: list[str], medians: list[int]
+):
+    flags = ["--env", "large", "--env", "small", "--env", "medium"]
+
+    result = runner.invoke(app, ["compare", *target, *flags, "--format", "json"])
+
+    assert result.exit_code == 0, result.stderr
+    doc = json.loads(result.stdout)
+    metric = doc["metrics"]["x"]
+    assert _column(doc, "label") == [
+        "large",
+        "small",
+        "medium",
+    ]
+    assert _column(metric, "median") == medians
+
+
+def test_compare_when_targets_share_one_env_does_judge_each_against_the_first_under_it(
+    envs_repo: str,
+):
+    argv = ["compare", "main", ".", "edited=.", "--env", "large", "--format", "json"]
+
+    result = runner.invoke(app, argv)
+
+    assert result.exit_code == 0, result.stderr
+    doc = json.loads(result.stdout)
+    metric = doc["metrics"]["x"]
+    assert _column(doc, "label") == [
+        "main",
+        Path(envs_repo).name,
+        "edited",
+    ]
+    assert _column(metric, "median") == [
+        3,
+        30,
+        30,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("argv", "named"),
+    [
+        pytest.param(["main", "--env", "small"], ["small"], id="single-env-on-one-target"),
+        pytest.param(
+            ["main", "HEAD", "--env", "small", "--env", "large"],
+            ["small", "large"],
+            id="several-envs-on-several-targets",
+        ),
+        pytest.param(
+            ["main", "--env", "small", "--env", "large", "--env", "small"],
+            ["small"],
+            id="repeated-env",
+        ),
+        pytest.param(
+            ["old=main", "--env", "small", "--env", "large"],
+            ["old=main"],
+            id="labeled-target",
+        ),
+    ],
+)
+def test_compare_when_envs_misused_does_exit_two_naming_the_culprits(
+    argv: list[str], named: list[str], envs_repo: str
+):
+    # A ref of that very name would bench if the label were not refused.
+    run_git(["branch", "old=main"], envs_repo)
+
+    result = runner.invoke(app, ["compare", *argv])
+
+    messages = _messages(result.stderr)
+    assert result.exit_code == 2
+    assert [name for name in named if name not in messages] == []
+
+
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_env_undefined_does_exit_two_listing_the_defined_ones():
+    result = runner.invoke(app, ["compare", "--env", "small", "--env", "banana"])
+
+    messages = _messages(result.stderr)
+    assert result.exit_code == 2
+    assert [name for name in ("banana", *_LEVELS) if name not in messages] == []
+
+
+@pytest.mark.parametrize(
+    ("name", "table"),
+    [
+        pytest.param("banana", "[env.banana]", id="bare-name"),
+        pytest.param("node-26.15", '[env."node-26.15"]', id="name-with-a-dot"),
+    ],
+)
+def test_compare_when_config_defines_no_env_does_exit_two_naming_the_table_to_add(
+    name: str, table: str, repo: str
+):
+    write_config(Path(repo), {"bench": "sh bench.sh"})
+
+    result = runner.invoke(app, ["compare", "--env", name, "--env", "cherry"])
+
+    assert result.exit_code == 2
+    assert table in _messages(result.stderr)
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [
+        pytest.param("NODE_VERSION=26", "NODE_VERSION=26", id="assignment"),
+        pytest.param(" ", '" "', id="blank"),
+        pytest.param("maple\ncedar", '"maple\\ncedar"', id="line-break"),
+    ],
+)
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_env_value_cannot_be_a_name_does_exit_two_naming_it_not_the_defined_ones(
+    value: str, shown: str
+):
+    result = runner.invoke(app, ["compare", "--env", value, "--env", "cherry"])
+
+    messages = _messages(result.stderr)
+    assert result.exit_code == 2
+    assert shown in messages
+    # An undefined env lists the defined ones; a value no config can define must not.
+    assert [name for name in _LEVELS if name in messages] == []
+
+
+# ---------------------------------------------------------------------------
+# missing positionals
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "missing"),
+    [
+        pytest.param([], "'BASELINE'", id="no-target"),
+        pytest.param(["main"], "'CANDIDATES", id="baseline-alone"),
+    ],
+)
+@pytest.mark.usefixtures("repo")
+def test_compare_when_a_side_is_missing_without_envs_does_exit_two_naming_it(
+    argv: list[str], missing: str
+):
+    result = runner.invoke(app, ["compare", *argv])
+
+    assert result.exit_code == 2
+    # ``missing`` keeps its quote: the usage line also holds the bare name.
+    assert missing in _messages(result.stderr)
+
+
+# ---------------------------------------------------------------------------
 # command trace — args and exit recording
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("argv", "traced"),
+    [
+        pytest.param(
+            ["main", "--env", "large", "--env", "small"],
+            {"target": "main", "envs": ["large", "small"]},
+            id="several-envs-on-one-target",
+        ),
+        pytest.param(
+            ["main", "edited=.", "--env", "large"],
+            {"baseline": "main", "candidates": ["edited"], "envs": ["large"]},
+            id="one-env-shared-by-targets",
+        ),
+    ],
+)
+def test_compare_when_envs_given_does_record_their_names_without_variables(
+    argv: list[str], traced: dict[str, object], envs_repo: str
+):
+    result = runner.invoke(app, ["compare", *argv])
+
+    assert result.exit_code == 0, result.stderr
+    assert last_command_record(envs_repo).args == traced
 
 
 @pytest.mark.parametrize(

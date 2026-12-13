@@ -125,6 +125,50 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
 
 
 # ---------------------------------------------------------------------------
+# envs
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("variable", "value", "shown_variable"),
+    [
+        pytest.param("", "26", '""', id="empty-name"),
+        pytest.param("NODE=VERSION", "26", "NODE=VERSION", id="equals-sign-in-name"),
+        pytest.param("NODE\0VERSION", "26", "NODE\\u0000VERSION", id="nul-in-name"),
+        pytest.param("NODE_VERSION", "2\x006", "NODE_VERSION", id="nul-in-value"),
+    ],
+)
+def test_load_config_file_collecting_when_env_variable_unusable_does_report_its_location(
+    tmp_path: Path, variable: str, value: str, shown_variable: str
+):
+    config_path = write_config(tmp_path, {"env": {"node26": {"vars": {variable: value}}}})
+
+    result = load_config_file_collecting(config_path, required=False)
+
+    assert (result.config_file, len(result.problems)) == (None, 1)
+    assert "node26" in result.problems[0]
+    assert shown_variable in result.problems[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "shown_name"),
+    [
+        pytest.param("  ", '"  "', id="blank"),
+        pytest.param("NODE_VERSION=26", "NODE_VERSION=26", id="equals-sign"),
+    ],
+)
+def test_load_config_file_collecting_when_env_name_unusable_does_report_the_name(
+    tmp_path: Path, name: str, shown_name: str
+):
+    config_path = write_config(tmp_path, {"env": {name: {"vars": {"NODE_OPTIONS": ""}}}})
+
+    result = load_config_file_collecting(config_path, required=False)
+
+    assert (result.config_file, len(result.problems)) == (None, 1)
+    assert shown_name in result.problems[0]
+
+
+# ---------------------------------------------------------------------------
 # validate_config_dict
 # ---------------------------------------------------------------------------
 

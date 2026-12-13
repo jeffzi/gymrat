@@ -27,6 +27,7 @@ from gymrat.utils import (
     balancing_cycle,
     collapse_whitespace,
     color_from_env,
+    env_with,
     error_message,
     expected_got,
     fan_out,
@@ -870,6 +871,30 @@ def test_is_broken_pipe_when_platform_and_error_vary_does_recognize_the_closed_p
     monkeypatch.setattr("sys.platform", platform)
 
     assert is_broken_pipe(error) is expected
+
+
+# ---------------------------------------------------------------------------
+# env_with
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("platform", "expected"),
+    [
+        pytest.param("win32", ["own"], id="windows-replaces-it"),
+        pytest.param("linux", ["inherited", "own"], id="posix-keeps-both"),
+    ],
+)
+def test_env_with_when_variable_differs_from_an_inherited_one_by_case_does_follow_the_platform(
+    monkeypatch: pytest.MonkeyPatch, platform: str, expected: list[str]
+):
+    monkeypatch.setattr("sys.platform", platform)
+    monkeypatch.setenv("SETUP_MODE", "inherited")
+
+    environment = env_with({"Setup_Mode": "own"})
+
+    values = [value for name, value in environment.items() if name.upper() == "SETUP_MODE"]
+    assert values == expected
 
 
 # ---------------------------------------------------------------------------

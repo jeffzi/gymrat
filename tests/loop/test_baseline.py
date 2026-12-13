@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import create_autospec
 
 from gymrat.loop.baseline import measure_baseline
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import VariantSpec
 from gymrat.session.records import BaselineRecord
 from gymrat.utils import monotonic_ms, now_ns
 from tests._pipeline import run_options
@@ -43,7 +43,7 @@ def test_measure_baseline_when_measured_does_build_the_record_from_the_measureme
     monkeypatch.setattr("gymrat.utils.now_ns", create_autospec(now_ns, return_value=stamp_ns))
 
     measured, record = asyncio.run(
-        measure_baseline(TargetSpec(label="v1.2.0", target=str(tmp_path)), options)
+        measure_baseline(VariantSpec(label="v1.2.0", target=str(tmp_path)), options)
     )
 
     rounds = ({"latency": 5.0, "heap": 6.0},) * 2

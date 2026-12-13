@@ -4,7 +4,8 @@ gymrat runs an optimization loop under an AI agent: the agent edits, gymrat meas
 against the baseline with paired statistics, and only a defensible improvement is kept. It competes
 with telling an agent "make it faster" and trusting the number it reports back. The same loop runs
 by hand, and `compare` and `measure` expose the same engine for a one-off verdict in CI or a code
-review.
+review. What it judges can be an edit, a change between two revisions, or a setup, such as one
+runtime version against another on the same code.
 
 Metrics jitter from run to run. A benchmark that prints 3% faster is often noise, and a pass rate
 over a task corpus moves between runs of the same code. An agent that keeps whatever number went

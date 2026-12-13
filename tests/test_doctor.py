@@ -250,12 +250,12 @@ def test_build_workflow_section_when_field_configured_does_report_its_check(
 @pytest.mark.parametrize(
     ("samples", "numbers"),
     [
-        pytest.param(2, ["2", "2"], id="samples-even-one-target-count"),
-        pytest.param(8, ["8", "2", "4", "8"], id="samples-even-up-to-eight-targets"),
-        pytest.param(18, ["18", "2", "3", "6"], id="samples-even-no-further-than-eight-targets"),
+        pytest.param(2, ["2", "2"], id="samples-even-one-variant-count"),
+        pytest.param(8, ["8", "2", "4", "8"], id="samples-even-up-to-eight-variants"),
+        pytest.param(18, ["18", "2", "3", "6"], id="samples-even-no-further-than-eight-variants"),
     ],
 )
-def test_build_workflow_section_when_samples_even_does_list_the_target_counts_it_balances(
+def test_build_workflow_section_when_samples_even_does_list_the_variant_counts_it_balances(
     samples: int, numbers: list[str]
 ):
     section = build_workflow_section(

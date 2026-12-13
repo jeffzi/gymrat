@@ -478,6 +478,40 @@ class StopRecord(_RecordEnvelope):
     message: Annotated[_NonEmptyStr, Field(description="Reason the stop was requested.")]
 
 
+#: What each exit reason means, as the published schema and the event reference word it.
+#: A reason missing here fails the import, where ``CommandRecord`` looks every one up.
+_REASON_MEANINGS: dict[CommandReason, str] = {
+    "stop-condition": "A configured stop condition is met.",
+    "budget-exceeded": "The time left on the budget cannot fit another iteration.",
+    "unsettled": "An iteration is neither kept nor discarded.",
+    "gating-block": "A keep blocked by a gating regression still stands.",
+    "already-stopped": "The session is already stopped.",
+    "no-session": "No session has been started.",
+    "finalized": "The session is finalized.",
+    "nothing-measured": "No iteration was measured since the last keep or discard.",
+    "gating-regression": "A gating metric regressed, so the keep was blocked.",
+    "nothing-to-commit": "The experiment worktree has no change to commit.",
+    "checks-failed": "The configured checks failed.",
+    "not-improved": "The iteration to keep was not improved.",
+    "nothing-to-discard": "Nothing changed since the last keep or discard.",
+    "stale-session": "Another session replaced the one the discard prompt named.",
+    "nothing-kept": "The session to finalize has no kept iteration.",
+    "dirty-worktree": "The experiment worktree has uncommitted changes.",
+    "unkept-commits": "The experiment worktree has commits that were never kept.",
+    "bad-branch": "The branch name starts with a dash.",
+    "branch-exists": "The branch already exists.",
+    "fail-on": "Exit 1: a `--fail-on` condition tripped.",
+    "nothing-compared": "Exit 2: a candidate had no gating metric for `--fail-on` to judge.",
+    "no-filter": "Metric names were given but no filter is configured.",
+    "no-baseline": "The session has no recorded baseline.",
+    "supervised-use-tool": (
+        "The command was typed during a live supervised run instead of called as a tool."
+    ),
+    "unbalanced-samples": "The sample count cannot balance the run order of the variants.",
+    "error": "A failure with no reason of its own.",
+}
+
+
 class CommandRecord(_SequencedEnvelope):
     """A CLI command invocation: name, arguments, exit code, and optional reason.
 
@@ -503,32 +537,16 @@ class CommandRecord(_SequencedEnvelope):
     reason: Annotated[
         CommandReason | SkipJsonSchema[None],
         _not_null(CommandReason),
-    ] = Field(
-        default=None,
-        description=(
-            "Why the command exited non-zero, when it did: stop-condition (a configured stop"
-            " condition is met), budget-exceeded (the time left on the budget cannot fit another"
-            " iteration), unsettled (an iteration is neither kept nor discarded), gating-block (a"
-            " keep blocked by a gating regression still stands), already-stopped (the session is"
-            " already stopped), no-session (no session has been started), finalized (the session"
-            " is finalized), nothing-measured (no iteration was measured since the last keep or"
-            " discard), gating-regression (a gating metric regressed, so the keep was blocked),"
-            " nothing-to-commit (the experiment worktree has no change to commit), checks-failed"
-            " (the configured checks failed), not-improved (the iteration to keep was not"
-            " improved), nothing-to-discard (nothing changed since the last keep or discard),"
-            " stale-session (another session replaced the one the discard prompt named),"
-            " nothing-kept (the session to finalize has no kept iteration), dirty-worktree (the"
-            " experiment worktree has uncommitted changes), unkept-commits (the experiment"
-            " worktree has commits that were never kept), bad-branch (the branch name starts with"
-            " a dash), branch-exists (the branch already exists), fail-on (exit 1: a --fail-on"
-            " condition tripped), nothing-compared (exit 2: a candidate had no gating metric for"
-            " --fail-on to judge), no-filter (metric names were given but no filter is"
-            " configured), no-baseline (the session has no recorded baseline),"
-            " supervised-use-tool (the command was typed during a live supervised run instead of"
-            " called as a tool), unbalanced-samples (the sample count cannot balance the run order"
-            " of the targets), or error (a failure with no reason of its own)."
+        WithJsonSchema(
+            {
+                "title": "CommandReason",
+                "oneOf": [
+                    {"const": reason, "description": _REASON_MEANINGS[reason]}
+                    for reason in get_args(CommandReason)
+                ],
+            }
         ),
-    )
+    ] = Field(default=None, description="Why the command exited non-zero, when it did.")
     duration_ms: _NonNegativeInt = Field(description="Wall-clock milliseconds the command took.")
     origin: CommandOrigin = Field(
         default="cli",

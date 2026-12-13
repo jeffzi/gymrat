@@ -8,6 +8,7 @@ deterministic without a clock.
 
 from __future__ import annotations
 
+import functools
 from typing import TYPE_CHECKING
 
 import pytest
@@ -31,9 +32,7 @@ from gymrat.progress_events import (
     PrepareStarted,
 )
 from tests._imports import loaded_under, modules_imported_by
-from tests.cli._progress_helpers import iteration_facts
-from tests.cli._progress_helpers import pass_finished as _pass_finished
-from tests.cli._progress_helpers import pass_started as _pass_started
+from tests.cli._progress_helpers import iteration_facts, pass_finished, pass_started
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -68,11 +67,14 @@ def _apply(state: IterateState, *events: ProgressEvent) -> IterateState:
     return state
 
 
-# A single round against two targets: the phase total is two passes.
-_FIRST_PASS_STARTED = _pass_started(1, 1, target_count=2, label="baseline", at_ms=0)
-_FIRST_PASS_FINISHED = _pass_finished(1, 1, target_count=2, label="baseline", at_ms=10000)
-_LAST_PASS_STARTED = _pass_started(1, 1, target_count=2, label="experiment", at_ms=10000)
-_LAST_PASS_FINISHED = _pass_finished(1, 1, target_count=2, label="experiment", at_ms=20000)
+# A single round against two variants: the phase total is two passes.
+_two_variant_pass_started = functools.partial(pass_started, 1, 1, variant_count=2)
+_two_variant_pass_finished = functools.partial(pass_finished, 1, 1, variant_count=2)
+
+_FIRST_PASS_STARTED = _two_variant_pass_started(label="baseline", at_ms=0)
+_FIRST_PASS_FINISHED = _two_variant_pass_finished(label="baseline", at_ms=10000)
+_LAST_PASS_STARTED = _two_variant_pass_started(label="experiment", at_ms=10000)
+_LAST_PASS_FINISHED = _two_variant_pass_finished(label="experiment", at_ms=20000)
 
 
 # ---------------------------------------------------------------------------
@@ -182,14 +184,6 @@ def test_advance_when_two_worktrees_prepared_does_sum_their_elapsed_times():
     assert result.nodes.prepare.elapsed_ms == 5000
 
 
-def test_advance_when_prepare_finished_does_clear_the_target():
-    state = advance(_state(), PrepareStarted(label="baseline", at_ms=0))
-
-    result = advance(state, PrepareFinished(label="baseline", at_ms=3000))
-
-    assert (state.nodes.prepare.target, result.nodes.prepare.target) == ("baseline", "")
-
-
 def test_advance_when_judge_finished_after_started_does_time_the_judge_row():
     state = advance(_state(), JudgeStarted(at_ms=1000))
 
@@ -216,11 +210,11 @@ def test_advance_when_confirm_pass_finished_does_count_it_in_the_confirm_phase()
     state = _apply(
         _state(),
         ConfirmStarted(filtered_metrics=None, at_ms=5000),
-        _pass_started(1, 1, target_count=2, label="baseline", at_ms=5000, phase="confirm"),
+        _two_variant_pass_started(label="baseline", at_ms=5000, phase="confirm"),
     )
 
     result = advance(
-        state, _pass_finished(1, 1, target_count=2, label="baseline", at_ms=10000, phase="confirm")
+        state, _two_variant_pass_finished(label="baseline", at_ms=10000, phase="confirm")
     )
 
     assert result.confirm_phase.eta.completed == 1
@@ -362,9 +356,9 @@ def test_plain_line_when_milestone_event_does_return_line(
                 _FIRST_PASS_FINISHED,
                 _LAST_PASS_STARTED,
                 _LAST_PASS_FINISHED,
-                _pass_started(1, 1, target_count=2, label="baseline", at_ms=20000, phase="confirm"),
+                _two_variant_pass_started(label="baseline", at_ms=20000, phase="confirm"),
             ),
-            _pass_finished(1, 1, target_count=2, label="baseline", at_ms=30000, phase="confirm"),
+            _two_variant_pass_finished(label="baseline", at_ms=30000, phase="confirm"),
             id="confirm-pass-finished",
         ),
     ],

@@ -1,7 +1,7 @@
 """Measure one revision or directory, and build a baseline record from a measurement.
 
 :func:`measure` mirrors :func:`~gymrat.compare.compare`'s worktree and signal
-discipline for a single target: the target is resolved (a ref into a throwaway
+discipline for a single variant: its target is resolved (a ref into a throwaway
 worktree, a directory benched where it sits), ``prepare`` runs once, ``bench``
 runs ``samples`` times, and the adapter turns each run's stdout into metrics.
 Worktree cleanup and signal handling belong to
@@ -25,7 +25,7 @@ from gymrat.metric_meta import resolve_metric_meta_from_samples
 from gymrat.metric_stats import compute_metric_stats
 from gymrat.model import ResolvedMetricMeta
 from gymrat.report.types import MeasurementResult, MetricMeasurement
-from gymrat.sampling import RunOptions, TargetSpec, WorktreeInfo, collect_samples, to_context
+from gymrat.sampling import RunOptions, VariantSpec, WorktreeInfo, collect_samples, to_context
 from gymrat.session.records import BaselineRecord
 from gymrat.targets import resolve_target
 from gymrat.utils import own_values
@@ -47,12 +47,12 @@ class _Measurement:
 
 async def _measure_phase(
     run: RunOptions,
-    spec: TargetSpec,
+    spec: VariantSpec,
     repo_dir: str,
     worktrees: list[WorktreeInfo],
     abort: asyncio.Event,
 ) -> _Measurement:
-    """Resolve the target, sample it, and resolve its metric metadata."""
+    """Resolve the variant's target, sample it, and resolve its metric metadata."""
     adapter = get_adapter(run.adapter)
     target = resolve_target(spec.target, repo_dir)
 
@@ -97,19 +97,19 @@ def _build_measurement_result(
     )
 
 
-async def measure(*, run: RunOptions, target: TargetSpec) -> MeasurementResult:
+async def measure(*, run: RunOptions, variant: VariantSpec) -> MeasurementResult:
     """Measure one revision or directory.
 
-    Resolves the target's directory or ref, runs the bench ``samples`` times,
+    Resolves the variant's target, runs the bench ``samples`` times,
     and parses each run with the configured adapter. No verdicts are computed and
     nothing is recorded — that is the caller's job.
 
-    One target, no baseline: nothing is judged, so there is no noise band to set
+    One variant, no baseline: nothing is judged, so there is no noise band to set
     and no verdict to gate on.
 
     Args:
         run: The bench, sampling, adapter, and config-override settings of the run.
-        target: The revision or directory to measure.
+        variant: The revision or directory to measure.
 
     Returns:
         The assembled measurement, ready for a renderer.
@@ -120,21 +120,23 @@ async def measure(*, run: RunOptions, target: TargetSpec) -> MeasurementResult:
             failed, the message carries its diagnostics.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
+        AdapterError: When a bench run's output yields no usable metric or an
+            unacceptable metric name.
     """
     return await run_with_worktrees(
-        partial(_measure_phase, run, target),
+        partial(_measure_phase, run, variant),
         partial(_build_measurement_result, run=run),
     )
 
 
 async def measure_baseline(
-    target: TargetSpec,
+    variant: VariantSpec,
     run_options: RunOptions,
 ) -> tuple[MeasurementResult, BaselineRecord]:
-    """Measure ``target`` once and return the result with a baseline record.
+    """Measure ``variant`` once and return the result with a baseline record.
 
     Args:
-        target: The revision or directory to measure.
+        variant: The revision or directory to measure.
         run_options: Bench command, adapter, sample count, and config overrides.
 
     Returns:
@@ -148,9 +150,11 @@ async def measure_baseline(
             failed, the message carries its diagnostics.
         CommandError: When a prepare or bench command times out or exits
             non-zero, or a bench run's stdout overran the capture cap.
+        AdapterError: When a bench run's output yields no usable metric or an
+            unacceptable metric name.
     """
     start = utils.monotonic_ms()
-    result = await measure(run=run_options, target=target)
+    result = await measure(run=run_options, variant=variant)
     duration_ms = int(utils.monotonic_ms() - start)
 
     record = BaselineRecord(

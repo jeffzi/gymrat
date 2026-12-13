@@ -111,6 +111,7 @@ def test_drop_prefix_errors_when_locations_nest_does_keep_only_the_deepest(
         pytest.param(("metrics", "a.b"), 'metrics."a.b"', id="part-with-a-dot"),
         pytest.param(("metrics", "a b"), 'metrics."a b"', id="part-with-a-space"),
         pytest.param(("metrics", "a\u2028b"), 'metrics."a\\u2028b"', id="line-separator"),
+        pytest.param(("metrics", "a\0b"), 'metrics."a\\u0000b"', id="control-character"),
     ],
 )
 def test_describe_key_when_parts_vary_does_quote_only_parts_misread_bare(

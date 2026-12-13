@@ -39,7 +39,7 @@ class ProgressSnapshot(BaseModel):
 
     Attributes:
         passes_completed: How many passes have finished in the current phase.
-        passes_total: Total passes expected across all targets and rounds.
+        passes_total: Total passes expected across all variants and rounds.
         last_pass_duration_ms: Wall-clock time of the most recently finished
             pass, in milliseconds.
     """
@@ -148,7 +148,7 @@ class SidecarWriter:
             self.root,
             ProgressSnapshot(
                 passes_completed=self.passes_completed,
-                passes_total=event.total_rounds * event.target_count,
+                passes_total=event.total_passes,
                 last_pass_duration_ms=self.last_pass_duration_ms,
             ),
         )

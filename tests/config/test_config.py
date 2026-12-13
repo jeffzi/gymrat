@@ -212,6 +212,18 @@ def test_inspect_config_when_no_file_or_flags_does_settle_defaults(
             ),
             id="file-only-keys",
         ),
+        pytest.param(
+            {
+                "env": {
+                    "node26": {"vars": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
+                    "no-vars": {},
+                }
+            },
+            benchless_config(
+                env={"node26": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}, "no-vars": {}}
+            ),
+            id="env-variables-by-name",
+        ),
     ],
 )
 def test_inspect_config_when_valid_file_provides_values_does_settle_from_it(

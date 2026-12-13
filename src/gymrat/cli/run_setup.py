@@ -41,18 +41,21 @@ def resolve_render_mode() -> Literal["live", "plain"]:
 
 def begin_run(
     flags: SharedFlags,
-    target_count: int,
+    variant_count: int,
     *,
     command: str | None = None,
-    target_labels: list[str] | None = None,
+    variant_labels: list[str] | None = None,
 ) -> ProgressReporter:
     """Build the progress reporter a run prints through, sized per the flags.
 
     Args:
         flags: The command's flags; ``samples`` sizes the progress display.
-        target_count: How many targets the run measures.
-        command: The command name the reporter labels its output with.
-        target_labels: The display label of each target, in run order.
+        variant_count: How many variants the run measures.
+        command: The command name the reporter labels its output with. ``None``
+            shows no header.
+        variant_labels: The display label of each variant, in run order, listed
+            after ``command`` in the live header; unused when ``command`` is
+            ``None``, and ``None`` lists no labels.
 
     Returns:
         A progress reporter writing to a stderr console in the render mode
@@ -61,10 +64,10 @@ def begin_run(
     mode = resolve_render_mode()
     progress_console = console.stderr_console()
     shape = RunShape(
-        target_count=target_count,
+        variant_count=variant_count,
         sample_count=flags.samples,
         command=command,
-        target_labels=tuple(target_labels or ()),
+        variant_labels=tuple(variant_labels or ()),
     )
     return ProgressReporter(mode, progress_console, shape)
 

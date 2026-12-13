@@ -13,7 +13,7 @@ def prepare_milestone(label: str, elapsed_ms: float) -> str:
     """Return the milestone line announcing a finished prepare step.
 
     Args:
-        label: The target whose prepare step finished.
+        label: The variant whose prepare step finished.
         elapsed_ms: How long the prepare step ran, in milliseconds.
 
     Returns:

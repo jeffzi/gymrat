@@ -30,6 +30,7 @@ from gymrat.report.json_doc import (
 from gymrat.report.types import (
     CandidateMetric,
 )
+from gymrat.sampling import Env
 from gymrat.session.records import (
     Confirm,
     PairedSamples,
@@ -122,6 +123,33 @@ def test_render_json_when_candidate_unmeasured_does_null_every_field_but_its_lab
     beta = json.loads(render_json(result))["metrics"]["decode/time"]["candidates"][1]
 
     assert beta == _UNMEASURED_ROW
+
+
+# ---------------------------------------------------------------------------
+# render_json — variants
+# ---------------------------------------------------------------------------
+
+
+def test_render_json_when_variant_names_its_env_and_versions_does_serialize_the_whole_variant():
+    result = create_comparison_result(
+        candidates=[
+            create_candidate(
+                label="tuned",
+                env=Env(name="release", vars={"NODE_ENV": "production"}),
+                versions=["node 26.12.1", "bun 1.3.0"],
+            ),
+        ],
+    )
+
+    doc = json.loads(render_json(result))
+
+    assert doc["candidates"] == [
+        {
+            "label": "tuned",
+            "env": {"name": "release", "vars": {"NODE_ENV": "production"}},
+            "versions": ["node 26.12.1", "bun 1.3.0"],
+        },
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -445,26 +445,60 @@ def test_render_reference_when_field_rendered_does_fill_the_status_column():
 _VERDICT = "IterationMetricVerdict"
 """The nested object an iteration's ``metrics`` map holds as values."""
 
+_REASON = "CommandReason"
+"""The title a command's ``reason`` property publishes its described values under."""
+
 
 @pytest.mark.parametrize(
-    ("field", "type_cell"),
+    ("wire_type", "field", "type_cell"),
     [
-        pytest.param("confirm", "[Confirm](#confirm)", id="object-link"),
+        pytest.param("iteration", "confirm", "[Confirm](#confirm)", id="object-link"),
         pytest.param(
+            "iteration",
             "metrics",
             f"object (values: [{_VERDICT}](#{_VERDICT.lower()}))",
             id="map-of-objects",
         ),
         pytest.param(
-            "outcome", '`"improved"` \\| `"regressed"` \\| `"no-signal"`', id="literal-union"
+            "iteration",
+            "outcome",
+            '`"improved"` \\| `"regressed"` \\| `"no-signal"`',
+            id="literal-union",
+        ),
+        pytest.param(
+            "command", "reason", f"[{_REASON}](#{_REASON.lower()})", id="described-values-link"
         ),
     ],
 )
-def test_render_reference_when_field_rendered_does_fill_the_type_column(field: str, type_cell: str):
+def test_render_reference_when_field_rendered_does_fill_the_type_column(
+    wire_type: str, field: str, type_cell: str
+):
     md = _render_reference_doc()
 
-    rows = _field_rows(_type_section(md, "iteration"))
+    rows = _field_rows(_type_section(md, wire_type))
     assert rows[field][0] == type_cell
+
+
+# ---------------------------------------------------------------------------
+# described values — one lookup row per value
+# ---------------------------------------------------------------------------
+
+
+def test_render_reference_when_field_values_are_described_does_give_each_value_its_own_row():
+    schemas = render_json_schemas()
+    command = schemas[_SESSION_LOG.schema_index]["$defs"]["CommandRecord"]
+    command["properties"]["reason"]["oneOf"] = [
+        {"const": "banana", "description": "The first meaning."},
+        {"const": "cherry", "description": "The second meaning."},
+    ]
+
+    md = render_reference(schemas)
+
+    section = _md_section(md, f"\n#### `{_REASON}`\n", "\n#")
+    assert [line for line in section.split("\n") if line.startswith("| `")] == [
+        '| `"banana"` | The first meaning. |',
+        '| `"cherry"` | The second meaning. |',
+    ]
 
 
 # ---------------------------------------------------------------------------

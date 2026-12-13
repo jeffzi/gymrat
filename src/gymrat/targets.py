@@ -1,7 +1,7 @@
 """Benchmark targets: the two things a run can compare against.
 
 A target names *what* to benchmark. Either the working tree as it stands, or a
-committed ref materialized into its own worktree. The variant class is the
+committed ref materialized into its own worktree. The class is the
 discriminant: ``isinstance`` checks distinguish them, so no separate tag field is
 carried.
 """

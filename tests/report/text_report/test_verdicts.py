@@ -378,7 +378,7 @@ def _verbose_lines(metrics: MetricComparisons) -> list[str]:
     return [
         line
         for line in footer_lines(
-            metrics, verbose=True, command="compare", samples=4, target_count=2
+            metrics, verbose=True, command="compare", samples=4, variant_count=2
         )
         if SHORTAGE_SUGGESTION not in render_plain(line)
     ]
@@ -431,7 +431,7 @@ def test_footer_lines_when_not_verbose_and_only_ties_at_the_floor_does_suggest_n
         "parse/time": permutation_metric(verdict="improved", delta=-10),
     }
 
-    lines = footer_lines(metrics, verbose=False, command="compare", samples=4, target_count=2)
+    lines = footer_lines(metrics, verbose=False, command="compare", samples=4, variant_count=2)
 
     assert list(lines) == []
 
@@ -440,7 +440,7 @@ def test_footer_lines_when_floor_reached_but_fewer_paired_does_give_one_hint_wit
     metrics: MetricComparisons = {"a/time": band_metric(n=PERMUTATION_MIN_N - 1)}
 
     lines = footer_lines(
-        metrics, verbose=False, command="compare", samples=PERMUTATION_MIN_N, target_count=2
+        metrics, verbose=False, command="compare", samples=PERMUTATION_MIN_N, variant_count=2
     )
 
     assert len(lines) == 1
@@ -450,7 +450,7 @@ def test_footer_lines_when_floor_reached_but_fewer_paired_does_give_one_hint_wit
 def test_footer_lines_when_seven_targets_run_too_short_does_suggest_the_smallest_balanced_count():
     metrics: MetricComparisons = {"a/time": band_metric(n=4)}
 
-    lines = footer_lines(metrics, verbose=False, command="compare", samples=4, target_count=7)
+    lines = footer_lines(metrics, verbose=False, command="compare", samples=4, variant_count=7)
 
     assert len(lines) == 1
     assert "--samples 14 " in render_plain(lines[0])

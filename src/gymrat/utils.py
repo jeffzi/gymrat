@@ -213,6 +213,23 @@ def collapse_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+def toml_basic_string(text: str) -> str:
+    """Quote ``text`` as a TOML basic string.
+
+    ``json.dumps`` escapes quotes, backslashes, and C0 control characters, and DEL
+    is escaped on top since TOML forbids it raw. Non-ASCII characters are written
+    as-is: JSON would escape a character outside the Basic Multilingual Plane as a
+    surrogate pair, which TOML rejects.
+
+    Args:
+        text: The text to quote.
+
+    Returns:
+        The quoted string, valid as a TOML value or a quoted TOML key.
+    """
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 UNICODE_LINE_BREAKS = str.maketrans(
     {
         "\N{NEXT LINE}": "\\u0085",
@@ -529,6 +546,36 @@ def stderr_text_of(error: object) -> str:
 # ---------------------------------------------------------------------------
 # Environment
 # ---------------------------------------------------------------------------
+
+
+def platform_env(variables: Mapping[str, str]) -> dict[str, str]:
+    """Spell each variable's name the way the platform tells names apart.
+
+    Windows ignores the case of a name, so there every name is upper-cased, as
+    ``os.environ`` holds it; elsewhere a name is kept as written.
+
+    Args:
+        variables: The values, keyed by variable name.
+
+    Returns:
+        A new mapping. Of two names the platform does not tell apart, the later
+        one's value is kept.
+    """
+    if sys.platform == "win32":
+        return {name.upper(): value for name, value in variables.items()}
+    return dict(variables)
+
+
+def env_with(variables: Mapping[str, str]) -> dict[str, str]:
+    """Lay ``variables`` over the environment this process holds.
+
+    Args:
+        variables: The values to add or replace, keyed by variable name.
+
+    Returns:
+        A new environment, its names spelled as :func:`platform_env` spells them.
+    """
+    return platform_env(os.environ) | platform_env(variables)
 
 
 def otlp_traces_url(endpoint: str | None = None) -> str | None:
@@ -1135,7 +1182,8 @@ def _needs_quoting(part: str) -> bool:
 
     An empty part would vanish into a bare dot; a part carrying a dot, a quote,
     or whitespace would read as a deeper path (or a truncated one) than the
-    writer actually named.
+    writer actually named; a character that does not print, such as NUL or the
+    start of a terminal escape sequence, would not show at all.
 
     Args:
         part: One segment of an error location.
@@ -1143,15 +1191,17 @@ def _needs_quoting(part: str) -> bool:
     Returns:
         Whether the part needs quoting to survive a round-trip.
     """
-    return part == "" or any(char in '."' or char.isspace() for char in part)
+    return part == "" or any(
+        char in '."' or char.isspace() or not char.isprintable() for char in part
+    )
 
 
 def describe_key(loc: tuple[str | int, ...]) -> str:
     """Join an error location into a dotted key path.
 
     Parts that would be misread bare are quoted with :func:`json.dumps`, which
-    also escapes the quotes, backslashes, and line terminators a part may carry
-    so the rendered path stays on one line.
+    also escapes the quotes, backslashes, line terminators and control characters
+    a part may carry, so the rendered path stays on one line and prints as text.
 
     Args:
         loc: The error location parts to join; a list index is written as its

@@ -9,8 +9,10 @@ a change in how rich encodes a style does not read as a regression. An
 improving geomean row is styled here; verdict-cell colors live in
 ``test_verdicts``.
 
-The comparison table's run header override and label truncation, and the
-measurement report's golden output, are pinned here too.
+The comparison table's run header override and label truncation, the versions
+listed under that header, the shared env the header names, the hint for envs
+whose runs name no version, and the measurement report's golden output are
+pinned here too.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
 from gymrat.report.table_cells import METRIC_COLUMN_HEADER
 from gymrat.report.text_report import render_measure_report, render_report
 from gymrat.report.types import CandidateMetric, MetricComparison, ReportOptions
+from gymrat.sampling import Env
 from tests.report._assertions import (
     line_containing,
     line_starting_with,
@@ -351,18 +354,138 @@ def test_render_report_when_header_override_given_does_replace_the_compare_heade
     ]
 
 
+_OVERFLOWING_LABEL = "feature/entity-spawn-fastpath"
+
+
 def test_render_report_when_variant_label_overflows_does_truncate_it():
     result = create_comparison_result(
         baseline_label="main",
-        candidates=[create_candidate(label="feature/entity-spawn-fastpath")],
+        candidates=[create_candidate(label=_OVERFLOWING_LABEL)],
     )
-    shown = truncate_labels(["main", "feature/entity-spawn-fastpath"])[1]
+    shown = truncate_labels(["main", _OVERFLOWING_LABEL])[1]
 
     output = render_report(result)
 
     header = output.split("\n")[0]
     assert shown in header
     assert shown in stripped_cells(line_starting_with(output, METRIC_COLUMN_HEADER))
+
+
+# ---------------------------------------------------------------------------
+# versions
+# ---------------------------------------------------------------------------
+
+
+def test_render_report_when_variants_report_versions_does_list_each_under_the_header():
+    result = create_comparison_result(
+        baseline_versions=["node 26.12.1", "bun 1.3.0"],
+        candidates=[
+            create_candidate(label="silent"),
+            create_candidate(label="newer", versions=["node 26.15.0"]),
+        ],
+    )
+
+    report = render_report(result, ReportOptions(header="run header"))
+
+    assert table_region(report)[:4] == [
+        "run header",
+        "main: node 26.12.1, bun 1.3.0",
+        "newer: node 26.15.0",
+        METRIC_COLUMN_HEADER,
+    ]
+
+
+def test_render_report_when_variant_with_version_has_long_label_does_shorten_it_as_the_table_does():
+    result = create_comparison_result(
+        candidates=[create_candidate(label=_OVERFLOWING_LABEL, versions=["node 26.12.1"])]
+    )
+    shown = truncate_labels(["main", _OVERFLOWING_LABEL])[1]
+
+    report = render_report(result)
+
+    assert report.split("\n")[1] == f"{shown}: node 26.12.1"
+
+
+def test_render_report_when_label_or_version_holds_markup_does_print_it_literally():
+    result = create_comparison_result(
+        baseline_label="a\\[1]", baseline_versions=["[bold]node", "bun\\"]
+    )
+
+    report = render_report(result)
+
+    assert report.split("\n")[1] == "a\\[1]: [bold]node, bun\\"
+
+
+# ---------------------------------------------------------------------------
+# envs
+# ---------------------------------------------------------------------------
+
+
+def test_render_report_when_variants_share_one_env_does_name_it_once_in_the_header():
+    name = "[bold]lts\\[1]"
+    env = Env(name=name, vars={})
+    result = create_comparison_result(
+        baseline_env=env,
+        baseline_versions=["node 26.12.1"],
+        candidates=[create_candidate(label=label, env=env) for label in ("first", "second")],
+    )
+
+    report = render_report(result)
+
+    assert report.split("\n")[0].count(name) == 1
+    assert report.count(name) == 1
+
+
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_end_with_a_hint_about_it():
+    result = create_comparison_result(
+        baseline_env=Env(name="bare", vars={}), candidates=[create_candidate()]
+    )
+    _, body_without_envs = render_report(create_comparison_result()).split("\n", maxsplit=1)
+
+    _, body = render_report(result).split("\n", maxsplit=1)
+
+    hint = body.removeprefix(body_without_envs).strip()
+    assert body.startswith(body_without_envs)
+    assert hint
+    assert "\n" not in hint
+
+
+@pytest.mark.parametrize(
+    ("baseline_versions", "candidate_versions"),
+    [
+        pytest.param(["node 26.12.1"], [], id="only-baseline-names-one"),
+        pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
+    ],
+)
+def test_render_report_when_a_variant_under_differing_envs_names_a_version_does_render_as_without_envs(
+    baseline_versions: list[str], candidate_versions: list[str]
+):
+    def result_for(baseline_env: Env | None, candidate_env: Env | None) -> ComparisonResult:
+        return create_comparison_result(
+            baseline_env=baseline_env,
+            baseline_versions=baseline_versions,
+            candidates=[create_candidate(env=candidate_env, versions=candidate_versions)],
+        )
+
+    without_envs = render_report(result_for(None, None))
+
+    report = render_report(
+        result_for(
+            Env(name="release", vars={"NODE_ENV": "production"}),
+            Env(name="debug", vars={"NODE_ENV": "development"}),
+        )
+    )
+
+    assert report == without_envs
+
+
+def test_render_report_when_no_variant_under_an_env_names_a_version_does_not_print_their_variables():
+    env = Env(name="old", vars={"API_TOKEN": "maple"})
+    result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
+
+    report = render_report(result, ReportOptions(verbose=True))
+
+    assert [text for text in ("API_TOKEN", "maple") if text in report] == []
 
 
 # ---------------------------------------------------------------------------

@@ -25,7 +25,7 @@ from gymrat.git import try_git
 from gymrat.loop.stop_condition import LoopStopError
 from gymrat.report.text_report import format_cleanup_failures
 from gymrat.sampling import (
-    TargetSpec,
+    VariantSpec,
     WorktreeInfo,
     materialize_worktree,
     plan_worktree,
@@ -62,7 +62,7 @@ def test_to_context_when_in_place_target_does_run_in_its_own_dir_without_a_workt
     worktrees: list[WorktreeInfo] = []
 
     result = to_context(
-        TargetSpec(label=None, target="/bench"), InPlaceTarget(dir="/bench"), "/repo", worktrees
+        VariantSpec(label=None, target="/bench"), InPlaceTarget(dir="/bench"), "/repo", worktrees
     )
 
     assert result.dir == "/bench"
@@ -74,7 +74,7 @@ def test_to_context_when_ref_target_does_run_in_its_registered_worktree(repo: st
     worktrees: list[WorktreeInfo] = []
 
     result = to_context(
-        TargetSpec(label=None, target=sha), RefTarget(ref=sha, resolved_sha=sha), repo, worktrees
+        VariantSpec(label=None, target=sha), RefTarget(ref=sha, resolved_sha=sha), repo, worktrees
     )
 
     assert [worktree.dir for worktree in worktrees] == [result.dir]

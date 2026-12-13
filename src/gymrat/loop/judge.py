@@ -20,7 +20,7 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from gymrat import utils
 from gymrat.adapters.registry import get_adapter
@@ -43,7 +43,14 @@ from gymrat.report.loop import (
     LoopPrimary,
     MetricPrimary,
 )
-from gymrat.sampling import RunOptions, TargetContext, TargetSamples, collect_samples
+from gymrat.report.types import MeasuredVariant
+from gymrat.sampling import (
+    RunOptions,
+    VariantContext,
+    VariantRole,
+    VariantSamples,
+    collect_samples,
+)
 from gymrat.session.records import PairedSamples, SessionRecord
 from gymrat.targets import InPlaceTarget
 from gymrat.utils import finite_or_none
@@ -67,8 +74,11 @@ if TYPE_CHECKING:
 EXPERIMENT_INDEX = 0
 """The candidate an iteration measures: the experiment, judged against the baseline."""
 
+BASELINE_LABEL = "baseline"
+"""The label the baseline worktree's variant carries in progress and reports."""
+
 EXPERIMENT_LABEL = "experiment"
-"""The label the experiment worktree's target carries in progress and reports."""
+"""The label the experiment worktree's variant carries in progress and reports."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,8 +103,8 @@ class BenchRunOutputs:
         samples: Both sides' rounds in the form the log stores them.
     """
 
-    baseline: TargetSamples
-    experiment: TargetSamples
+    baseline: VariantSamples
+    experiment: VariantSamples
     verdicts: dict[str, MetricVerdict]
     metric_meta: dict[str, ResolvedMetricMeta]
     samples: PairedSamples
@@ -146,12 +156,12 @@ def build_iteration_comparison(
     )
 
     candidate = CandidateMeasurement(
-        label=run.experiment.ctx.label,
+        variant=_session_variant(run.experiment),
         samples=run.experiment.samples,
         verdicts=run.verdicts,
     )
     measurement = ComparisonMeasurement(
-        baseline_label=run.baseline.ctx.label,
+        baseline=_session_variant(run.baseline),
         baseline_samples=run.baseline.samples,
         candidates=[candidate],
         metric_meta=run.metric_meta,
@@ -163,6 +173,11 @@ def build_iteration_comparison(
         adapter=adapter,
         config_kinds=config_kinds,
     )
+
+
+def _session_variant(measured: VariantSamples) -> MeasuredVariant:
+    """One session worktree as a report variant, which names no env and no versions."""
+    return MeasuredVariant(label=measured.ctx.label, env=None, versions=())
 
 
 async def bench_and_judge(
@@ -233,7 +248,7 @@ async def bench_and_judge(
 
 async def _measure(
     ctx: IterationContext, adapter: Adapter, bench: str
-) -> tuple[TargetSamples, TargetSamples]:
+) -> tuple[VariantSamples, VariantSamples]:
     """Bench both of the session's worktrees, rotating which one runs first each round.
 
     The schedule is the one :func:`gymrat.compare.compare` samples in: round 1
@@ -252,7 +267,7 @@ async def _measure(
             way.
 
     Returns:
-        The baseline and experiment target samples, in that order.
+        The baseline and experiment samples, in that order.
 
     Raises:
         CommandError: When a prepare or bench command times out or exits
@@ -262,9 +277,9 @@ async def _measure(
     """
     worktrees = ctx.session.worktrees
     options = ctx.options
-    contexts: list[TargetContext] = [
-        _worktree_context(worktrees.baseline, "baseline", "old"),
-        _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, "new"),
+    contexts: list[VariantContext] = [
+        _worktree_context(worktrees.baseline, BASELINE_LABEL, role="baseline"),
+        _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, role="candidate"),
     ]
     sampling_options = RunOptions.from_config(
         ctx.config, bench=bench, on_progress=options.on_progress, warn=options.warn
@@ -274,10 +289,10 @@ async def _measure(
     return baseline, experiment
 
 
-def _worktree_context(directory: str, label: str, position: Literal["old", "new"]) -> TargetContext:
+def _worktree_context(directory: str, label: str, role: VariantRole) -> VariantContext:
     """A session worktree, benched where it sits: it is checked out for the whole session."""
-    return TargetContext(
-        target=InPlaceTarget(dir=directory), dir=directory, label=label, position=position
+    return VariantContext(
+        target=InPlaceTarget(dir=directory), dir=directory, label=label, role=role
     )
 
 

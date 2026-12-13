@@ -161,7 +161,7 @@ def _frames_at_first_pass(
             PassStarted(
                 round=1,
                 total_rounds=CONFIG_DEFAULTS.samples,
-                target_count=SIDES_PER_ITERATE,
+                variant_count=SIDES_PER_ITERATE,
                 label="baseline",
                 at_ms=clock(),
             )

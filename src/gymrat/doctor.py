@@ -77,9 +77,9 @@ _WORKFLOW_SECTION_TITLE = "Workflow"
 # section; the renderer detects the skip by it.
 _WORKFLOW_SKIP_CHECK_NAME = "workflow"
 
-# The samples check lists the target counts from 2 up to this one that the
+# The samples check lists the variant counts from 2 up to this one that the
 # sample count balances.
-_MAX_TARGETS_CHECKED = 8
+_MAX_VARIANTS_CHECKED = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,7 +243,7 @@ def build_workflow_section(
     """WARN for each missing workflow piece (skill file, checks, stop, runbook) with a fix hint.
 
     The section also checks the sample count: it FAILS on an odd count, which
-    no run of two or more targets can balance.
+    no run of two or more variants can balance.
 
     Without a settled config the individual checks are meaningless, so the
     section collapses to a single skip placeholder.
@@ -341,22 +341,22 @@ def _join_with_or(items: list[str]) -> str:
 
 
 def _build_samples_check(samples: int) -> Check:
-    """OK naming the target counts ``samples`` balances; FAIL when it balances none of them."""
-    targets = [
-        str(count) for count in range(2, _MAX_TARGETS_CHECKED + 1) if is_balanced(samples, count)
+    """OK naming the variant counts ``samples`` balances; FAIL when it balances none of them."""
+    variants = [
+        str(count) for count in range(2, _MAX_VARIANTS_CHECKED + 1) if is_balanced(samples, count)
     ]
-    if targets:
+    if variants:
         return Check(
             name="samples",
             status="ok",
-            detail=f"samples: {samples} — balances {_join_with_or(targets)} targets",
+            detail=f"samples: {samples} — balances {_join_with_or(variants)} variants",
         )
 
     nearest = [str(count) for count in balanced_counts_around(samples, 2)]
     return Check(
         name="samples",
         status="fail",
-        detail=f"samples: {samples} — balances one target only",
+        detail=f"samples: {samples} — balances one variant only",
         hint=(
             "`iterate` and `compare` refuse an odd count; "
             f"`measure` and `probe` still run — use {_join_with_or(nearest)}"

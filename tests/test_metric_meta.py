@@ -1,6 +1,6 @@
 """Behavioral tests for metric-meta resolution.
 
-The metric name's suffix, then kind, then metric, with the steps the targets'
+The metric name's suffix, then kind, then metric, with the steps the variants'
 runs stated ranked between kind and suffix for resolution, including the warning
 for time readings that look quantized, and the direction of the configured
 primary.
@@ -17,7 +17,7 @@ from gymrat.metric_meta import (
     resolve_metric_meta_from_samples,
 )
 from gymrat.model import GEOMEAN_DIRECTION, Direction, ResolvedMetricMeta
-from gymrat.sampling import TargetContext, TargetSamples
+from gymrat.sampling import VariantContext, VariantSamples
 from gymrat.targets import InPlaceTarget
 from tests._config import resolved_config
 from tests._pipeline import is_quantized_warning
@@ -120,17 +120,17 @@ def test_resolve_metric_meta_when_layers_given_does_layer_entry_over_kind_over_s
 # ---------------------------------------------------------------------------
 
 
-def _targets(
+def _variant_samples(
     sample_sets: list[list[dict[str, float]]], step_sets: list[dict[str, float]] | None = None
-) -> list[TargetSamples]:
+) -> list[VariantSamples]:
     steps = step_sets if step_sets is not None else [{} for _ in sample_sets]
     return [
-        TargetSamples(
-            ctx=TargetContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
+        VariantSamples(
+            ctx=VariantContext(target=InPlaceTarget(dir="/t"), dir="/t", label="t"),
             samples=samples,
-            steps=target_steps,
+            steps=variant_steps,
         )
-        for samples, target_steps in zip(sample_sets, steps, strict=True)
+        for samples, variant_steps in zip(sample_sets, steps, strict=True)
     ]
 
 
@@ -138,7 +138,7 @@ def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_rais
     sample_sets = [[{}, {}], [{}, {}]]
 
     with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(_targets(sample_sets), None, None)
+        resolve_metric_meta_from_samples(_variant_samples(sample_sets), None, None)
 
 
 _RESPONSE_TIME = f"response{TIME_SUFFIX}"
@@ -180,7 +180,7 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
     expected: dict[str, ResolvedMetricMeta],
 ):
     result = resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         config_metrics,
         config_kinds,
     )
@@ -201,7 +201,7 @@ def test_resolve_metric_meta_from_samples_when_several_names_reported_does_resol
             None,
             [{_HEAP_METRIC: 512.0}, {_HEAP_METRIC: 64.0}, {}],
             512.0,
-            id="largest-step-across-targets",
+            id="largest-step-across-variants",
         ),
     ],
 )
@@ -212,7 +212,9 @@ def test_resolve_metric_meta_from_samples_when_steps_stated_does_rank_them_betwe
 ):
     sample_sets = [[{_HEAP_METRIC: 1.0}] for _ in step_sets]
 
-    result = resolve_metric_meta_from_samples(_targets(sample_sets, step_sets), None, config_kinds)
+    result = resolve_metric_meta_from_samples(
+        _variant_samples(sample_sets, step_sets), None, config_kinds
+    )
 
     assert result[_HEAP_METRIC].resolution == expected
 
@@ -268,7 +270,7 @@ def test_resolve_metric_meta_from_samples_when_time_readings_look_quantized_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         None,
         None,
         warn=warnings.append,
@@ -292,7 +294,7 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         config_metrics,
         None,
         warn=warnings.append,
@@ -304,7 +306,7 @@ def test_resolve_metric_meta_from_samples_when_metric_exempt_from_the_check_does
 @pytest.mark.parametrize(
     "sample_sets",
     [
-        pytest.param(_readings([333.0, 375.0], [333.0, 375.0]), id="no-target-repeats"),
+        pytest.param(_readings([333.0, 375.0], [333.0, 375.0]), id="no-variant-repeats"),
         pytest.param(_readings([1000.0, 1000.0], [1000.0, 1005.0]), id="gap-at-half-a-percent"),
         pytest.param(
             _readings([-1000.0, -1000.0], [-1000.0, -1005.0]),
@@ -326,7 +328,7 @@ def test_resolve_metric_meta_from_samples_when_readings_not_quantized_does_not_w
     warnings: list[str] = []
 
     resolve_metric_meta_from_samples(
-        _targets(sample_sets),
+        _variant_samples(sample_sets),
         None,
         None,
         warn=warnings.append,

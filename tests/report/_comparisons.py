@@ -10,6 +10,7 @@ from gymrat.report.types import (
     CandidateComparison,
     CandidateMetric,
     ComparisonResult,
+    MeasuredVariant,
     MetricComparison,
     MetricComparisons,
 )
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
         GeomeanResult,
         MetricUnit,
     )
+    from gymrat.sampling import Env
     from gymrat.worktree_sweep import CleanupResult
 
 
@@ -109,6 +111,8 @@ def create_candidate(
     *,
     label: str = "perf/faster-decode",
     kinds: Sequence[KindAggregate] | None = None,
+    env: Env | None = None,
+    versions: Sequence[str] = (),
 ) -> CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
@@ -118,12 +122,14 @@ def create_candidate(
             run every other default here describes: one ``other`` kind, no
             groups, whose section and gated geomeans share the same default
             aggregate.
+        env: The env the candidate ran under, or ``None`` without one.
+        versions: The versions the candidate's runs named.
 
     Returns:
         The candidate comparison.
     """
     return CandidateComparison(
-        label=label,
+        variant=MeasuredVariant(label=label, env=env, versions=tuple(versions)),
         kinds=tuple(kinds) if kinds is not None else (other_kind(-5.8, 10),),
     )
 
@@ -137,6 +143,8 @@ def create_comparison_result(
     metrics: MetricComparisons | None = None,
     config_kinds: dict[str, KindEntry] | None = None,
     cleanup: CleanupResult = CLEAN_RESULT,
+    baseline_env: Env | None = None,
+    baseline_versions: Sequence[str] = (),
 ) -> ComparisonResult:
     """A comparison result, clean and without metrics unless overridden.
 
@@ -149,12 +157,16 @@ def create_comparison_result(
         metrics: The compared metrics keyed by name; ``None`` means none.
         config_kinds: The config's ``kinds`` section, when it has one.
         cleanup: What the worktree cleanup removed and left behind.
+        baseline_env: The env the baseline ran under, or ``None`` without one.
+        baseline_versions: The versions the baseline's runs named.
 
     Returns:
         The comparison result.
     """
     return ComparisonResult(
-        baseline_label=baseline_label,
+        baseline=MeasuredVariant(
+            label=baseline_label, env=baseline_env, versions=tuple(baseline_versions)
+        ),
         candidates=tuple(candidates) if candidates is not None else (create_candidate(),),
         samples=samples,
         adapter=adapter,

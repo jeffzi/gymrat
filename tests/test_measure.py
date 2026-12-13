@@ -13,26 +13,19 @@ from typing import TYPE_CHECKING
 
 from gymrat.loop.baseline import measure
 from gymrat.metric_stats import compute_metric_stats
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import VariantSpec
 from tests._git import EMIT_ONE_BENCH, write_committed_bench
 from tests._pipeline import (
     install_pipeline,
     run_options,
+    script_run_options,
 )
 from tests._platform import needs_posix_shell
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
     from pathlib import Path
 
     import pytest
-
-    from gymrat.report.types import MeasurementResult
-    from gymrat.sampling import RunOptions
-
-
-def _measure_main(run: RunOptions) -> Awaitable[MeasurementResult]:
-    return measure(run=run, target=TargetSpec(label=None, target="main"))
 
 
 async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metric_over_its_own_readings(
@@ -44,7 +37,10 @@ async def test_measure_when_a_metric_misses_some_rounds_does_summarize_each_metr
         {"main": [{"x": 10.0, "y": 4.0}, {"x": 20.0}, {"x": 30.0, "y": 6.0}]},
     )
 
-    result = await _measure_main(run_options(samples=3))
+    result = await measure(
+        run=run_options(samples=3),
+        variant=VariantSpec(label=None, target="main"),
+    )
 
     assert result.metrics["x"].spread == compute_metric_stats("x", [10.0, 20.0, 30.0]).spread
     assert result.metrics["y"].median == 5.0
@@ -62,8 +58,8 @@ async def test_measure_when_ref_target_does_bench_in_a_disposable_worktree(
     write_committed_bench(repo, EMIT_ONE_BENCH)
 
     result = await measure(
-        run=run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0),
-        target=TargetSpec(label=None, target="HEAD"),
+        run=script_run_options(samples=2),
+        variant=VariantSpec(label=None, target="HEAD"),
     )
 
     assert result.metrics["x"].median == 1.0

@@ -96,7 +96,7 @@ def test_read_progress_when_sidecar_cannot_be_stat_does_return_none(unsearchable
 
 
 _FIRST_PASS = PassStarted(
-    round=1, total_rounds=5, target_count=2, label="baseline", at_ms=100.0, phase="measure"
+    round=1, total_rounds=5, variant_count=2, label="baseline", at_ms=100.0, phase="measure"
 )
 
 
@@ -110,23 +110,33 @@ def test_sidecar_writer_when_pass_started_does_total_rounds_times_targets(root: 
     assert snapshot.passes_total == 10
 
 
-def _start_and_finish_one_pass(writer: SidecarWriter) -> None:
+def _start_and_finish_pass(
+    writer: SidecarWriter,
+    *,
+    round_number: int,
+    total_rounds: int,
+    variant_count: int,
+    started_ms: float,
+    finished_ms: float,
+) -> None:
     writer(
         PassStarted(
-            round=1,
-            total_rounds=3,
-            target_count=2,
+            round=round_number,
+            total_rounds=total_rounds,
+            variant_count=variant_count,
             label="experiment",
-            at_ms=100.0,
+            at_ms=started_ms,
+            phase="measure",
         )
     )
     writer(
         PassFinished(
-            round=1,
-            total_rounds=3,
-            target_count=2,
+            round=round_number,
+            total_rounds=total_rounds,
+            variant_count=variant_count,
             label="experiment",
-            at_ms=350.0,
+            at_ms=finished_ms,
+            phase="measure",
         )
     )
 
@@ -134,7 +144,14 @@ def _start_and_finish_one_pass(writer: SidecarWriter) -> None:
 def test_sidecar_writer_when_pass_finished_does_count_it_with_its_duration(root: str):
     writer = SidecarWriter(root)
 
-    _start_and_finish_one_pass(writer)
+    _start_and_finish_pass(
+        writer,
+        round_number=1,
+        total_rounds=3,
+        variant_count=2,
+        started_ms=100.0,
+        finished_ms=350.0,
+    )
 
     snapshot = read_progress(root)
     assert snapshot is not None
@@ -153,31 +170,27 @@ def test_sidecar_writer_when_confirm_follows_measure_does_reset_passes_completed
     root: str,
 ):
     writer = SidecarWriter(root)
-    # Complete all measure passes: 2 rounds * 1 target = 2 total
-    writer(
-        PassStarted(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=100.0, phase="measure"
-        )
+    # Complete all measure passes: 2 rounds * 1 variant = 2 total
+    _start_and_finish_pass(
+        writer,
+        round_number=1,
+        total_rounds=2,
+        variant_count=1,
+        started_ms=100.0,
+        finished_ms=150.0,
     )
-    writer(
-        PassFinished(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=150.0, phase="measure"
-        )
-    )
-    writer(
-        PassStarted(
-            round=2, total_rounds=2, target_count=1, label="x", at_ms=200.0, phase="measure"
-        )
-    )
-    writer(
-        PassFinished(
-            round=2, total_rounds=2, target_count=1, label="x", at_ms=250.0, phase="measure"
-        )
+    _start_and_finish_pass(
+        writer,
+        round_number=2,
+        total_rounds=2,
+        variant_count=1,
+        started_ms=200.0,
+        finished_ms=250.0,
     )
 
     writer(
         PassStarted(
-            round=1, total_rounds=2, target_count=1, label="x", at_ms=300.0, phase="confirm"
+            round=1, total_rounds=2, variant_count=1, label="x", at_ms=300.0, phase="confirm"
         )
     )
 

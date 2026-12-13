@@ -1,10 +1,11 @@
 """The human-readable text reports: the compare report and the measure report.
 
-A compare report is the run header, the comparison table, a one-line verdict
-summary per candidate, a highlights block, the ``--fail-on`` gate trips, the
-verbose method footer, and the worktree-cleanup footer. A measure report is the
-run header, the measurement table, and the worktree-cleanup footer — it carries
-no verdict machinery, since a single run has nothing to compare against.
+A compare report is the run header, the versions each variant reported, the
+comparison table, a one-line verdict summary per candidate, a highlights block,
+the ``--fail-on`` gate trips, the footer of method lines and hints, and the
+worktree-cleanup footer. A measure report is the run header, the measurement
+table, and the worktree-cleanup footer — it carries no verdict machinery, since
+a single run has nothing to compare against.
 
 The comparison tables come from :mod:`gymrat.report.single_table` and
 :mod:`gymrat.report.comparison_table`. The measurement table, the selection of
@@ -132,13 +133,17 @@ def with_display_labels(result: ComparisonResult) -> ComparisonResult:
     Returns:
         A copy with shortened variant labels.
     """
-    labels = truncate_labels([result.baseline_label, *(c.label for c in result.candidates)])
+    labels = truncate_labels([variant.label for variant in result.variants])
+    baseline, *candidate_variants = (
+        replace(variant, label=label)
+        for variant, label in zip(result.variants, labels, strict=True)
+    )
     return replace(
         result,
-        baseline_label=labels[0],
+        baseline=baseline,
         candidates=tuple(
-            replace(candidate, label=labels[index + 1])
-            for index, candidate in enumerate(result.candidates)
+            replace(candidate, variant=variant)
+            for candidate, variant in zip(result.candidates, candidate_variants, strict=True)
         ),
     )
 
@@ -148,17 +153,35 @@ def paired_samples(samples: int) -> str:
     return pluralize(samples, "paired sample")
 
 
+def _shared_env_part(display: ComparisonResult) -> list[str]:
+    """The header part naming the env every variant ran under, empty when they share none."""
+    names = {None if variant.env is None else variant.env.name for variant in display.variants}
+    shared = names.pop() if len(names) == 1 else None
+    return [] if shared is None else [f"env: {escape_literal(shared, before_tag=False)}"]
+
+
 def _compare_header(display: ComparisonResult) -> str:
-    """The compare report's run header as markup: the baseline's role, the variants, the run."""
+    """The compare report's run header as markup: the variants, the run, the env they share."""
     candidate_names = ", ".join(
-        markup(candidate.label, VARIANT_NAME_STYLE) for candidate in display.candidates
+        markup(candidate.variant.label, VARIANT_NAME_STYLE) for candidate in display.candidates
     )
     return run_header(
         "compare",
-        f"baseline {markup(display.baseline_label, VARIANT_NAME_STYLE)} ↔ {candidate_names}",
+        f"baseline {markup(display.baseline.label, VARIANT_NAME_STYLE)} ↔ {candidate_names}",
         paired_samples(display.samples),
         display.adapter,
+        _shared_env_part(display),
     )
+
+
+def _version_lines(display: ComparisonResult) -> list[str]:
+    """One markup line per variant that reported a version, the baseline first."""
+    return [
+        f"{markup(variant.label, VARIANT_NAME_STYLE)}: "
+        f"{escape_literal(', '.join(variant.versions), before_tag=False)}"
+        for variant in display.variants
+        if variant.versions
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -173,9 +196,9 @@ def _render_summary(metrics: MetricComparisons, candidate_index: int) -> str:
 
 def _render_summaries(result: ComparisonResult) -> list[str]:
     """One markup summary line per candidate, each behind that candidate's bold label."""
-    label_width = max(cell_len(candidate.label) for candidate in result.candidates)
+    label_width = max(cell_len(candidate.variant.label) for candidate in result.candidates)
     return [
-        f"{markup(set_cell_size(candidate.label, label_width), 'bold')}  "
+        f"{markup(set_cell_size(candidate.variant.label, label_width), 'bold')}  "
         f"{_render_summary(result.metrics, index)}"
         for index, candidate in enumerate(result.candidates)
     ]
@@ -485,7 +508,7 @@ def _render_highlights(
                     *_gate_trip_lines(candidate, conditions),
                 ),
                 unstable=block.unstable,
-                label=candidate.label if multi else None,
+                label=candidate.variant.label if multi else None,
             )
         )
     return _highlight_section(blocks)
@@ -498,6 +521,10 @@ def _render_highlights(
 
 _DROPPED_ROUNDS_HINT = (
     "some rounds were dropped — not all samples produced paired measurements for every metric"
+)
+
+_NO_VERSION_HINT = (
+    "the bench output names no version, so gymrat cannot tell whether the env took effect"
 )
 
 _BAND_METHOD = f"noise band {PLUS_MINUS}(half-range × K)"
@@ -593,13 +620,13 @@ def _method_lines(data: _FooterData) -> list[str]:
 
 
 def _shortage_hint(
-    shortage: Sequence[int], samples: int, command: str, target_count: int
+    shortage: Sequence[int], samples: int, command: str, variant_count: int
 ) -> str | None:
     """The hint for metrics that fell to the band because their paired count was short.
 
     When the run's own sample count is below the floor, more samples are the
     fix, and the count suggested is the smallest at or above the floor that
-    balances the run's targets, so the re-run is not refused. When it had
+    balances the run's variants, so the re-run is not refused. When it had
     enough samples but rounds were dropped during pairing, suggesting more
     samples is misleading.
 
@@ -612,7 +639,7 @@ def _shortage_hint(
             for lack of pairs.
         samples: The run's own sample count.
         command: The subcommand name to embed in the suggested re-run.
-        target_count: How many targets the run compared, baseline included.
+        variant_count: How many variants the run compared, baseline included.
 
     Returns:
         The samples hint, the dropped-rounds hint, or ``None`` when the
@@ -622,7 +649,7 @@ def _shortage_hint(
         return None
     if samples >= PERMUTATION_MIN_N:
         return _DROPPED_ROUNDS_HINT
-    cycle = balancing_cycle(target_count)
+    cycle = balancing_cycle(variant_count)
     suggested = cycle * math.ceil(PERMUTATION_MIN_N / cycle)
     return f"re-run with `gymrat {command} --samples {suggested}` or more for statistical verdicts"
 
@@ -633,7 +660,7 @@ def footer_lines(
     verbose: bool,
     command: str,
     samples: int,
-    target_count: int,
+    variant_count: int,
 ) -> list[str]:
     """The footer: how each verdict was decided when verbose, and the samples hint.
 
@@ -644,18 +671,27 @@ def footer_lines(
             a re-run names the whole invocation.
         samples: The run's sample count, to distinguish shortage from dropped
             rounds.
-        target_count: How many targets the run compared, baseline included, so
+        variant_count: How many variants the run compared, baseline included, so
             a suggested sample count balances them.
 
     Returns:
         The footer lines, method lines (when verbose) first, then the hint.
     """
     data = _collect_footer_data(metrics)
-    hint = _shortage_hint(data.shortage, samples, command, target_count)
+    hint = _shortage_hint(data.shortage, samples, command, variant_count)
     lines = _method_lines(data) if verbose else []
     if hint is not None:
         lines.append(format_hint(hint))
     return lines
+
+
+def _env_hints(result: ComparisonResult) -> list[str]:
+    """The hint that nothing shows the envs took effect, when no variant named a version."""
+    if all(variant.env is None for variant in result.variants):
+        return []
+    if any(variant.versions for variant in result.variants):
+        return []
+    return [format_hint(_NO_VERSION_HINT)]
 
 
 def format_cleanup_failures(
@@ -751,10 +787,12 @@ def render_measure_table(
 def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REPORT_OPTIONS) -> str:
     """Render a full comparison report.
 
-    The report is the run header, the comparison table (single- or
-    multi-candidate), a one-line verdict summary per candidate, the highlights
-    block with any ``--fail-on`` gate trips, and — when non-empty — the verbose
-    method footer and the worktree-cleanup footer.
+    The report is the run header, one line per variant that reported a version, the
+    comparison table (single- or multi-candidate), a one-line verdict summary per
+    candidate, the highlights block with any ``--fail-on`` gate trips, and — when
+    non-empty — the footer of method lines and hints and the worktree-cleanup
+    footer. The run header names an env that every variant ran under. An env's
+    variables are never printed: they can hold secrets.
 
     Args:
         result: The comparison to draw.
@@ -774,6 +812,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
         lines = [options.header]
     else:
         lines = [render_lines(_compare_header(display), color=color)]
+    lines.extend(render_line_list(*_version_lines(display), color=color))
 
     if len(display.candidates) > 1:
         lines.extend(render_comparison_table(display, color=color))
@@ -795,8 +834,9 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
             verbose=options.verbose,
             command=options.command,
             samples=display.samples,
-            target_count=len(display.candidates) + 1,
+            variant_count=len(display.variants),
         ),
+        *_env_hints(display),
         *_render_worktree_footer(display),
     ]
     if footer:

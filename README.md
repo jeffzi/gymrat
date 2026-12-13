@@ -34,8 +34,8 @@ run with wall-clock and spend caps.
 gymrat compare main perf/faster-decode --bench "npm run bench"
 ```
 
-gymrat checks out each revision into a temporary worktree, runs the bench command 12 times per
-side, and prints a verdict per metric plus a geometric-mean (geomean) summary:
+gymrat checks out each revision into a temporary worktree, runs the bench command 12 times in
+each, and prints a verdict per metric plus a geometric-mean (geomean) summary:
 
 ```text
 gymrat compare · baseline main ↔ perf/faster-decode · 12 paired samples · adapter: metric-lines
@@ -61,7 +61,8 @@ gymrat serves two audiences with the same statistical engine:
 
 - **One-shot comparisons** — `gymrat compare` and `gymrat measure` answer a point-in-time question
   ("is this branch faster?") and clean up after themselves. Use these in CI gates, code reviews, or
-  any time you have specific revisions to judge.
+  any time you have specific revisions to judge. `compare` can also judge the same target under
+  several sets of environment variables, such as two Node.js versions: see [Envs](#envs).
 
 - **Iterative optimization** — `gymrat start` through `gymrat finalize` manage a session with a
   pinned baseline and an experiment worktree, so you can iterate on performance work with
@@ -116,7 +117,8 @@ gymrat parses your bench command's stdout through an adapter:
   from the report's `time.resolution`, the timer's resolution per call, so a repset time metric
   needs no declared [`resolution`](#configuration). gymrat skips each result that failed, and warns
   about it. Metric names leave out the runtime's version, so gymrat refuses a report that holds two
-  versions of one runtime for the same case. Run one version per bench command.
+  versions of one runtime for the same case. Run one version per bench command, and compare two
+  versions with [envs](#envs).
 
   In a bench file that holds contests, a contender's `#time` metric is the median of its
   repetitions' medians, and its `#memory` metric comes from its first repetition. Each repetition
@@ -130,25 +132,28 @@ than parse output it cut short. Keep logging out of the code you measure.
 
 ## Commands
 
-| Command                                     | What it does                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------- |
-| `gymrat init`                               | Scaffold a `gymrat.toml`, an agent skill file, and a runbook               |
-| `gymrat compare <baseline> <cand>…`         | Judge one or more candidates against a baseline                            |
-| `gymrat measure [target]`                   | Measure a single revision or directory on its own                          |
-| `gymrat doctor`                             | Check the project setup and report problems                                |
-| `gymrat start [--baseline <ref>]`           | Pin the baseline and open a session                                        |
-| `gymrat probe [names…]`                     | Spot-check the experiment worktree against the recorded baseline           |
-| `gymrat iterate`                            | Measure the experiment worktree against the baseline                       |
-| `gymrat keep [-m "<message>"]`              | Commit an improved iteration whose checks pass                             |
-| `gymrat discard`                            | Revert the experiment worktree to the last kept commit (baseline if none)  |
-| `gymrat status`                             | Print the session history                                                  |
-| `gymrat sync`                               | Copy uncommitted main-tree edits into the experiment worktree              |
-| `gymrat stop -m "<report>"`                 | Record a closing report in the session log (the session stays open)        |
-| `gymrat finalize`                           | Squash the kept iterations into one commit and close the session           |
-| `gymrat supervise [prompt] --max-minutes N` | Run the optimization loop under an AI agent with wall-clock and spend caps |
-| `gymrat export [session-log]`               | Replay a session log's spans to an OpenTelemetry collector                 |
+| Command                                              | What it does                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `gymrat init`                                        | Scaffold a `gymrat.toml`, an agent skill file, and a runbook                               |
+| `gymrat compare <baseline> <cand>… [--env <name>]`   | Judge one or more candidates against a baseline, all under one [env](#envs) if you name it |
+| `gymrat compare [target] --env <name> --env <name>…` | Judge the same target under two or more [envs](#envs)                                      |
+| `gymrat measure [target]`                            | Measure a single revision or directory on its own                                          |
+| `gymrat doctor`                                      | Check the project setup and report problems                                                |
+| `gymrat start [--baseline <ref>]`                    | Pin the baseline and open a session                                                        |
+| `gymrat probe [names…]`                              | Spot-check the experiment worktree against the recorded baseline                           |
+| `gymrat iterate`                                     | Measure the experiment worktree against the baseline                                       |
+| `gymrat keep [-m "<message>"]`                       | Commit an improved iteration whose checks pass                                             |
+| `gymrat discard`                                     | Revert the experiment worktree to the last kept commit (baseline if none)                  |
+| `gymrat status`                                      | Print the session history                                                                  |
+| `gymrat sync`                                        | Copy uncommitted main-tree edits into the experiment worktree                              |
+| `gymrat stop -m "<report>"`                          | Record a closing report in the session log (the session stays open)                        |
+| `gymrat finalize`                                    | Squash the kept iterations into one commit and close the session                           |
+| `gymrat supervise [prompt] --max-minutes N`          | Run the optimization loop under an AI agent with wall-clock and spend caps                 |
+| `gymrat export [session-log]`                        | Replay a session log's spans to an OpenTelemetry collector                                 |
 
-Targets are git refs or directories, optionally labeled: `gymrat compare old=main new=perf/simd`.
+A target is what you judge: a git ref or a directory. Label one to rename its column, as in
+`gymrat compare old=main new=perf/simd`. A variant is a target plus its [env](#envs), if it has
+one.
 Every command takes `-h` for its full options.
 
 ## Exit codes
@@ -171,9 +176,9 @@ keys:
 
 ```toml
 bench = "npm run bench" # required: the command whose stdout carries metrics
-prepare = "npm ci && npm run build" # run once per revision before sampling
+prepare = "npm ci && npm run build" # run once per variant before sampling
 adapter = "metric-lines" # or "mitata", "repset", "tinybench"
-samples = 12 # paired samples per target; see How verdicts work for valid counts
+samples = 12 # paired samples per variant; see How verdicts work for valid counts
 timeout_seconds = 1800 # default; per bench invocation; flag --timeout, variable GYMRAT_TIMEOUT
 filter = "npm run bench -- --filter {names}" # scopes confirmation reruns and `gymrat probe`
 primary = "geomean" # default; or a metric name
@@ -232,6 +237,66 @@ Precedence: command-line flag > `GYMRAT_*` environment variable (`GYMRAT_BENCH`,
 `gymrat probe` is the one exception. Its sample count comes from `--samples` or its own 6-sample
 default; it ignores `GYMRAT_SAMPLES` and the configured `samples`. A probe is a spot check, so a
 session tuned for 12-sample measurements should not make every spot check cost a full measurement.
+
+### Envs
+
+An env is a named set of environment variables. Declare each one as an `[env.<name>]` table, with the
+variables under `vars`:
+
+```toml
+bench = "mise exec node@$NODE_VERSION -- node bench.js"
+
+[env.node-old]
+vars = { NODE_VERSION = "26.12.1" }
+
+[env.node-new]
+vars = { NODE_VERSION = "26.15.0" }
+```
+
+Repeat `--env` to compare several envs on the same target. The first env is the baseline, and each
+column of the report carries its env's name. The target is the current directory, or the ref or
+directory you name:
+
+```console
+gymrat compare main --env node-old --env node-new
+```
+
+Pass one `--env` to compare several targets under the same env. The first target is the baseline,
+and the report's header names the env:
+
+```console
+gymrat compare main my-branch --env node-new
+```
+
+In both forms, gymrat compares variants: each target plus its env.
+
+- The bench command must read the variables. An env only sets them, on top of the environment
+  gymrat inherits.
+- An env's name cannot be blank or hold `=` or a line break.
+- Values are literal. gymrat expands no `$NAME` inside them, so an env cannot prepend to `PATH`.
+- `prepare` runs with the env's variables.
+- The sample count must balance the number of variants, as
+  [How verdicts work](#how-verdicts-work) explains.
+
+gymrat refuses these comparisons before it runs any command:
+
+- Several targets with several envs. Run the comparison once per env instead.
+- One target with one env, which leaves nothing to compare.
+- Several envs on a target written as `label=target`, because each env's name is already the label.
+- An env that `gymrat.toml` does not define.
+- The same env named twice, or two envs that would run with equal environments.
+- Several envs on a directory when `prepare` is set, because one env's setup could overwrite
+  another's. Name a ref instead, such as `HEAD`, and gymrat gives each env its own worktree. `HEAD`
+  leaves out your uncommitted edits.
+
+The report lists the versions each variant ran on, such as `node 26.12.1`, when the adapter reports
+them. Only `repset` does. With any other adapter, gymrat cannot tell whether an env took effect. If
+the bench command ignores the variables, several envs run the same setup, and their metrics land
+within noise as if the envs performed the same.
+
+`--format json` includes each env's variables, so do not put a secret in one.
+
+### Supervise settings
 
 The optional `[supervise]` table pins settings for `gymrat supervise` runs:
 
@@ -437,12 +502,17 @@ gymrat export --endpoint http://localhost:4318              # override the colle
 ## How verdicts work
 
 Each candidate is sampled in rounds with its baseline: every round runs each side once, so machine
-drift hits both sides equally. The run order changes from round to round so each target runs in
-every position, and after every other target, equally often. The sample count must be a multiple of
-the order's cycle: any count for a single target, an even count for two targets, a multiple of `N`
-for an even number `N` of targets, and a multiple of `2N` for an odd number `N` of three or more.
-The default of 12 balances 1, 2, 3, 4, 6 and 12 targets. gymrat refuses any other count before a
-bench or hook runs, and names the nearest valid counts. `gymrat doctor` lists the target counts
+drift hits both sides equally. The run order changes from round to round. Each variant runs in every
+position, and after every other variant, equally often. A variant is a target plus its
+[env](#envs), if it has one. The sample count must be a multiple of the order's cycle:
+
+- One variant: any count.
+- Two variants: an even count.
+- An even number `N` of variants: a multiple of `N`.
+- An odd number `N` of three or more: a multiple of `2N`.
+
+The default of 12 balances 1, 2, 3, 4, 6 and 12 variants. gymrat refuses any other count before a
+bench or hook runs, and names the nearest valid counts. `gymrat doctor` lists the variant counts
 from 2 through 8 the configured `samples` balances.
 
 A metric's verdict comes from a sign-flip permutation test on the signed-rank sum of the paired

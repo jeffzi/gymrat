@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         CandidateComparison,
         CandidateMetric,
         ComparisonResult,
+        MeasuredVariant,
         MeasurementResult,
         MetricComparison,
         MetricMeasurement,
@@ -79,8 +80,8 @@ def render_json(result: ComparisonResult, *, budget: BudgetSummary | None = None
         The document as a two-space-indented JSON string.
     """
     document: dict[str, object] = {
-        "baseline": result.baseline_label,
-        "candidates": [candidate.label for candidate in result.candidates],
+        "baseline": _serialize_variant(result.baseline),
+        "candidates": [_serialize_variant(candidate.variant) for candidate in result.candidates],
         "samples": result.samples,
         "adapter": result.adapter,
         "metrics": {
@@ -140,6 +141,16 @@ def render_probe_json(result: ProbeResult, *, budget: BudgetSummary | None = Non
     return render_document(document, budget)
 
 
+def _serialize_variant(variant: MeasuredVariant) -> dict[str, object]:
+    """One variant; a null ``env`` marks one that ran under none."""
+    env = variant.env
+    return {
+        "label": variant.label,
+        "env": None if env is None else {"name": env.name, "vars": dict(env.vars)},
+        "versions": list(variant.versions),
+    }
+
+
 def _serialize_probe_metric(metric: ProbeMetric) -> dict[str, object]:
     """One probed metric: what it measured, what the baseline holds, and the gap."""
     return {
@@ -157,8 +168,8 @@ def _serialize_metric(
 ) -> dict[str, object]:
     """One metric's meta, baseline, and positional per-candidate rows."""
     rows = [
-        _candidate_row(candidate.label, side)
-        for candidate, side in zip(candidates, metric.candidates, strict=True)
+        _candidate_row(candidate.variant.label, measured)
+        for candidate, measured in zip(candidates, metric.candidates, strict=True)
     ]
     return {
         "unit": metric.meta.unit,
@@ -229,7 +240,7 @@ def _serialize_per_candidate(result: ComparisonResult) -> list[dict[str, object]
     """Per-candidate kind aggregates and verdict tallies, in candidate order."""
     return [
         {
-            "label": candidate.label,
+            "label": candidate.variant.label,
             "kinds": [_serialize_kind(kind) for kind in candidate.kinds],
             "verdict_counts": asdict(count_verdicts(result.metrics, index)),
         }

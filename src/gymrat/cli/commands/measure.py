@@ -36,7 +36,7 @@ from gymrat.loop.baseline import measure_baseline
 from gymrat.report.json_doc import render_measure_json
 from gymrat.report.text_report import render_measure_report
 from gymrat.report.types import DEFAULT_REPORT_OPTIONS, MeasurementResult
-from gymrat.sampling import RunOptions, TargetSpec
+from gymrat.sampling import RunOptions, VariantSpec
 from gymrat.session.paths import repo_root
 from gymrat.session.store import RequiredSession, append_record, require_open_session
 from gymrat.utils import write_and_flush
@@ -63,11 +63,11 @@ class MeasureFlags(SharedFlags):
 
 async def _measure_body(
     flags: MeasureFlags,
-    resolved_target: TargetSpec,
+    variant: VariantSpec,
 ) -> tuple[MeasurementResult, RequiredSession | None]:
     # The open session ``--record`` wrote the baseline into is carried out of
     # the lock so the post-report note can name the session by id.
-    progress = begin_run(flags, 1, target_labels=[resolved_target.display_label])
+    progress = begin_run(flags, 1, variant_labels=[variant.display_label])
     try:
         config_resolved = resolve_config(flags)
         # Session check before bench: failing after a long run would lose samples.
@@ -77,7 +77,7 @@ async def _measure_body(
         run_opts = RunOptions.from_config(
             config_resolved, on_progress=progress.report, warn=progress.warn
         )
-        result, record = await measure_baseline(resolved_target, run_opts)
+        result, record = await measure_baseline(variant, run_opts)
     finally:
         progress.stop()
 
@@ -103,8 +103,10 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
 ) -> None:
     """Measure one revision or directory on its own, with nothing to compare it to."""
     apply_command_flags(debug=debug, color=color)
-    resolved_target = (
-        TargetSpec(label=None, target=".") if target is None else parse_positional(target, "TARGET")
+    variant = (
+        VariantSpec(label=None, target=".")
+        if target is None
+        else parse_positional(target, "TARGET")
     )
     flags = MeasureFlags(
         bench=bench,
@@ -121,10 +123,8 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         warn_duration_over_budget(halve=True)
         result, recording = await with_repo_lock(
             "measure",
-            lambda _trace: _measure_body(flags, resolved_target),
-            args=config_trace_args(
-                flags, target=resolved_target.display_label, record=record or None
-            ),
+            lambda _trace: _measure_body(flags, variant),
+            args=config_trace_args(flags, target=variant.display_label, record=record or None),
         )
         emit_report(
             result,

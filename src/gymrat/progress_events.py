@@ -15,7 +15,7 @@ from gymrat.session.schema import HookStage
 
 @dataclass(frozen=True, slots=True)
 class PrepareStarted:
-    """Emitted before a prepare command runs for a target."""
+    """Emitted before a prepare command runs for a variant."""
 
     label: str
     at_ms: float
@@ -23,7 +23,7 @@ class PrepareStarted:
 
 @dataclass(frozen=True, slots=True)
 class PrepareFinished:
-    """Emitted after a prepare command completes for a target."""
+    """Emitted after a prepare command completes for a variant."""
 
     label: str
     at_ms: float
@@ -36,28 +36,33 @@ class _PassEvent:
     Attributes:
         round: 1-based round number.
         total_rounds: Total number of rounds in the schedule.
-        target_count: Number of targets in the schedule.
-        label: The target's display label.
+        variant_count: Number of variants in the schedule.
+        label: The variant's display label.
         at_ms: Monotonic millisecond timestamp from the emitter's clock.
         phase: Whether the pass is a measurement or confirmation run.
     """
 
     round: int
     total_rounds: int
-    target_count: int
+    variant_count: int
     label: str
     at_ms: float
     phase: Literal["measure", "confirm"] = "measure"
 
+    @property
+    def total_passes(self) -> int:
+        """Passes the schedule runs across all variants and rounds."""
+        return self.total_rounds * self.variant_count
+
 
 @dataclass(frozen=True, slots=True)
 class PassStarted(_PassEvent):
-    """Emitted before a bench command runs for one round against a target."""
+    """Emitted before a bench command runs for one round against a variant."""
 
 
 @dataclass(frozen=True, slots=True)
 class PassFinished(_PassEvent):
-    """Emitted after a bench command completes for one round against a target."""
+    """Emitted after a bench command completes for one round against a variant."""
 
 
 @dataclass(frozen=True, slots=True)

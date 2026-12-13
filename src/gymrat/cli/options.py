@@ -14,22 +14,21 @@ import typer
 
 from gymrat.config import MAX_SAFE_INTEGER, MAX_TIMEOUT_SECONDS
 from gymrat.report.types import FailOnCondition, GeomeanFailOn, RegressedFailOn
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import VariantSpec
 from gymrat.utils import ASCII_DECIMAL_PATTERN, is_positive_integer, parse_bounded_positive_int
 
 _GEOMEAN_CONDITION_RE = re.compile(rf"geomean:(-?{ASCII_DECIMAL_PATTERN})")
 
 
-def parse_positional(positional: str, name: str) -> TargetSpec:
+def parse_positional(positional: str, name: str) -> VariantSpec:
     """Parse the ``label=target`` syntax of a positional, splitting on the first ``=`` only.
 
     A target containing its own ``=`` survives intact — ``a=b=c`` parses to label
-    ``a``, target ``b=c``. An empty half is always a typo, so each raises its own
-    usage error rather than resolving to a silent default.
+    ``a``, target ``b=c``.
 
     Commands declare these positionals as plain text and call this before any
     work starts: typer labels a positional in the help by its annotated type,
-    so a parsed one would show ``TargetSpec`` there.
+    so a parsed one would show ``VariantSpec`` there.
 
     Args:
         positional: The raw positional argument in ``label=target`` or bare
@@ -41,7 +40,8 @@ def parse_positional(positional: str, name: str) -> TargetSpec:
         The parsed label and target.
 
     Raises:
-        typer.BadParameter: When the label or target half is empty.
+        typer.BadParameter: When the label or target half is empty, which is
+            always a typo.
     """
     head, sep, tail = positional.partition("=")
     label: str | None = head if sep else None
@@ -57,7 +57,7 @@ def parse_positional(positional: str, name: str) -> TargetSpec:
         message = 'the target is empty; write the positional as "[label=]<ref|dir>".'
         raise typer.BadParameter(message, param_hint=[name])
 
-    return TargetSpec(label=label, target=target)
+    return VariantSpec(label=label, target=target)
 
 
 def parse_positive_int(value: str, maximum: int) -> int:
@@ -151,9 +151,9 @@ BenchOption = Annotated[str | None, typer.Option("--bench", "-b", help="bench co
 """--bench/-b: the bench command; None defers to config."""
 PrepareOption = Annotated[
     str | None,
-    typer.Option("--prepare", "-p", help="preparation script to run before each revision"),
+    typer.Option("--prepare", "-p", help="preparation script to run once per variant"),
 ]
-"""--prepare/-p: preparation script to run before each revision; None defers to config."""
+"""--prepare/-p: preparation script to run once per variant; None defers to config."""
 AdapterOption = Annotated[
     str | None, typer.Option("--adapter", "-a", help="adapter type for parsing benchmark output")
 ]
@@ -165,7 +165,7 @@ SamplesOption = Annotated[
         "-s",
         parser=parse_samples,
         metavar="<int>",
-        help="paired samples per target",
+        help="paired samples per variant",
     ),
 ]
 """--samples/-s: positive integer parsed by :func:`parse_samples`; None defers to config."""

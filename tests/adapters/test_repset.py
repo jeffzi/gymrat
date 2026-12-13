@@ -247,7 +247,7 @@ def test_parse_when_report_interrupted_does_warn_once_keeping_results():
 
 
 # ---------------------------------------------------------------------------
-# runtime versions
+# one case on two versions
 # ---------------------------------------------------------------------------
 
 
@@ -294,13 +294,13 @@ def test_parse_when_versions_differ_across_cases_or_runtimes_does_emit_both_metr
     }
 
 
-@pytest.mark.parametrize(
-    "runtime",
-    [
-        pytest.param({"name": "node"}, id="absent"),
-        pytest.param({"name": "node", "version": 24}, id="number"),
-    ],
-)
+_RUNTIMES_WITHOUT_STRING_VERSION = [
+    pytest.param({"name": "node"}, id="absent"),
+    pytest.param({"name": "node", "version": 24}, id="number"),
+]
+
+
+@pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
 def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_warning(
     runtime: dict[str, Any],
 ):
@@ -311,3 +311,51 @@ def test_parse_when_repeated_case_has_no_string_version_does_keep_last_with_one_
 
     assert result == {f"node/case/a{TIME_SUFFIX}": 20}
     assert len(warnings) == 1
+
+
+# ---------------------------------------------------------------------------
+# versions
+# ---------------------------------------------------------------------------
+
+
+def test_parse_when_results_share_runtimes_does_list_each_version_once_in_first_named_order():
+    stdout = build_repset_stdout(
+        [
+            repset_result("case/a", runtime="node", version="26.12.1"),
+            repset_result("case/a", runtime="bun", version="1.3.0"),
+            repset_result("case/b", runtime="node", version="26.12.1"),
+            repset_result("case/c", runtime="node", version="24.1.0"),
+        ]
+    )
+
+    assert repset_adapter.parse(stdout).versions == ("node 26.12.1", "bun 1.3.0", "node 24.1.0")
+
+
+def test_parse_when_result_yields_no_metric_does_still_list_its_version():
+    without_metric = {
+        **repset_result("case/a", runtime="bun", version="1.3.0"),
+        "status": "skipped",
+    }
+    stdout = build_repset_stdout([without_metric, VALID_RESULT])
+
+    parsed = repset_adapter.parse(stdout, lambda _: None)
+
+    assert (parsed.metrics, parsed.versions) == (_VALID_METRICS, ("bun 1.3.0", "node 1.0.0"))
+
+
+def test_parse_when_version_holds_line_breaks_does_list_it_on_one_line():
+    stdout = build_repset_stdout([repset_result("case/a", version="26.12.1\u2028nightly\n")])
+
+    assert repset_adapter.parse(stdout).versions == ("node 26.12.1 nightly",)
+
+
+@pytest.mark.parametrize("runtime", _RUNTIMES_WITHOUT_STRING_VERSION)
+def test_parse_when_runtime_has_no_string_version_does_list_no_version(
+    runtime: dict[str, Any],
+):
+    unversioned = {**repset_result("case/a"), "runtime": runtime}
+    stdout = build_repset_stdout([unversioned, VALID_RESULT])
+
+    parsed = repset_adapter.parse(stdout)
+
+    assert parsed.versions == ("node 1.0.0",)

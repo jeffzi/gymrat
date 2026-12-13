@@ -4,12 +4,14 @@
 pipeline, so the compare and measure orchestrator tests pin result assembly
 through real target resolution, collection and cleanup without spawning
 processes or creating worktrees. :func:`run_options` builds the run settings
-those tests hand the orchestrators. :func:`is_quantized_warning` recognizes the text sampling warns with
-when time readings look quantized.
+those tests hand the orchestrators, and :func:`script_run_options` the settings
+for a real ``sh bench.sh`` run. :func:`is_quantized_warning` recognizes the
+text sampling warns with when time readings look quantized.
 """
 
 import re
 from collections import Counter
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -63,7 +65,7 @@ def run_options(
     prepare: str | None = "prep",
     timeout_seconds: float = 1.0,
 ) -> RunOptions:
-    """Build ``metric-lines`` run options; the defaults suit a stubbed pipeline.
+    """Build run options; the defaults suit a stubbed pipeline.
 
     Args:
         samples: The number of rounds.
@@ -72,7 +74,7 @@ def run_options(
         timeout_seconds: The per-command wall-clock budget.
 
     Returns:
-        Run options for the ``metric-lines`` adapter.
+        The run options.
     """
     return RunOptions(
         sampling=SamplingOptions(
@@ -89,38 +91,59 @@ def run_options(
     )
 
 
+def script_run_options(*, samples: int, prepare: str | None = None) -> RunOptions:
+    """Build run options for a real ``sh bench.sh`` run.
+
+    Args:
+        samples: The number of rounds.
+        prepare: The command run once per target before sampling, or ``None``.
+
+    Returns:
+        The run options.
+    """
+    return run_options(samples=samples, bench="sh bench.sh", prepare=prepare, timeout_seconds=30.0)
+
+
 def install_pipeline(
     monkeypatch: pytest.MonkeyPatch,
     root: Path,
-    rounds: dict[str, list[dict[str, float]]],
-) -> None:
+    rounds: Mapping[str, Sequence[dict[str, float]]],
+) -> list[tuple[str, ExecOptions]]:
     """Bench in-place directory targets whose bench run reports canned metrics.
 
     Each key of ``rounds`` becomes a directory under ``root``, which becomes the
     working directory, so target resolution reads every key as an in-place
     target. Only the process boundary is faked: a stand-in for the ``exec``
     sampling calls answers the n-th bench run in a target's directory with that
-    target's n-th round as metric lines, and any other command (the prepare
-    step) with no output.
+    target's n-th round, and any other command (the prepare step) with no
+    output.
 
     Args:
         monkeypatch: The fixture the stand-ins and working directory go through.
         root: The directory the target directories are created under.
-        rounds: Each target's per-round metrics, keyed by the target name the
-            options name.
+        rounds: Each target's rounds, keyed by the target name the options name.
+            Each round is printed as metric lines.
+
+    Returns:
+        Each command run so far with its options, in run order; it grows as the
+        pipeline runs more.
     """
     for name in rounds:
         (root / name).mkdir()
     monkeypatch.chdir(root)
     benched: Counter[str] = Counter()
+    calls: list[tuple[str, ExecOptions]] = []
 
     async def run(command: str, options: ExecOptions) -> ExecResult:
+        calls.append((command, options))
         if command != "run":
             return expected_result()
         target = Path(options.cwd).name
-        metrics = rounds[target][benched[target]]
+        reported = rounds[target][benched[target]]
         benched[target] += 1
-        return expected_result("".join(f"METRIC {key}={value}\n" for key, value in metrics.items()))
+        return expected_result(
+            "".join(f"METRIC {key}={value}\n" for key, value in reported.items())
+        )
 
     monkeypatch.setattr(sampling, "exec", create_autospec(run_exec, side_effect=run))
     monkeypatch.setattr(
@@ -128,3 +151,4 @@ def install_pipeline(
         "install_termination_cleanup",
         create_autospec(install_termination_cleanup, side_effect=fake_install([])),
     )
+    return calls

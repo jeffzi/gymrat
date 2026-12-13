@@ -328,9 +328,13 @@ def _ref_name(ref: str) -> str:
     return ref.rsplit("/", maxsplit=1)[-1]
 
 
+def _section_link(name: str) -> str:
+    """Link to the ``####`` subsection headed ``name``."""
+    return f"[{name}](#{name.lower()})"
+
+
 def _ref_link(ref: str) -> str:
-    ref_name = _ref_name(ref)
-    return f"[{ref_name}](#{ref_name.lower()})"
+    return _section_link(_ref_name(ref))
 
 
 def _render_typed_prop(type_val: str, prop: dict[str, Any]) -> str:
@@ -359,14 +363,14 @@ def _render_type(prop: dict[str, Any]) -> str:
     if "enum" in prop:
         return " \\| ".join(f"`{json.dumps(v)}`" for v in prop["enum"])
 
+    # The described values get a lookup table in a subsection of their own.
+    if "oneOf" in prop:
+        return _section_link(prop["title"])
+
     if "anyOf" in prop:
         return " \\| ".join(_render_type(variant) for variant in prop["anyOf"])
 
-    type_val = prop.get("type")
-    if type_val is not None:
-        return _render_typed_prop(str(type_val), prop)
-
-    return "object"
+    return _render_typed_prop(str(prop.get("type", "object")), prop)
 
 
 # ---------------------------------------------------------------------------
@@ -413,6 +417,12 @@ def _build_field_table(
     return "\n".join(rows)
 
 
+def _build_value_table(prop: dict[str, Any]) -> str:
+    """Build a Markdown table with one row per described value of a property."""
+    rows = [f"| `{json.dumps(v['const'])}` | {v['description']} |" for v in prop["oneOf"]]
+    return "\n".join(["| Value | Description |", "| --- | --- |", *rows])
+
+
 def _collect_refs(schema: dict[str, Any]) -> list[str]:
     """Collect all ``$ref`` target names from a property schema."""
     refs: list[str] = []
@@ -439,7 +449,8 @@ def _render_type_block(
     """Build a heading/doc/table block, with nested subsections appended.
 
     Each nested object gets one ``####`` subsection per log section, under the
-    first type that refers to it, and recurses into its own nested refs.
+    first type that refers to it, and recurses into its own nested refs. A
+    property whose values are each described gets a ``####`` subsection listing them.
 
     Args:
         heading: The Markdown heading line, including its `#` prefix.
@@ -462,6 +473,13 @@ def _render_type_block(
         parts += ["", _CLOSED_NOTE]
     props: dict[str, dict[str, Any]] = schema_def.get("properties", {})
     for field_schema in props.values():
+        if "oneOf" in field_schema:
+            parts += [
+                "",
+                f"#### `{field_schema['title']}`",
+                "",
+                _build_value_table(field_schema),
+            ]
         for nested in _collect_refs(field_schema):
             if nested in defs and nested not in rendered:
                 rendered.add(nested)
@@ -564,8 +582,9 @@ def _require_discriminator(schema_def: dict[str, Any]) -> None:
 def _admits_null(prop: dict[str, Any], defs: dict[str, dict[str, Any]]) -> bool:
     if "$ref" in prop:
         return _admits_null(defs[_ref_name(str(prop["$ref"]))], defs)
-    if "anyOf" in prop:
-        return any(_admits_null(variant, defs) for variant in prop["anyOf"])
+    for union in ("anyOf", "oneOf"):
+        if union in prop:
+            return any(_admits_null(variant, defs) for variant in prop[union])
     if "const" in prop:
         return prop["const"] is None
     if "enum" in prop:

@@ -54,7 +54,7 @@ async def _probe_body(root: str, flags: SharedFlags, names: list[str]) -> ProbeR
     guard_supervised_origin(root, "probe")
     # Warn before the progress reporter starts, or the warning prints under a live display.
     warn_duration_over_budget(halve=True)
-    progress = begin_run(flags, 1, command="probe", target_labels=[EXPERIMENT_LABEL])
+    progress = begin_run(flags, 1, command="probe", variant_labels=[EXPERIMENT_LABEL])
     try:
         resolved = resolve_config(flags, root)
         # ProbeOptions takes no abort event, so the one handed out here goes
