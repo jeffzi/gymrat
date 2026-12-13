@@ -6,9 +6,9 @@ carries, the before and after hooks around the measurement, the budget, and the
 quantized-readings warning. How the verdicts are judged lives in
 ``test_gating.py``.
 
-The one boundary these tests mock is sampling, which shells out to the
-consumer's bench script; everything downstream of it — verdicts, aggregation,
-the record, the report, and the real hook subprocesses — runs for real. The
+The one boundary these tests mock is the consumer's bench process; everything
+around it — sampling, verdicts, aggregation, the record, the report, and the real
+hook subprocesses — runs for real. The
 budget tests lay a real budget file down and freeze the wall clock it is read
 against.
 Sessions are laid down on disk with the real record builders against a
@@ -43,11 +43,11 @@ from tests._clock import install_monotonic_clock
 from tests._config import resolved_config
 from tests._pipeline import QUANTIZED_GAP, QUANTIZED_STEP_NS, is_quantized_warning
 from tests.loop.iterate._fixtures import (
+    COMMANDS_PER_RUN,
     PairedRun,
     as_logged,
-    assert_permutation,
+    assert_metric_verdict,
     last_iteration_of,
-    run_before_each_call,
     stub_improved_samples,
     stub_runs,
     write_iterate_session,
@@ -61,9 +61,8 @@ from tests.session.records._fixtures import (
 )
 
 if TYPE_CHECKING:
-    from gymrat.sampling import SamplingOptions
     from gymrat.session.records import SessionLogRecord
-    from tests.loop.iterate._fixtures import CollectSamplesRecorder
+    from tests.loop.iterate._fixtures import FakeBench
     from tests.loop.iterate._hooks import HookScripts
 
 
@@ -72,7 +71,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("samples_mock")
+@pytest.mark.usefixtures("fake_bench")
 async def test_iterate_session_when_last_iteration_unsettled_does_refuse_before_sampling(repo: str):
     write_iterate_session(repo, (iteration_record(seq=1),))
 
@@ -82,7 +81,7 @@ async def test_iterate_session_when_last_iteration_unsettled_does_refuse_before_
     assert exc.value.reason == "unsettled"
 
 
-@pytest.mark.usefixtures("samples_mock")
+@pytest.mark.usefixtures("fake_bench")
 async def test_iterate_session_when_stop_condition_met_does_refuse_naming_it(repo: str):
     write_iterate_session(repo, settled_history())
     config = resolved_config(stop=StopConfig(max_iterations=1))
@@ -114,7 +113,7 @@ async def test_iterate_session_when_improved_does_record_the_paired_iteration_wi
     assert as_logged(result.record) == as_logged(record)
     assert record.seq == 2
     total = record.metrics["total_ms"]
-    assert_permutation(total, delta=-10, verdict="improved", confirmed=False)
+    assert_metric_verdict(total, delta=-10, verdict="improved", confirmed=False)
     event_types = {type(e) for e in events}
     assert ConfirmSkipped in event_types
     (judge,) = [e for e in events if isinstance(e, JudgeFinished)]
@@ -130,20 +129,16 @@ async def test_iterate_session_when_improved_does_record_the_paired_iteration_wi
 
 async def test_iterate_session_when_measuring_does_record_the_elapsed_milliseconds(
     settled: str,
-    samples_mock: CollectSamplesRecorder,
+    fake_bench: FakeBench,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    # The clock stands still except where the test moves it: the bench takes 500 ms.
+    # The clock stands still except while a bench command runs, which takes 25 ms.
     clock = install_monotonic_clock(monkeypatch)
-
-    async def bench_taking_500_ms(_options: SamplingOptions) -> None:
-        clock.tick(500.0)
-
-    run_before_each_call(monkeypatch, samples_mock, bench_taking_500_ms)
+    fake_bench.before_each = lambda: clock.tick(25.0)
 
     result = await iterate_session(settled, resolved_config())
 
-    assert result.record.duration_ms == 500
+    assert result.record.duration_ms == 25 * COMMANDS_PER_RUN
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +249,7 @@ async def test_iterate_session_when_before_stage_absent_does_run_nothing_for_it(
         ),
     ],
 )
-@pytest.mark.usefixtures("samples_mock")
+@pytest.mark.usefixtures("fake_bench")
 async def test_iterate_session_when_budget_exceeded_does_refuse_naming_the_estimate(
     repo: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -271,10 +266,10 @@ async def test_iterate_session_when_budget_exceeded_does_refuse_naming_the_estim
 
 
 async def test_iterate_session_when_budget_fits_the_estimate_does_measure(
-    repo: str, monkeypatch: pytest.MonkeyPatch, samples_mock: CollectSamplesRecorder
+    repo: str, monkeypatch: pytest.MonkeyPatch, fake_bench: FakeBench
 ):
     write_iterate_session(repo, settled_history(duration_ms=870_000))
-    stub_improved_samples(samples_mock, repo)
+    stub_improved_samples(fake_bench, repo)
     install_budget(repo, monkeypatch, deadline_ms=870_000.0, frozen_now_ms=0)
 
     result = await iterate_session(repo, resolved_config())
@@ -292,7 +287,7 @@ def _warnings_about(warnings: list[str], metric: str) -> list[str]:
 
 
 async def test_iterate_session_when_time_readings_look_quantized_does_warn_the_sink_once_across_the_confirmation(
-    open_repo: str, samples_mock: CollectSamplesRecorder
+    open_repo: str, fake_bench: FakeBench
 ):
     time_metric = f"bench{TIME_SUFFIX}"
     base = 333.0
@@ -301,7 +296,7 @@ async def test_iterate_session_when_time_readings_look_quantized_does_warn_the_s
         + [{time_metric: base + 2 * QUANTIZED_STEP_NS}],
         baseline=[{time_metric: base}] * 9 + [{time_metric: base + QUANTIZED_STEP_NS}],
     )
-    stub_runs(samples_mock, open_repo, [quantized_slower, quantized_slower])
+    stub_runs(fake_bench, open_repo, [quantized_slower, quantized_slower])
     warnings: list[str] = []
 
     await iterate_session(
@@ -309,7 +304,7 @@ async def test_iterate_session_when_time_readings_look_quantized_does_warn_the_s
     )
 
     metric_warnings = _warnings_about(warnings, time_metric)
-    assert samples_mock.call_count == 2
+    assert len(fake_bench.commands) == 2 * COMMANDS_PER_RUN
     assert [
         is_quantized_warning(warning, time_metric, QUANTIZED_GAP) for warning in metric_warnings
     ] == [True]

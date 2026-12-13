@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 from typing import Literal
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -33,6 +34,7 @@ from gymrat.sampling import (
     collect_samples,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
+from gymrat.utils import monotonic_ms
 from tests._config import resolved_config
 from tests._exec_fixtures import (
     CAPPED_STDERR_BYTES,
@@ -220,7 +222,9 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
         samples=2,
         timeout_seconds=1.0,
         on_progress=events.append,
-        clock=tick,
+    )
+    monkeypatch.setattr(
+        "gymrat.utils.monotonic_ms", create_autospec(monotonic_ms, side_effect=tick)
     )
 
     await collect_samples(metric_lines_adapter, two_in_place_variants(), options, asyncio.Event())

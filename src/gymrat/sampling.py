@@ -30,7 +30,7 @@ Besides collection, it holds the sampling dataclasses.
 import asyncio
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Self
@@ -164,8 +164,6 @@ class SamplingOptions:
         timeout_seconds: Per-command wall-clock budget, in seconds.
         on_progress: Invoked with each progress event, or ``None`` for silence.
         warn: Where an adapter sends complaints about output it could not read.
-        clock: A source of monotonic millisecond timestamps for event stamping.
-            Defaults to :func:`~gymrat.utils.monotonic_ms`.
     """
 
     bench: str
@@ -174,7 +172,6 @@ class SamplingOptions:
     timeout_seconds: float
     on_progress: ProgressCallback | None = None
     warn: WarnSink = warn_to_stderr
-    clock: Callable[[], float] = utils.monotonic_ms
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -220,7 +217,7 @@ class RunOptions:
             warn: Where an adapter sends complaints about unreadable output.
 
         Returns:
-            The run settings, with the collector's clock left at its default.
+            The run settings.
         """
         return cls(
             sampling=SamplingOptions(
@@ -320,18 +317,18 @@ async def collect_samples(
                 total_rounds=options.samples,
                 variant_count=len(variants),
                 label=ctx.label,
-                at_ms=options.clock(),
+                at_ms=utils.monotonic_ms(),
             ),
         )
 
     if options.prepare is not None:
         for ctx in variants:
             emit_progress(
-                options.on_progress, PrepareStarted(label=ctx.label, at_ms=options.clock())
+                options.on_progress, PrepareStarted(label=ctx.label, at_ms=utils.monotonic_ms())
             )
             await _run_command("prepare", None, options.prepare, ctx, timeout_ms, abort)
             emit_progress(
-                options.on_progress, PrepareFinished(label=ctx.label, at_ms=options.clock())
+                options.on_progress, PrepareFinished(label=ctx.label, at_ms=utils.monotonic_ms())
             )
 
     run_orders = _williams_order(len(variants))

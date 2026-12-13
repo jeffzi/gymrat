@@ -23,10 +23,7 @@ from gymrat.agent_env import COMMAND_ORIGIN_ENV
 from gymrat.cli.app import app
 from gymrat.cli.console import stderr_console
 from gymrat.cli.iterate.progress import IterateRenderer
-from gymrat.config import CONFIG_DEFAULTS
-from gymrat.progress_events import PassStarted, ProgressEvent
-from gymrat.sampling import SamplingOptions
-from gymrat.session.budget import SIDES_PER_ITERATE
+from gymrat.progress_events import ProgressEvent
 from gymrat.session.paths import progress_path
 from gymrat.session.progress_file import SidecarWriter
 from gymrat.session.records import CommandRecord
@@ -59,9 +56,8 @@ from tests.cli._signalled_cli import (
 )
 from tests.loop._settle import start_with
 from tests.loop.iterate._fixtures import (
-    CollectSamplesRecorder,
-    install_improved_samples,
-    run_before_each_call,
+    FakeBench,
+    install_improved_bench,
     write_iterate_session,
 )
 from tests.session._budget import install_budget, install_budget_with_ten_minutes_left
@@ -79,7 +75,7 @@ def test_iterate_command_when_run_does_trace_the_measured_iteration_seq(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
     write_iterate_session(repo)
-    install_improved_samples(monkeypatch, repo)
+    install_improved_bench(monkeypatch, repo)
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench", "--samples", "10"])
 
@@ -91,7 +87,7 @@ def test_iterate_command_when_run_ends_does_remove_the_progress_sidecar(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
     write_iterate_session(repo)
-    install_improved_samples(monkeypatch, repo)
+    install_improved_bench(monkeypatch, repo)
     sidecar = Path(progress_path(repo))
     sidecar.parent.mkdir(parents=True, exist_ok=True)
     sidecar.write_text("{}", encoding="utf-8")
@@ -147,29 +143,19 @@ def _capture_renderers(monkeypatch: pytest.MonkeyPatch) -> list[IterateRenderer]
     return built
 
 
-def _frames_at_first_pass(
+def _frames_during_passes(
     monkeypatch: pytest.MonkeyPatch, repo: str, *, elapsed_ms: float
 ) -> list[str]:
-    """Collect the live frame as the first pass starts, ``elapsed_ms`` after the run began."""
+    """Collect the live frame during each bench command, each taking ``elapsed_ms``."""
     clock = install_monotonic_clock(monkeypatch)
     renderers = _capture_renderers(monkeypatch)
     frames: list[str] = []
 
-    async def first_pass(options: SamplingOptions) -> None:
-        assert options.on_progress is not None
-        options.on_progress(
-            PassStarted(
-                round=1,
-                total_rounds=CONFIG_DEFAULTS.samples,
-                variant_count=SIDES_PER_ITERATE,
-                label="baseline",
-                at_ms=clock(),
-            )
-        )
+    def capture_frame() -> None:
         clock.tick(elapsed_ms)
         frames.append(frame_text(renderers[-1].frame(), width=120))
 
-    run_before_each_call(monkeypatch, install_improved_samples(monkeypatch, repo), first_pass)
+    install_improved_bench(monkeypatch, repo).before_each = capture_frame
     return frames
 
 
@@ -180,7 +166,7 @@ def test_iterate_command_when_run_does_show_the_session_facts_in_the_frame(
     metrics = {"total_ms": {"gating": True}, "alloc_bytes": {"gating": True}}
     write_bench_config(repo, metrics=metrics, primary="total_ms")
     _install_live_console(monkeypatch)
-    frames = _frames_at_first_pass(monkeypatch, repo, elapsed_ms=0.0)
+    frames = _frames_during_passes(monkeypatch, repo, elapsed_ms=0.0)
 
     result = runner.invoke(app, ["iterate"])
 
@@ -193,7 +179,7 @@ def test_iterate_command_when_run_does_time_the_frame_in_seconds(
 ):
     write_iterate_session(repo)
     _install_live_console(monkeypatch)
-    frames = _frames_at_first_pass(monkeypatch, repo, elapsed_ms=2_000.0)
+    frames = _frames_during_passes(monkeypatch, repo, elapsed_ms=2_000.0)
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
 
@@ -201,8 +187,8 @@ def test_iterate_command_when_run_does_time_the_frame_in_seconds(
     assert frames[0].splitlines()[0].endswith(" · 2s elapsed")
 
 
-async def _raise_bench_exploded(_options: SamplingOptions) -> None:
-    """Fail the sampling call the way a crashing bench would."""
+def _raise_bench_exploded() -> None:
+    """Fail a bench command in a way sampling does not handle."""
     msg = "bench exploded"
     raise RuntimeError(msg)
 
@@ -213,9 +199,7 @@ def test_iterate_command_when_error_does_stop_the_live_display(
     write_iterate_session(repo)
     _install_live_console(monkeypatch)
     mounted = record_mounted_lives(monkeypatch)
-    run_before_each_call(
-        monkeypatch, install_improved_samples(monkeypatch, repo), _raise_bench_exploded
-    )
+    install_improved_bench(monkeypatch, repo).before_each = _raise_bench_exploded
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
 
@@ -263,7 +247,7 @@ def _wire_failing_subscriber(
 ) -> None:
     """Wire ``iterate`` with a sidecar raising ``failures`` for each event, in order."""
     write_iterate_session(repo)
-    install_improved_samples(monkeypatch, repo)
+    install_improved_bench(monkeypatch, repo)
     monkeypatch.setattr(
         "gymrat.cli.commands.loop.SidecarWriter",
         create_autospec(SidecarWriter, return_value=_FailingSidecar(failures)),
@@ -323,7 +307,7 @@ def test_iterate_command_when_subscriber_raises_does_finish_the_run_without_a_tr
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.usefixtures("improved_samples_mock")
+@pytest.mark.usefixtures("improved_bench")
 def test_iterate_command_when_format_json_and_stop_condition_does_emit_stop_document_with_budget(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
@@ -343,12 +327,12 @@ def test_iterate_command_when_format_json_and_stop_condition_does_emit_stop_docu
 
 
 @pytest.fixture
-def improved_samples_mock(repo: str, monkeypatch: pytest.MonkeyPatch) -> CollectSamplesRecorder:
-    """The stubbed bench, answering every sampling call with an improved run."""
-    return install_improved_samples(monkeypatch, repo)
+def improved_bench(repo: str, monkeypatch: pytest.MonkeyPatch) -> FakeBench:
+    """A fake bench whose experiment worktree reports an improvement."""
+    return install_improved_bench(monkeypatch, repo)
 
 
-@pytest.mark.usefixtures("improved_samples_mock")
+@pytest.mark.usefixtures("improved_bench")
 def test_iterate_command_when_tool_hosted_and_stop_condition_met_does_refuse_with_the_budget_trailer(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
