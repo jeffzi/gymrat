@@ -1,7 +1,7 @@
 """The ``gymrat compare`` command: one baseline against one or more candidates.
 
-The sides are either the targets named on the command line, or, with ``--variant``,
-the config's variants run on one target.
+The sides are either the targets named on the command line, or, with ``--env``,
+the config's envs, each run on one target.
 
 The action holds the repository lock for the length of the run, stops the
 progress reporter before any report or error text, renders the result to stdout
@@ -55,7 +55,7 @@ from gymrat.report.types import (
     RegressedFailOn,
     ReportOptions,
 )
-from gymrat.sampling import RunOptions, TargetSpec
+from gymrat.sampling import Env, RunOptions, TargetSpec
 from gymrat.utils import LINE_TERMINATORS, is_blank, toml_basic_string, warn_to_stderr
 
 _TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -65,8 +65,8 @@ _BaselineArgument = Annotated[
     typer.Argument(
         metavar="BASELINE",
         help=(
-            r"\[label=]<ref|dir> to measure against; with --variant, the <ref|dir> every "
-            "variant runs on, which defaults to the current directory"
+            r"\[label=]<ref|dir> to measure against; with --env, the <ref|dir> every "
+            "env runs on, which defaults to the current directory"
         ),
     ),
 ]
@@ -74,15 +74,15 @@ _CandidatesArgument = Annotated[
     list[str] | None,
     typer.Argument(
         metavar="CANDIDATES",
-        help=r"\[label=]<ref|dir>, each judged against the baseline; none with --variant",
+        help=r"\[label=]<ref|dir>, each judged against the baseline; none with --env",
     ),
 ]
-_VariantOption = Annotated[
+_EnvOption = Annotated[
     list[str] | None,
     typer.Option(
-        "--variant",
+        "--env",
         metavar="<name>",
-        help="compare config variants on one target (repeatable: the first is the baseline)",
+        help="compare the config's envs on one target (repeatable: the first is the baseline)",
     ),
 ]
 _VerboseOption = Annotated[
@@ -107,19 +107,19 @@ class CompareFlags(SharedFlags):
     Attributes:
         verbose: Whether the report names the statistical method behind each verdict.
         fail_on: The conditions that fail the run, OR-ed.
-        variants: The names of the config variants to compare, the baseline first;
+        envs: The names of the config's envs to compare, the baseline first;
             empty when the sides are targets.
     """
 
     verbose: bool = False
     fail_on: tuple[FailOnCondition, ...] = ()
-    variants: tuple[str, ...] = ()
+    envs: tuple[str, ...] = ()
 
 
 def _target_sides(baseline: str | None, candidates: list[str]) -> list[TargetSpec]:
     """Parse the targets to compare, the baseline first, refusing a missing side."""
     if baseline is None:
-        message = "missing; name a baseline and at least one candidate, or pass --variant."
+        message = "missing; name a baseline and at least one candidate, or pass --env."
         raise typer.BadParameter(message, param_hint=["BASELINE"])
     if not candidates:
         message = "missing; name at least one candidate to judge against the baseline."
@@ -130,39 +130,42 @@ def _target_sides(baseline: str | None, candidates: list[str]) -> list[TargetSpe
     ]
 
 
-def _variant_sides(
-    target: str | None, extra_targets: list[str], variants: tuple[str, ...]
+def _env_sides(
+    target: str | None, extra_targets: list[str], envs: tuple[str, ...]
 ) -> list[TargetSpec]:
-    """Pair each variant with the one target they share; the variables wait for the config."""
+    """Label the one target the envs share with each env's name; the envs wait for the config."""
     if extra_targets:
-        message = f"'{extra_targets[0]}' is a second target; --variant compares on one target."
+        message = f"'{extra_targets[0]}' is a second target; --env compares on one target."
         raise typer.BadParameter(message, param_hint=["CANDIDATES"])
-    for name in variants:
-        if is_blank(name) or LINE_TERMINATORS.search(name):
-            message = f"{json.dumps(name)} cannot name a variant; pass a name that fills one line."
-            raise typer.BadParameter(message, param_hint=["--variant"])
-    if len(variants) == 1:
-        message = f"'{variants[0]}' has nothing to be compared with; pass --variant at least twice."
-        raise typer.BadParameter(message, param_hint=["--variant"])
+    for name in envs:
+        if is_blank(name) or "=" in name or LINE_TERMINATORS.search(name):
+            message = (
+                f"{json.dumps(name)} cannot name an env; "
+                "--env takes the name of an [env.<name>] table in the config."
+            )
+            raise typer.BadParameter(message, param_hint=["--env"])
+    if len(envs) == 1:
+        message = f"'{envs[0]}' has nothing to be compared with; pass --env at least twice."
+        raise typer.BadParameter(message, param_hint=["--env"])
     shared = "." if target is None else target
     if parse_positional(shared, "BASELINE").label is not None:
-        message = f"'{shared}' has a label; with --variant, each side is labeled with its variant."
+        message = f"'{shared}' has a label; with --env, each side is labeled with its env."
         raise typer.BadParameter(message, param_hint=["BASELINE"])
-    return [TargetSpec(label=name, target=shared) for name in variants]
+    return [TargetSpec(label=name, target=shared) for name in envs]
 
 
-def _variant_env(name: str, defined: dict[str, dict[str, str]]) -> dict[str, str]:
-    """Look up the variables of variant ``name``, refusing one the config does not define."""
+def _defined_env(name: str, defined: dict[str, dict[str, str]]) -> Env:
+    """Look up the env called ``name``, refusing one the config does not define."""
     try:
-        return defined[name]
+        return Env(name=name, vars=defined[name])
     except KeyError:
         if defined:
-            hint = f"defined variants are: {', '.join(defined)}"
+            hint = f"defined envs are: {', '.join(defined)}"
         else:
             # An unquoted dot, as in node-26.15, would nest a table instead of naming one.
             key = name if _TOML_BARE_KEY_RE.fullmatch(name) else toml_basic_string(name)
-            hint = f"the config defines no variant; add a `[variants.{key}]` table to it"
-        message = f'Unknown variant: "{name}".'
+            hint = f"the config defines no env; add an `[env.{key}]` table to it"
+        message = f'Unknown env: "{name}".'
         raise GymratError(message, hint=hint) from None
 
 
@@ -266,11 +269,11 @@ def _nothing_compared_error(labels: tuple[str, ...]) -> GymratError:
 
 
 def _trace_args(flags: CompareFlags, sides: list[TargetSpec]) -> dict[str, object]:
-    """The command record's ``args``: what was compared, never a variant's variables."""
+    """The command record's ``args``: what was compared, never an env's variables."""
     baseline, *candidates = sides
     compared: dict[str, object] = (
-        {"target": baseline.target, "variants": list(flags.variants)}
-        if flags.variants
+        {"target": baseline.target, "envs": list(flags.envs)}
+        if flags.envs
         else {
             "baseline": baseline.display_label,
             "candidates": [spec.display_label for spec in candidates],
@@ -291,10 +294,10 @@ async def _compare_body(flags: CompareFlags, sides: list[TargetSpec]) -> Compari
     )
     try:
         config_resolved = resolve_config(flags)
-        if flags.variants:
+        if flags.envs:
             sides = [
-                replace(spec, env=_variant_env(name, config_resolved.variants))
-                for spec, name in zip(sides, flags.variants, strict=True)
+                replace(spec, env=_defined_env(name, config_resolved.env))
+                for spec, name in zip(sides, flags.envs, strict=True)
             ]
         baseline, *candidates = sides
         from gymrat import (  # noqa: PLC0415 -- lazy import keeps CLI startup off the heavy comparison stack
@@ -318,7 +321,7 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
     baseline: _BaselineArgument = None,
     candidates: _CandidatesArgument = None,
     *,
-    variant: _VariantOption = None,
+    env: _EnvOption = None,
     bench: BenchOption = None,
     prepare: PrepareOption = None,
     adapter: AdapterOption = None,
@@ -343,11 +346,11 @@ def compare(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         format=output_format,
         verbose=verbose,
         fail_on=tuple(fail_on) if fail_on is not None else (),
-        variants=tuple(variant or ()),
+        envs=tuple(env or ()),
     )
     sides = (
-        _variant_sides(baseline, candidates or [], flags.variants)
-        if flags.variants
+        _env_sides(baseline, candidates or [], flags.envs)
+        if flags.envs
         else _target_sides(baseline, candidates or [])
     )
 

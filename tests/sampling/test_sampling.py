@@ -27,6 +27,7 @@ from gymrat.progress_events import (
     ProgressEvent,
 )
 from gymrat.sampling import (
+    Env,
     RunOptions,
     SamplingOptions,
     TargetContext,
@@ -50,14 +51,14 @@ def _in_place_target(
     label: str,
     *,
     position: Literal["old", "new"] | None = None,
-    env: dict[str, str] | None = None,
+    variables: dict[str, str] | None = None,
 ) -> TargetContext:
     return TargetContext(
         target=InPlaceTarget(dir=directory),
         dir=directory,
         label=label,
         position=position,
-        env=env,
+        env=None if variables is None else Env(name=label, vars=variables),
     )
 
 
@@ -121,7 +122,7 @@ async def test_collect_samples_when_one_target_carries_variables_does_lay_them_o
     calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
     targets = [
         _in_place_target("/a", "plain"),
-        _in_place_target("/b", "variant", env={"REPLACED": "own", "ADDED": "own"}),
+        _in_place_target("/b", "own", variables={"REPLACED": "own", "ADDED": "own"}),
     ]
     options = SamplingOptions(bench="run", prepare="prep", samples=2, timeout_seconds=1.0)
 
@@ -153,7 +154,7 @@ async def test_collect_samples_when_variable_differs_from_an_inherited_one_by_ca
     monkeypatch.setattr("sys.platform", platform)
     monkeypatch.setenv("SETUP_MODE", "inherited")
     calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
-    target = _in_place_target("/a", "variant", env={"Setup_Mode": "own"})
+    target = _in_place_target("/a", "own", variables={"Setup_Mode": "own"})
 
     await collect_samples(metric_lines_adapter, [target], _RUN_ONLY, asyncio.Event())
 

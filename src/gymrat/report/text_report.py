@@ -515,7 +515,7 @@ _DROPPED_ROUNDS_HINT = (
 )
 
 _NO_RUNTIME_HINT = (
-    "the bench output names no runtime, so gymrat cannot tell whether the variants took effect"
+    "the bench output names no runtime, so gymrat cannot tell whether the envs took effect"
 )
 
 _BAND_METHOD = f"noise band {PLUS_MINUS}(half-range × K)"
@@ -676,8 +676,8 @@ def footer_lines(
     return lines
 
 
-def _variant_hints(result: ComparisonResult) -> list[str]:
-    """The hint that nothing shows the variants took effect, when they named no runtime."""
+def _env_hints(result: ComparisonResult) -> list[str]:
+    """The hint that nothing shows the envs took effect, when no side named a runtime."""
     if all(side.env is None for side in result.sides):
         return []
     if any(side.runtimes for side in result.sides):
@@ -782,7 +782,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
     comparison table (single- or multi-candidate), a one-line verdict summary per
     candidate, the highlights block with any ``--fail-on`` gate trips, and — when
     non-empty — the footer of method lines and hints and the worktree-cleanup
-    footer. A variant's variables are never printed: they can hold secrets.
+    footer. An env's variables are never printed: they can hold secrets.
 
     Args:
         result: The comparison to draw.
@@ -826,7 +826,7 @@ def render_report(result: ComparisonResult, options: ReportOptions = DEFAULT_REP
             samples=display.samples,
             target_count=len(display.candidates) + 1,
         ),
-        *_variant_hints(display),
+        *_env_hints(display),
         *_render_worktree_footer(display),
     ]
     if footer:

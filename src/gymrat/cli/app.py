@@ -59,7 +59,7 @@ Examples:
 
   • gymrat compare main my-branch --bench "npm run bench" --fail-on geomean:2 --format json
 
-  • gymrat compare --variant node-old --variant node-new"""
+  • gymrat compare --env node-old --env node-new"""
 
 _MEASURE_EPILOGUE = """
 Examples:

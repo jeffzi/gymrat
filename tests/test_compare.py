@@ -4,8 +4,8 @@ Unit tests fake the bench processes to pin how ``compare`` assembles a
 :class:`ComparisonResult`: the metric union across targets, the star topology
 that judges every candidate against the shared baseline, and the
 candidate-paired restriction on the displayed baseline median. Others pin that the
-sample-balance refusal counts the baseline among the targets, and which variants,
-sides that carry environment variables, are refused before anything runs.
+sample-balance refusal counts the baseline among the targets, and which sides that
+run under an env are refused before anything runs.
 End-to-end tests drive real scratch repos and shell bench scripts through the full
 pipeline.
 """
@@ -20,7 +20,7 @@ from gymrat.compare import CompareOptions, compare
 from gymrat.errors import GymratError
 from gymrat.model import DEFAULT_UNSTABLE_NOISE_PCT
 from gymrat.sample_balance import require_balanced_samples
-from gymrat.sampling import TargetSpec
+from gymrat.sampling import Env, TargetSpec
 from gymrat.verdict import compute_verdicts
 from tests._git import (
     emit_bench,
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from gymrat.sampling import RunOptions
 
 type _Sides = Mapping[str, Mapping[str, str] | None]
-"""Each side's variables keyed by its label, the baseline first; ``None`` is not a variant."""
+"""Each side's variables keyed by its label, the baseline first; ``None`` runs under no env."""
 
 
 def _ignore(_message: str) -> None:
@@ -57,9 +57,17 @@ def _options(*, samples: int, candidate_targets: tuple[str, ...] = ("cand",)) ->
 
 
 def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) -> CompareOptions:
-    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label."""
+    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label.
+
+    The env of a side that has one takes the side's label as its name.
+    """
     baseline, *candidates = [
-        TargetSpec(label=label, target=target or label, env=env) for label, env in sides.items()
+        TargetSpec(
+            label=label,
+            target=target or label,
+            env=None if variables is None else Env(name=label, vars=variables),
+        )
+        for label, variables in sides.items()
     ]
     return CompareOptions(
         run=run,
@@ -171,11 +179,11 @@ async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
 
 
 # ---------------------------------------------------------------------------
-# Variants
+# Envs
 # ---------------------------------------------------------------------------
 
 
-async def test_compare_when_sides_carry_variables_does_report_each_sides_variables(
+async def test_compare_when_sides_run_under_envs_does_report_each_sides_env(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     sides: _Sides = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
@@ -183,7 +191,11 @@ async def test_compare_when_sides_carry_variables_does_report_each_sides_variabl
 
     result = await compare(_side_options(run_options(samples=6, prepare=None), sides))
 
-    assert [side.env for side in result.sides] == [{"MODE": "fast"}, {}, None]
+    assert [side.env for side in result.sides] == [
+        Env(name="base", vars={"MODE": "fast"}),
+        Env(name="bare", vars={}),
+        None,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -193,7 +205,7 @@ async def test_compare_when_sides_carry_variables_does_report_each_sides_variabl
         pytest.param({"base": None, "cand": {}}, "cand", id="candidate-without-variables"),
     ],
 )
-async def test_compare_when_variant_would_prepare_in_place_does_refuse_before_any_command_runs(
+async def test_compare_when_side_under_an_env_would_prepare_in_place_does_refuse_before_any_command_runs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, refused: str
 ):
     calls = install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 2))
@@ -205,7 +217,7 @@ async def test_compare_when_variant_would_prepare_in_place_does_refuse_before_an
     assert calls == []
 
 
-async def test_compare_when_two_variants_run_with_equal_environments_does_refuse_naming_both(
+async def test_compare_when_two_envs_give_equal_environments_does_refuse_naming_both(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     sides: _Sides = {
@@ -222,7 +234,7 @@ async def test_compare_when_two_variants_run_with_equal_environments_does_refuse
     assert "node-new" in str(caught.value)
 
 
-async def test_compare_when_the_shell_already_exports_what_sets_variants_apart_does_name_only_those_variables(
+async def test_compare_when_the_shell_already_exports_what_sets_envs_apart_does_name_only_those_variables(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     monkeypatch.setenv("EXPORTED_MODE", "banana")
@@ -282,7 +294,7 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
 
 
 @needs_posix_shell
-async def test_compare_when_variants_share_a_ref_does_prepare_each_in_its_own_worktree(repo: str):
+async def test_compare_when_envs_share_a_ref_does_prepare_each_in_its_own_worktree(repo: str):
     write_committed_bench(repo, 'echo "METRIC x=$(cat prepared)"\n')
     run = script_run_options(samples=2, prepare='echo "$LEVEL" > prepared')
     sides: _Sides = {"low": {"LEVEL": "1"}, "high": {"LEVEL": "2"}}
@@ -294,7 +306,7 @@ async def test_compare_when_variants_share_a_ref_does_prepare_each_in_its_own_wo
 
 
 @needs_posix_shell
-async def test_compare_when_equal_variants_share_a_ref_does_refuse_before_creating_a_worktree(
+async def test_compare_when_equal_envs_share_a_ref_does_refuse_before_creating_a_worktree(
     repo: str, tmp_path: Path
 ):
     _commit_bench(repo, 1)

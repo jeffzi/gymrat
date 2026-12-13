@@ -125,7 +125,7 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
 
 
 # ---------------------------------------------------------------------------
-# variants
+# envs
 # ---------------------------------------------------------------------------
 
 
@@ -138,10 +138,10 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
         pytest.param("NODE_VERSION", "2\x006", "NODE_VERSION", id="nul-in-value"),
     ],
 )
-def test_load_config_file_collecting_when_variant_variable_unusable_does_report_its_location(
+def test_load_config_file_collecting_when_env_variable_unusable_does_report_its_location(
     tmp_path: Path, variable: str, value: str, shown_variable: str
 ):
-    config_path = write_config(tmp_path, {"variants": {"node26": {"env": {variable: value}}}})
+    config_path = write_config(tmp_path, {"env": {"node26": {"vars": {variable: value}}}})
 
     result = load_config_file_collecting(config_path, required=False)
 
@@ -151,17 +151,22 @@ def test_load_config_file_collecting_when_variant_variable_unusable_does_report_
     assert "\0" not in result.problems[0]
 
 
-def test_load_config_file_collecting_when_variant_name_blank_does_report_the_name(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("name", "shown_name"),
+    [
+        pytest.param("  ", '"  "', id="blank"),
+        pytest.param("NODE_VERSION=26", "NODE_VERSION=26", id="equals-sign"),
+    ],
+)
+def test_load_config_file_collecting_when_env_name_unusable_does_report_the_name(
+    tmp_path: Path, name: str, shown_name: str
 ):
-    name = "  "
-    config_path = write_config(tmp_path, {"variants": {name: {"env": {"NODE_VERSION": "26"}}}})
+    config_path = write_config(tmp_path, {"env": {name: {"vars": {"NODE_OPTIONS": ""}}}})
 
     result = load_config_file_collecting(config_path, required=False)
 
     assert (result.config_file, len(result.problems)) == (None, 1)
-    assert "variants" in result.problems[0]
-    assert json.dumps(name) in result.problems[0]
+    assert shown_name in result.problems[0]
 
 
 # ---------------------------------------------------------------------------

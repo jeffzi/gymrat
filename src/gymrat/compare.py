@@ -8,9 +8,8 @@ candidate's delta at once. Each verdict is still sound evidence about its own
 candidate; the gap between two candidates' deltas is not a quantity this test
 measured.
 
-A side that carries environment variables is a variant. Variants that would run
-with equal environments, or prepare in a directory benched in place, are refused
-before any command runs.
+A side can run under an env. Envs that give equal environments, or a prepare under
+an env in a directory benched in place, are refused before any command runs.
 
 Rendering is the caller's job. Worktree cleanup and signal handling belong to
 :func:`~gymrat.worktree_sweep.run_with_worktrees`.
@@ -73,35 +72,29 @@ class CompareOptions:
 
 
 # ---------------------------------------------------------------------------
-# Variant refusals
+# Env refusals
 # ---------------------------------------------------------------------------
 
 
 def _command_env(variables: Mapping[str, str]) -> dict[str, str]:
-    """The environment a variant's commands see, less the variable gymrat overwrites."""
+    """The environment commands run under an env see, less the variable gymrat overwrites."""
     env = env_with(variables)
     # Every command's environment has this variable overwritten when it starts, so a
-    # value a variant gives it never reaches the command.
+    # value an env gives it never reaches the command.
     env.pop(NESTING_DEPTH_ENV, None)
     return env
 
 
-def _refuse_equal_variants(specs: Sequence[TargetSpec]) -> None:
-    """Refuse two variants whose commands would run with equal environments."""
-    variants = [
-        (spec.display_label, spec.env, _command_env(spec.env))
-        for spec in specs
-        if spec.env is not None
-    ]
-    for (label, declared, env), (other_label, other_declared, other_env) in combinations(
-        variants, 2
-    ):
-        if env != other_env:
+def _refuse_equal_envs(specs: Sequence[TargetSpec]) -> None:
+    """Refuse two sides whose envs give their commands equal environments."""
+    envs = [(spec.env, _command_env(spec.env.vars)) for spec in specs if spec.env is not None]
+    for (env, environment), (other_env, other_environment) in combinations(envs, 2):
+        if environment != other_environment:
             continue
-        message = f"Variants '{label}' and '{other_label}' would run with equal environments"
+        message = f"Envs '{env.name}' and '{other_env.name}' give commands equal environments"
         # A variable only one of them declares can leave them equal only when the
         # inherited environment already holds the declared value.
-        one_sided = platform_env(declared).keys() ^ platform_env(other_declared).keys()
+        one_sided = platform_env(env.vars).keys() ^ platform_env(other_env.vars).keys()
         held = sorted(one_sided - {NESTING_DEPTH_ENV})
         if held:
             message += f": the inherited environment already holds {', '.join(held)}"
@@ -112,17 +105,17 @@ def _refuse_equal_variants(specs: Sequence[TargetSpec]) -> None:
 
 
 def _refuse_in_place_prepare(sides: Sequence[tuple[TargetSpec, Target]]) -> None:
-    """Refuse a variant benched in place, where its prepare could overwrite another's."""
+    """Refuse an env on a target benched in place, where one prepare could overwrite another's."""
     for spec, target in sides:
         if spec.env is not None and isinstance(target, InPlaceTarget):
             message = (
-                f"Variant '{spec.display_label}' cannot run prepare in '{target.dir}': "
-                "variants benched in place could overwrite each other's setup"
+                f"Env '{spec.env.name}' cannot run prepare in '{target.dir}': "
+                "envs benched in place could overwrite each other's setup"
             )
             raise GymratError(
                 message,
                 hint=(
-                    "pass HEAD as the target to give each variant its own worktree; "
+                    "pass HEAD as the target to give each env its own worktree; "
                     "HEAD leaves out uncommitted edits"
                 ),
             )
@@ -138,7 +131,7 @@ class CandidateMeasurement:
     """One candidate's samples and the verdicts they earned against the baseline.
 
     Attributes:
-        side: The candidate's label, variables and runtimes.
+        side: The candidate's label, env and runtimes.
         samples: Per-round metric samples collected for the candidate.
         verdicts: The candidate's verdicts keyed by metric name.
     """
@@ -156,7 +149,7 @@ class ComparisonMeasurement:
     assembled after worktree cleanup has already run.
 
     Attributes:
-        baseline: The baseline's label, variables and runtimes.
+        baseline: The baseline's label, env and runtimes.
         baseline_samples: Per-round metric samples collected for the baseline.
         candidates: Measured candidates, each with its own verdicts.
         metric_meta: Resolved metric metadata keyed by metric name.
@@ -358,8 +351,8 @@ async def compare(options: CompareOptions) -> ComparisonResult:
 
     Raises:
         GymratError: When the sample count cannot balance the targets' run order
-            or two variants would run with equal environments (both refused
-            before any worktree is created), a variant would run prepare in a
+            or two envs give commands equal environments (both refused before
+            any worktree is created), prepare would run under an env in a
             directory benched in place, the adapter is unknown, or a target is
             neither a directory nor a resolvable ref.
         CommandError: When a prepare or bench command times out or exits
@@ -369,7 +362,7 @@ async def compare(options: CompareOptions) -> ComparisonResult:
     """
     run = options.run
     require_balanced_samples(run.sampling.samples, 1 + len(options.candidates))
-    _refuse_equal_variants([options.baseline, *options.candidates])
+    _refuse_equal_envs([options.baseline, *options.candidates])
     return await run_with_worktrees(
         partial(_compare_phase, options),
         partial(

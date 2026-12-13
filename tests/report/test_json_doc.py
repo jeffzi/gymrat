@@ -30,6 +30,7 @@ from gymrat.report.json_doc import (
 from gymrat.report.types import (
     CandidateMetric,
 )
+from gymrat.sampling import Env
 from gymrat.session.records import (
     Confirm,
     PairedSamples,
@@ -129,13 +130,15 @@ def test_render_json_when_candidate_unmeasured_does_null_every_field_but_its_lab
 # ---------------------------------------------------------------------------
 
 
-def test_render_json_when_side_env_empty_or_absent_does_emit_object_or_null():
+def test_render_json_when_side_has_an_env_or_none_does_emit_object_or_null():
     result = create_comparison_result(
         baseline_label="main",
-        baseline_env={},
+        baseline_env=Env(name="bare", vars={}),
         baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
         candidates=[
-            create_candidate(label="tuned", env={"NODE_ENV": "production"}),
+            create_candidate(
+                label="tuned", env=Env(name="release", vars={"NODE_ENV": "production"})
+            ),
             create_candidate(label="plain", runtimes=["node 26.15.0"]),
         ],
     )
@@ -144,11 +147,15 @@ def test_render_json_when_side_env_empty_or_absent_does_emit_object_or_null():
 
     assert doc["baseline"] == {
         "label": "main",
-        "env": {},
+        "env": {"name": "bare", "vars": {}},
         "runtimes": ["node 26.12.1", "bun 1.3.0"],
     }
     assert doc["candidates"] == [
-        {"label": "tuned", "env": {"NODE_ENV": "production"}, "runtimes": []},
+        {
+            "label": "tuned",
+            "env": {"name": "release", "vars": {"NODE_ENV": "production"}},
+            "runtimes": [],
+        },
         {"label": "plain", "env": None, "runtimes": ["node 26.15.0"]},
     ]
 

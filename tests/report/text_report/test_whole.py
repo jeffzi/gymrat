@@ -10,7 +10,7 @@ improving geomean row is styled here; verdict-cell colors live in
 ``test_verdicts``.
 
 The comparison table's run header override and label truncation, the runtimes
-listed under that header, the hint for variants that name no runtime, and the
+listed under that header, the hint for envs that name no runtime, and the
 measurement report's golden output are pinned here too.
 """
 
@@ -29,6 +29,7 @@ from gymrat.report.style import EMPHASIZED_DIRECTION_STYLES
 from gymrat.report.table_cells import METRIC_COLUMN_HEADER
 from gymrat.report.text_report import render_measure_report, render_report
 from gymrat.report.types import CandidateMetric, MetricComparison, ReportOptions
+from gymrat.sampling import Env
 from tests.report._assertions import (
     line_containing,
     line_starting_with,
@@ -61,7 +62,7 @@ from tests.report._verdicts import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from syrupy.assertion import SnapshotAssertion
 
@@ -415,18 +416,19 @@ def test_render_report_when_label_or_runtime_holds_markup_does_print_it_literall
 
 
 # ---------------------------------------------------------------------------
-# variants
+# envs
 # ---------------------------------------------------------------------------
 
 
-def test_render_report_when_variants_name_no_runtime_does_end_with_a_hint_about_it():
-    result = create_comparison_result(baseline_env={}, candidates=[create_candidate(env={})])
-    without_variants = render_report(create_comparison_result())
+def test_render_report_when_no_side_under_an_env_names_a_runtime_does_end_with_a_hint_about_it():
+    env = Env(name="bare", vars={})
+    result = create_comparison_result(baseline_env=env, candidates=[create_candidate(env=env)])
+    without_envs = render_report(create_comparison_result())
 
     report = render_report(result)
 
-    hint = report.removeprefix(without_variants).strip()
-    assert report.startswith(without_variants)
+    hint = report.removeprefix(without_envs).strip()
+    assert report.startswith(without_envs)
     assert hint
     assert "\n" not in hint
 
@@ -438,27 +440,27 @@ def test_render_report_when_variants_name_no_runtime_does_end_with_a_hint_about_
         pytest.param([], ["node 26.12.1"], id="only-candidate-names-one"),
     ],
 )
-def test_render_report_when_a_variant_names_a_runtime_does_render_as_without_variants(
+def test_render_report_when_a_side_under_an_env_names_a_runtime_does_render_as_without_envs(
     baseline_runtimes: list[str], candidate_runtimes: list[str]
 ):
-    def result_for(env: Mapping[str, str] | None) -> ComparisonResult:
+    def result_for(env: Env | None) -> ComparisonResult:
         return create_comparison_result(
             baseline_env=env,
             baseline_runtimes=baseline_runtimes,
             candidates=[create_candidate(env=env, runtimes=candidate_runtimes)],
         )
 
-    without_variants = render_report(result_for(None))
+    without_envs = render_report(result_for(None))
 
-    report = render_report(result_for({"NODE_ENV": "production"}))
+    report = render_report(result_for(Env(name="release", vars={"NODE_ENV": "production"})))
 
-    assert report == without_variants
+    assert report == without_envs
 
 
-def test_render_report_when_variants_name_no_runtime_does_not_print_their_variables():
+def test_render_report_when_no_side_under_an_env_names_a_runtime_does_not_print_their_variables():
     result = create_comparison_result(
-        baseline_env={"API_TOKEN": "maple"},
-        candidates=[create_candidate(env={"API_TOKEN": "cedar"})],
+        baseline_env=Env(name="old", vars={"API_TOKEN": "maple"}),
+        candidates=[create_candidate(env=Env(name="new", vars={"API_TOKEN": "cedar"}))],
     )
 
     report = render_report(result, ReportOptions(verbose=True))

@@ -230,15 +230,15 @@ def test_inspect_config_when_valid_file_provides_values_does_settle_from_it(
     assert result.config_path == str(tmp_path / "gymrat.toml")
 
 
-def test_inspect_config_when_file_declares_variants_does_settle_variables_by_name(
+def test_inspect_config_when_file_declares_envs_does_settle_variables_by_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     write_config(
         tmp_path,
         {
-            "variants": {
-                "node26": {"env": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
-                "no-env": {},
+            "env": {
+                "node26": {"vars": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""}},
+                "no-vars": {},
             }
         },
     )
@@ -247,9 +247,9 @@ def test_inspect_config_when_file_declares_variants_does_settle_variables_by_nam
     result = inspect_config(CliFlags())
 
     assert result.config is not None
-    assert result.config.variants == {
+    assert result.config.env == {
         "node26": {"NODE_VERSION": "26.12.1", "NODE_OPTIONS": ""},
-        "no-env": {},
+        "no-vars": {},
     }
 
 

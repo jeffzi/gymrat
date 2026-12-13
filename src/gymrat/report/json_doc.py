@@ -41,6 +41,7 @@ if TYPE_CHECKING:
         MetricComparison,
         MetricMeasurement,
     )
+    from gymrat.sampling import Env
     from gymrat.session.records import IterationRecord
     from gymrat.session.schema import WithheldReason
     from gymrat.verdict import KindAggregate
@@ -141,11 +142,15 @@ def render_probe_json(result: ProbeResult, *, budget: BudgetSummary | None = Non
     return render_document(document, budget)
 
 
+def _serialize_env(env: Env) -> dict[str, object]:
+    return {"name": env.name, "vars": dict(env.vars)}
+
+
 def _serialize_side(side: ComparedSide) -> dict[str, object]:
-    """One compared side; a null ``env`` marks a side that is not a variant."""
+    """One compared side; a null ``env`` marks a side that ran under none."""
     return {
         "label": side.label,
-        "env": None if side.env is None else dict(side.env),
+        "env": None if side.env is None else _serialize_env(side.env),
         "runtimes": list(side.runtimes),
     }
 

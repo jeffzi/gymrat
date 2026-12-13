@@ -97,8 +97,8 @@ def _refuse_mixed_versions(results: list[Any]) -> None:
                         f"The repset report measures case {json.dumps(case_id)} on two versions "
                         f"of runtime {json.dumps(runtime)}: {json.dumps(first)} and "
                         f"{json.dumps(version)} (run one version per bench command; to compare "
-                        "the two, give each a [variants.<name>] table in gymrat.toml and pass "
-                        "both names with --variant)"
+                        "the two, give each an [env.<name>] table in gymrat.toml and pass "
+                        "both names with --env)"
                     )
                     raise AdapterError(msg)
 

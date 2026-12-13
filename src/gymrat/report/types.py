@@ -16,10 +16,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
-
     from gymrat.config import KindEntry
     from gymrat.model import MetricVerdict, ResolvedMetricMeta
+    from gymrat.sampling import Env
     from gymrat.verdict import KindAggregate
     from gymrat.worktree_sweep import CleanupResult
 
@@ -75,14 +74,14 @@ class ComparedSide:
 
     Attributes:
         label: The side's display label.
-        env: The variables the side's commands ran with on top of the inherited
-            environment, or ``None`` when it is not a variant.
+        env: The env the side's commands ran under, or ``None`` when they ran
+            with the inherited environment alone.
         runtimes: Each distinct runtime the side's runs named, such as
             ``node 26.12.1``, in first-seen order; empty when the report names none.
     """
 
     label: str
-    env: Mapping[str, str] | None
+    env: Env | None
     runtimes: tuple[str, ...]
 
 
@@ -91,7 +90,7 @@ class CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
     Attributes:
-        side: The candidate's label, variables and runtimes.
+        side: The candidate's label, env and runtimes.
         kinds: One entry per kind the run reported, in first-appearance order.
     """
 

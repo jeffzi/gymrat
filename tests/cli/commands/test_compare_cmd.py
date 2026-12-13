@@ -4,7 +4,7 @@ These drive the command through :class:`typer.testing.CliRunner` against refs of
 a scratch repository whose bench script differs per branch, so config
 resolution and the compare engine run for real. They cover the fail-on gate
 tripping to exit 1, the refusal of a candidate it had nothing to judge, the
-empty-geomean warning, what ``--variant`` compares and refuses, the missing
+empty-geomean warning, what ``--env`` compares and refuses, the missing
 positionals, and the command trace. The fail-on gate evaluation is
 also driven directly. The budget time-left line and
 the tight-budget warning come from the shared ``emit_report`` path, pinned in
@@ -57,7 +57,7 @@ _RENAMED_BENCH = "#!/bin/sh\necho 'METRIC y=10'\n"
 #: A bench that reports ``main``'s metric beside one ``main`` never reports.
 _WIDER_BENCH = emit_bench(10) + "echo 'METRIC y=10'\n"
 
-#: The variants the config of ``variants_repo`` defines, each one's ``LEVEL`` by its name.
+#: The envs the config of ``envs_repo`` defines, each one's ``LEVEL`` by its name.
 _LEVELS = {"small": "1", "medium": "2", "large": "3"}
 
 
@@ -104,16 +104,16 @@ def compare_repo(repo: str) -> str:
 
 
 @pytest.fixture
-def variants_repo(repo: str) -> str:
-    """A repo with an open session, whose bench reports a variant's ``LEVEL`` as ``x``."""
+def envs_repo(repo: str) -> str:
+    """A repo with an open session, whose bench reports an env's ``LEVEL`` as ``x``."""
     unclosed = '#!/bin/sh\necho "METRIC x=${LEVEL:-7'
     _commit_bench(repo, unclosed + '}"\n', "bench")
     # ``main`` reports the level as is. The uncommitted edit reports ten times the
     # level, so a reading tells which of the two ran.
     Path(repo, "bench.sh").write_text(unclosed + '}0"\n', encoding="utf-8")
     open_session(repo)
-    variants = {name: {"env": {"LEVEL": level}} for name, level in _LEVELS.items()}
-    write_config(Path(repo), {"bench": "sh bench.sh", "variants": variants})
+    envs = {name: {"vars": {"LEVEL": level}} for name, level in _LEVELS.items()}
+    write_config(Path(repo), {"bench": "sh bench.sh", "env": envs})
     return repo
 
 
@@ -280,7 +280,7 @@ def test_should_fail_gate_when_evaluated_does_trip_only_on_a_matching_gating_con
 
 
 # ---------------------------------------------------------------------------
-# --variant
+# --env
 # ---------------------------------------------------------------------------
 
 
@@ -291,11 +291,11 @@ def test_should_fail_gate_when_evaluated_does_trip_only_on_a_matching_gating_con
         pytest.param(["main"], [3, 1, 2], id="given-target"),
     ],
 )
-@pytest.mark.usefixtures("variants_repo")
-def test_compare_when_variants_given_does_compare_them_on_one_target_in_flag_order(
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_envs_given_does_compare_them_on_one_target_in_flag_order(
     target: list[str], medians: list[int]
 ):
-    flags = ["--variant", "large", "--variant", "small", "--variant", "medium"]
+    flags = ["--env", "large", "--env", "small", "--env", "medium"]
 
     result = runner.invoke(app, ["compare", *target, *flags, "--format", "json"])
 
@@ -313,22 +313,22 @@ def test_compare_when_variants_given_does_compare_them_on_one_target_in_flag_ord
 @pytest.mark.parametrize(
     ("argv", "named"),
     [
-        pytest.param(["main", "--variant", "small"], "small", id="single-variant"),
+        pytest.param(["main", "--env", "small"], "small", id="single-env"),
         pytest.param(
-            ["main", "HEAD", "--variant", "small", "--variant", "large"], "HEAD", id="second-target"
+            ["main", "HEAD", "--env", "small", "--env", "large"], "HEAD", id="second-target"
         ),
         pytest.param(
-            ["old=main", "--variant", "small", "--variant", "large"],
+            ["old=main", "--env", "small", "--env", "large"],
             "old=main",
             id="labeled-target",
         ),
     ],
 )
-def test_compare_when_variants_misused_does_exit_two_naming_the_culprit(
-    argv: list[str], named: str, variants_repo: str
+def test_compare_when_envs_misused_does_exit_two_naming_the_culprit(
+    argv: list[str], named: str, envs_repo: str
 ):
     # A ref of that very name would bench if the label were not refused.
-    run_git(["branch", "old=main"], variants_repo)
+    run_git(["branch", "old=main"], envs_repo)
 
     result = runner.invoke(app, ["compare", *argv])
 
@@ -336,9 +336,9 @@ def test_compare_when_variants_misused_does_exit_two_naming_the_culprit(
     assert named in _messages(result.stderr)
 
 
-@pytest.mark.usefixtures("variants_repo")
-def test_compare_when_variant_undefined_does_exit_two_listing_the_defined_ones():
-    result = runner.invoke(app, ["compare", "--variant", "small", "--variant", "banana"])
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_env_undefined_does_exit_two_listing_the_defined_ones():
+    result = runner.invoke(app, ["compare", "--env", "small", "--env", "banana"])
 
     messages = _messages(result.stderr)
     assert result.exit_code == 2
@@ -348,38 +348,41 @@ def test_compare_when_variant_undefined_does_exit_two_listing_the_defined_ones()
 @pytest.mark.parametrize(
     ("name", "table"),
     [
-        pytest.param("banana", "[variants.banana]", id="bare-name"),
-        pytest.param("node-26.15", '[variants."node-26.15"]', id="name-with-a-dot"),
-        pytest.param("a\x7fb", '[variants."a\\u007fb"]', id="name-with-a-delete-character"),
+        pytest.param("banana", "[env.banana]", id="bare-name"),
+        pytest.param("node-26.15", '[env."node-26.15"]', id="name-with-a-dot"),
+        pytest.param("a\x7fb", '[env."a\\u007fb"]', id="name-with-a-delete-character"),
     ],
 )
-def test_compare_when_config_defines_no_variant_does_exit_two_naming_the_table_to_add(
+def test_compare_when_config_defines_no_env_does_exit_two_naming_the_table_to_add(
     name: str, table: str, repo: str
 ):
     write_config(Path(repo), {"bench": "sh bench.sh"})
 
-    result = runner.invoke(app, ["compare", "--variant", name, "--variant", "cherry"])
+    result = runner.invoke(app, ["compare", "--env", name, "--env", "cherry"])
 
     assert result.exit_code == 2
     assert table in _messages(result.stderr)
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("value", "shown"),
     [
-        pytest.param("", id="blank"),
-        pytest.param("maple\ncedar", id="line-break"),
+        pytest.param("NODE_VERSION=26", "NODE_VERSION=26", id="assignment"),
+        pytest.param(" ", '" "', id="blank"),
+        pytest.param("maple\ncedar", '"maple\\ncedar"', id="line-break"),
     ],
 )
-def test_compare_when_no_config_can_define_the_variant_does_exit_two_suggesting_no_table(
-    name: str, repo: str
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_env_value_cannot_be_a_name_does_exit_two_naming_it_not_the_defined_ones(
+    value: str, shown: str
 ):
-    write_config(Path(repo), {"bench": "sh bench.sh"})
+    result = runner.invoke(app, ["compare", "--env", value, "--env", "cherry"])
 
-    result = runner.invoke(app, ["compare", "--variant", name, "--variant", "cherry"])
-
+    messages = _messages(result.stderr)
     assert result.exit_code == 2
-    assert "[variants." not in _messages(result.stderr)
+    assert shown in messages
+    # An undefined env lists the defined ones; a value no config can define must not.
+    assert [name for name in _LEVELS if name in messages] == []
 
 
 # ---------------------------------------------------------------------------
@@ -394,8 +397,8 @@ def test_compare_when_no_config_can_define_the_variant_does_exit_two_suggesting_
         pytest.param(["main"], "'CANDIDATES", id="baseline-alone"),
     ],
 )
-@pytest.mark.usefixtures("variants_repo")
-def test_compare_when_a_side_is_missing_without_variants_does_exit_two_naming_it(
+@pytest.mark.usefixtures("envs_repo")
+def test_compare_when_a_side_is_missing_without_envs_does_exit_two_naming_it(
     argv: list[str], missing: str
 ):
     result = runner.invoke(app, ["compare", *argv])
@@ -410,17 +413,17 @@ def test_compare_when_a_side_is_missing_without_variants_does_exit_two_naming_it
 # ---------------------------------------------------------------------------
 
 
-def test_compare_when_variants_given_does_record_their_names_without_variables(
-    variants_repo: str,
+def test_compare_when_envs_given_does_record_their_names_without_variables(
+    envs_repo: str,
 ):
-    argv = ["compare", "main", "--variant", "large", "--variant", "small"]
+    argv = ["compare", "main", "--env", "large", "--env", "small"]
 
     result = runner.invoke(app, argv)
 
     assert result.exit_code == 0, result.stderr
-    assert last_command_record(variants_repo).args == {
+    assert last_command_record(envs_repo).args == {
         "target": "main",
-        "variants": ["large", "small"],
+        "envs": ["large", "small"],
     }
 
 

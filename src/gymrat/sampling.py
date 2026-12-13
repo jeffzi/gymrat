@@ -11,8 +11,8 @@ an odd one) each target holds each run position equally often, and runs directly
 after each other target equally often. Two targets alternate, baseline first. A
 sample count that is not a multiple of the cycle is refused before any command
 runs. An optional prepare command runs once per target, in target order, before
-sampling begins. A target that carries environment variables runs both commands
-with them laid over the inherited environment.
+sampling begins. A target that carries an env runs both commands with its
+variables laid over the inherited environment.
 
 A single policy site turns a failed command (non-zero exit or timeout) into a
 :class:`~gymrat.errors.CommandError`, so a failure anywhere stops the schedule
@@ -72,6 +72,20 @@ from gymrat.utils import (
 
 
 @dataclass(frozen=True, slots=True)
+class Env:
+    """A named set of variables a target's commands run with, declared as ``[env.<name>]``.
+
+    Attributes:
+        name: The name the config declares it under.
+        vars: The variables laid over the inherited environment, values by
+            variable name; empty when the env sets none.
+    """
+
+    name: str
+    vars: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
 class TargetSpec:
     """One target a comparison or measurement names, before resolution.
 
@@ -80,14 +94,13 @@ class TargetSpec:
             resolved target (a ref's name or a directory's basename).
         target: A git ref (resolved to a throwaway worktree) or a filesystem
             directory path (benched in place).
-        env: The variables the target's commands run with on top of the
-            inherited environment, or ``None`` when the target is not a variant.
-            An empty mapping is a variant that sets no variables.
+        env: The env the target's commands run under, or ``None`` to run them
+            with the inherited environment alone.
     """
 
     label: str | None
     target: str
-    env: Mapping[str, str] | None = None
+    env: Env | None = None
 
     @property
     def display_label(self) -> str:
@@ -105,15 +118,15 @@ class TargetContext:
         label: The target's display label.
         position: Which side of a comparison the target occupies, or ``None``
             when the run is not a two-sided comparison.
-        env: The variables the commands run with on top of the inherited
-            environment, or ``None`` when the target is not a variant.
+        env: The env the commands run under, or ``None`` to run them with the
+            inherited environment alone.
     """
 
     target: Target
     dir: str
     label: str
     position: Literal["old", "new"] | None = None
-    env: Mapping[str, str] | None = None
+    env: Env | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -372,7 +385,7 @@ async def _run_command(  # noqa: PLR0913, PLR0917 -- one parameter per command-e
     abort: asyncio.Event,
 ) -> ExecResult:
     """Run one command and return its zero-exit result, or raise on failure."""
-    env = None if ctx.env is None else env_with(ctx.env)
+    env = None if ctx.env is None else env_with(ctx.env.vars)
     result = await exec(
         command, ExecOptions(cwd=ctx.dir, timeout_ms=timeout_ms, abort=abort, env=env)
     )
@@ -624,7 +637,7 @@ def to_context(
 
     Args:
         spec: The target as the caller named it, carrying any explicit label
-            and variables.
+            and env.
         target: What ``spec`` resolved to.
         repo_dir: The repository a ref's worktree is added from.
         worktrees: The live registry of claimed worktrees, appended to in place.
