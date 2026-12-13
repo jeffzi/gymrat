@@ -63,13 +63,22 @@ def test_load_config_file_collecting_when_parser_rejects_document_does_report_pa
 # ---------------------------------------------------------------------------
 
 
-def test_load_config_file_collecting_when_key_unknown_does_report_its_path(tmp_path: Path):
-    config_path = write_config(tmp_path, {"bench": "name", "badKey": "value"})
+@pytest.mark.parametrize(
+    ("config", "key_path"),
+    [
+        pytest.param({"bench": "name", "badKey": "value"}, "badKey", id="top-level"),
+        pytest.param({"hooks": {"badKey": "value"}}, "hooks.badKey", id="nested-table"),
+    ],
+)
+def test_load_config_file_collecting_when_key_unknown_does_report_its_path(
+    tmp_path: Path, config: dict[str, object], key_path: str
+):
+    config_path = write_config(tmp_path, config)
 
     config_file, problems = load_config_file_collecting(config_path, required=False)
 
     assert (config_file, len(problems)) == (None, 1)
-    assert problems[0].endswith(": badKey")
+    assert problems[0].endswith(f": {key_path}")
 
 
 # ---------------------------------------------------------------------------
