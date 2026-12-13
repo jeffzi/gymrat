@@ -84,7 +84,6 @@
     "pytest",
     "pytestmark",
     "pythonpath",
-    "pyyaml",
     "rankdata",
     "RDONLY",
     "RDWR",

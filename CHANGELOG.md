@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the baseline; update any script that reads 0 as a pass for such a run.
 - **Breaking:** Remove `band_pct` from each candidate of a metric in the `compare --format json`
   document; read `noise_pct` where `method` is `band`.
+- **Breaking:** Publish the AsyncAPI description of the logs as `schemas/asyncapi.json` instead of
+  `schemas/asyncapi.yaml`; point any tool that reads it at the new file.
 
 ### Fixed
 

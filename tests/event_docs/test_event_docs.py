@@ -548,10 +548,10 @@ def test_render_reference_when_called_does_describe_a_reader_operation():
 # ---------------------------------------------------------------------------
 
 
-def test_import_event_docs_when_loaded_does_not_import_the_cli_package_or_yaml():
+def test_import_event_docs_when_loaded_does_not_import_the_cli_package():
     loaded = modules_imported_by("gymrat.event_docs")
 
-    assert loaded_under(loaded, "gymrat.cli", "yaml") == []
+    assert loaded_under(loaded, "gymrat.cli") == []
 
 
 # ---------------------------------------------------------------------------

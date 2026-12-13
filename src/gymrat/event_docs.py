@@ -70,7 +70,6 @@ SUPERVISOR_LOG_ADDRESS = f"{SESSION_DIR_NAME}/{supervisor_log_name('<ms>')}"
 _SCHEMA_FORMAT = "application/schema+json;version=draft-2020-12"
 _SCHEMA_BASE_URL = "https://github.com/jeffzi/gymrat/schemas/"
 _DRAFT_2020_12 = "https://json-schema.org/draft/2020-12/schema"
-_YAML_WIDTH = 100
 
 # ---------------------------------------------------------------------------
 # Model registries and reader specs
@@ -241,7 +240,7 @@ def render_asyncapi(
         schemas: The (session_log, supervisor_log) tuple returned by render_json_schemas().
 
     Returns:
-        The AsyncAPI 3.0.0 document as a nested dict, ready for YAML
+        The AsyncAPI 3.0.0 document as a nested dict, ready for JSON
         serialization.
     """
     messages: dict[str, object] = {}
@@ -612,19 +611,14 @@ def render_json_schemas() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def render_all() -> dict[str, str]:
     """Return a dict mapping repo-relative path to rendered text for each artifact."""
-    # Imported here so that importing the module does not pull in PyYAML at load time.
-    import yaml  # noqa: PLC0415
-
     schemas = render_json_schemas()
-    asyncapi_yaml = yaml.safe_dump(
-        render_asyncapi(schemas), sort_keys=False, allow_unicode=True, width=_YAML_WIDTH
-    )
+    asyncapi = json.dumps(render_asyncapi(schemas), indent=2, ensure_ascii=False)
     return {
         **{
             f"schemas/{log.schema_file}": json.dumps(schema, indent=2, sort_keys=True) + "\n"
             for log, schema in zip(_LOGS, schemas, strict=True)
         },
-        "schemas/asyncapi.yaml": asyncapi_yaml,
+        "schemas/asyncapi.json": asyncapi + "\n",
         "docs/event-reference.md": render_reference(schemas),
     }
 
