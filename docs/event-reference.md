@@ -475,5 +475,5 @@ Each reader operation consumes a subset of record or event types from one log fi
   and after a tool call that grew it. Types: `session`, `baseline`, `iteration`, `keep`, `discard`,
   `hook`, `finalize`, `stop`
 - **dashboard** (channel: `supervisor-log`): Streams supervisor events for live dashboard display.
-  Types: `launch`, `thinking_update`, `tool_start`, `tool_end`, `text_delta`, `usage_update`, `cap`,
-  `model_phase`, `turn_end`, `follow_up`, `compaction`
+  Types: `thinking_update`, `tool_start`, `tool_end`, `text_delta`, `usage_update`, `cap`,
+  `model_phase`, `launch`, `turn_end`, `follow_up`, `compaction`

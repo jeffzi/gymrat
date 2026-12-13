@@ -316,15 +316,15 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
         msg = f"Cannot access {config_path}: {error}"
         raise GymratError(msg, hint="Check directory permissions.") from error
 
-    # An existing config is kept as-is, so its bench command stands in for the flag.
-    config_content = None if config_exists else _prepare_config(request)
-    skill_content = read_bundled_skill() if request.install_skill else None
-
     blocked = _blocked_paths(base_dir, request)
     if blocked:
         paths = ", ".join(blocked)
         msg = f"Blocked path: {paths}"
         raise GymratError(msg, hint="Remove or rename the blocking entry and re-run.")
+
+    # An existing config is kept as-is, so its bench command stands in for the flag.
+    config_content = None if config_exists else _prepare_config(request)
+    skill_content = read_bundled_skill() if request.install_skill else None
 
     artifacts: list[ScaffoldArtifact] = []
     created_directories: list[Path] = []

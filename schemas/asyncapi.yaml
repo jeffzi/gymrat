@@ -95,7 +95,6 @@ operations:
     channel:
       $ref: '#/channels/supervisor-log'
     messages:
-    - $ref: '#/channels/supervisor-log/messages/launch'
     - $ref: '#/channels/supervisor-log/messages/thinking_update'
     - $ref: '#/channels/supervisor-log/messages/tool_start'
     - $ref: '#/channels/supervisor-log/messages/tool_end'
@@ -103,6 +102,7 @@ operations:
     - $ref: '#/channels/supervisor-log/messages/usage_update'
     - $ref: '#/channels/supervisor-log/messages/cap'
     - $ref: '#/channels/supervisor-log/messages/model_phase'
+    - $ref: '#/channels/supervisor-log/messages/launch'
     - $ref: '#/channels/supervisor-log/messages/turn_end'
     - $ref: '#/channels/supervisor-log/messages/follow_up'
     - $ref: '#/channels/supervisor-log/messages/compaction'

@@ -187,10 +187,7 @@ READERS: dict[str, ReaderSpec] = {
     ),
     "dashboard": ReaderSpec(
         channel=_SUPERVISOR_LOG.channel,
-        models=(
-            LaunchEvent,
-            *(model for model in _SUPERVISOR_LOG.models if model is not LaunchEvent),
-        ),
+        models=_SUPERVISOR_LOG.models,
         description="Streams supervisor events for live dashboard display.",
     ),
 }
