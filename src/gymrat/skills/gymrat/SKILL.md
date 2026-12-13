@@ -292,6 +292,8 @@ further measurement and report what the probes measured.
 
 2. **When a hook fails outside supervise, report the failure and pause for the user to decide.**
    `iterate` succeeds even when a hook fails, so a silently-ignored failure reaches `keep` unnoticed.
+   With `--format json`, check `hooks` after each `iterate`: an entry with a non-zero `exit_code`, or
+   with `timed_out` true, is a hook that failed.
 
 3. **Never run concurrent sessions.** Every command that runs the bench — `measure` and `compare`
    included — or mutates the session holds a per-repository lock, and a second gymrat process

@@ -19,10 +19,12 @@ from typing import TYPE_CHECKING
 from pydantic_core import to_json
 
 from gymrat.metric_name import parse as parse_metric_name
-from gymrat.model import BandVerdict, verdict_stats
+from gymrat.model import verdict_stats
 from gymrat.report.tally import count_verdicts
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from gymrat.loop.discard import DiscardResult
     from gymrat.loop.finalize import FinalizeResult
     from gymrat.loop.keep import KeepResult
@@ -40,7 +42,7 @@ if TYPE_CHECKING:
         MetricComparison,
         MetricMeasurement,
     )
-    from gymrat.session.records import IterationRecord, StopRecord
+    from gymrat.session.records import HookRecord, IterationRecord, StopRecord
     from gymrat.session.schema import WithheldReason
     from gymrat.verdict import KindAggregate
     from gymrat.worktree_sweep import CleanupResult
@@ -198,9 +200,8 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
         field is null when ``verdict`` is ``None``. Otherwise ``noise_pct`` is
         null for an exact verdict, ``detectable_pct`` is null for an exact
         verdict and when no figure applies, ``p`` is set only for a permutation
-        verdict, ``band_pct`` repeats ``noise_pct`` for a band verdict and is null
-        for the other methods, and ``reason``, why a no-signal verdict was
-        withheld, is null for an exact verdict and when none was withheld.
+        verdict, and ``reason``, why a no-signal verdict was withheld, is null for
+        an exact verdict and when none was withheld.
     """
     name: str | None = None
     method: str | None = None
@@ -208,15 +209,12 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
     p: float | None = None
     noise_pct: float | None = None
     detectable_pct: float | None = None
-    band_pct: float | None = None
     reason: WithheldReason | None = None
     if verdict is not None:
         name = verdict.verdict
         method = verdict.method
         delta = verdict.delta
         p, noise_pct, reason, detectable_pct = verdict_stats(verdict)
-        if isinstance(verdict, BandVerdict):
-            band_pct = noise_pct
     return {
         "verdict": name,
         "method": method,
@@ -224,7 +222,6 @@ def _verdict_fields(verdict: MetricVerdict | None) -> dict[str, object]:
         "noise_pct": noise_pct,
         "detectable_pct": detectable_pct,
         "p": p,
-        "band_pct": band_pct,
         "reason": reason,
     }
 
@@ -295,8 +292,16 @@ def _serialize_worktrees(cleanup: CleanupResult) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def iterate_document(record: IterationRecord) -> dict[str, object]:
-    """Seq, outcome, primary summary, per-metric verdicts, and confirm results."""
+def iterate_document(record: IterationRecord, hooks: Sequence[HookRecord]) -> dict[str, object]:
+    """Seq, outcome, primary summary, per-metric verdicts, confirm results, and hook runs.
+
+    Args:
+        record: The measured iteration to render.
+        hooks: The hook stages that ran around it, in run order; empty when none did.
+
+    Returns:
+        The document, for :func:`render_document` to serialize.
+    """
     primary, confirm = record.primary, record.confirm
     return {
         "seq": record.seq,
@@ -305,6 +310,10 @@ def iterate_document(record: IterationRecord) -> dict[str, object]:
         "primary": {"kind": primary.kind, "delta_pct": primary.delta_pct, "name": primary.name},
         "metrics": {name: verdict.model_dump() for name, verdict in record.metrics.items()},
         "confirm": None if confirm is None else confirm.model_dump(exclude={"samples"}),
+        "hooks": [
+            {"stage": hook.stage, "exit_code": hook.exit_code, "timed_out": hook.timed_out}
+            for hook in hooks
+        ],
     }
 
 

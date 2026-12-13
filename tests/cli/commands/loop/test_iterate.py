@@ -66,6 +66,7 @@ from tests.loop.iterate._fixtures import (
     install_improved_bench,
     write_iterate_session,
 )
+from tests.loop.iterate._hooks import HookScripts
 from tests.session._budget import install_budget, install_budget_with_ten_minutes_left
 from tests.session.records._fixtures import (
     last_command_record,
@@ -373,6 +374,32 @@ def test_iterate_command_when_format_json_and_stop_condition_does_emit_stop_docu
 
     assert result.exit_code == 1
     assert "budget" in json.loads(result.stdout)
+
+
+@pytest.mark.usefixtures("improved_bench")
+def test_iterate_command_when_format_json_with_hooks_does_list_each_stage_in_run_order(repo: str):
+    write_iterate_session(repo)
+    scripts = HookScripts(repo)
+    before = scripts.failing_content_of("before", "", "no warm copy\n")
+    write_bench_config(repo, hooks={"before": before, "after": scripts.printing("bye")})
+
+    result = runner.invoke(app, ["iterate", "--format", "json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["hooks"] == [
+        {"stage": "before", "exit_code": 3, "timed_out": False},
+        {"stage": "after", "exit_code": 0, "timed_out": False},
+    ]
+
+
+@pytest.mark.usefixtures("improved_bench")
+def test_iterate_command_when_format_json_without_hooks_does_list_none(repo: str):
+    write_iterate_session(repo)
+
+    result = runner.invoke(app, ["iterate", "--bench", "npm run bench", "--format", "json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["hooks"] == []
 
 
 # ---------------------------------------------------------------------------

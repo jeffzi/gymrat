@@ -271,7 +271,7 @@ def iterate(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         write_budget_report(
             root,
             flags,
-            document=lambda: iterate_document(result.record),
+            document=lambda: iterate_document(result.record, result.hooks),
             text_report=result.report,
         )
 

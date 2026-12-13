@@ -262,11 +262,14 @@ class IterateResult:
     Attributes:
         record: The record appended to the session log.
         report: The iteration as the agent reads it — header, comparison table,
-            verdict block.
+            verdict block, between the reports of the hooks that ran.
+        hooks: The record of each hook stage that ran, in run order; empty when
+            none did.
     """
 
     record: IterationRecord
     report: str
+    hooks: tuple[HookRecord, ...]
 
 
 # ---------------------------------------------------------------------------
@@ -421,7 +424,8 @@ async def iterate_session(
             environment and TTY.
 
     Returns:
-        The appended record and the report to print for it.
+        The appended record, the report to print for it, and the records of the
+        hooks that ran.
 
     Raises:
         GymratError: When no session has been started, when the last iteration is
@@ -440,7 +444,7 @@ async def iterate_session(
     start_ms = utils.monotonic_ms()
     seq = state.last_seq + 1
     ctx = IterationContext(session=session, config=config, options=opts, jsonl_path=jsonl_path)
-    before_report = await _hook_stage(
+    before = await _hook_stage(
         ctx,
         seq,
         stage="before",
@@ -468,7 +472,7 @@ async def iterate_session(
         IterationRecorded(outcome=record.outcome, at_ms=utils.monotonic_ms()),
     )
 
-    after_report = await _hook_stage(
+    after = await _hook_stage(
         ctx,
         seq,
         stage="after",
@@ -477,10 +481,16 @@ async def iterate_session(
     )
 
     iteration_report = render_iteration(judged, seq, judgment, color=color)
-    report = "\n".join(
-        part for part in (before_report, iteration_report, after_report) if part != ""
+    parts = (
+        before.report if before is not None else "",
+        iteration_report,
+        after.report if after is not None else "",
     )
-    return IterateResult(record=record, report=report)
+    return IterateResult(
+        record=record,
+        report="\n".join(part for part in parts if part != ""),
+        hooks=tuple(run.record for run in (before, after) if run is not None),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -633,7 +643,7 @@ async def _hook_stage(
     stage: HookStage,
     last_iteration: IterationRecord | None,
     iteration_count: int,
-) -> str:
+) -> HookRun | None:
     """Run one lifecycle hook stage, bracketed by progress events and recorded in the log.
 
     A stage with no configured command runs no process, appends no record, and
@@ -647,13 +657,12 @@ async def _hook_stage(
         iteration_count: How many iterations the log holds as of this stage.
 
     Returns:
-        The text to print for the hook — empty when there was no hook or it
-        said nothing.
+        The hook's record and report, or ``None`` when the stage has no command.
     """
     hooks = ctx.config.hooks
     command = None if hooks is None else (hooks.before if stage == "before" else hooks.after)
     if command is None:
-        return ""
+        return None
     on_progress = ctx.options.on_progress
     emit_progress(on_progress, HookStarted(stage=stage, at_ms=utils.monotonic_ms()))
     run = await run_hook(
@@ -669,7 +678,7 @@ async def _hook_stage(
     )
     append_record(ctx.jsonl_path, run.record)
     emit_progress(on_progress, HookFinished(stage=stage, at_ms=utils.monotonic_ms()))
-    return run.report
+    return run
 
 
 # ---------------------------------------------------------------------------

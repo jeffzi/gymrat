@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `[env.<name>]` table in `gymrat.toml`.
 - Show the versions each variant of a comparison ran on, in the text report and the JSON document,
   when the adapter reports them, as `repset` does.
+- List each hook that ran, with its exit code and whether it timed out, in the
+  `iterate --format json` document.
 
 ### Changed
 
@@ -21,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an object with `label`, `env` and `versions`; read `label` where you read the string.
 - **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
   with the baseline; update any script that reads 0 as a pass for such a run.
+- **Breaking:** Remove `band_pct` from each candidate of a metric in the `compare --format json`
+  document; read `noise_pct` where `method` is `band`.
 
 ### Fixed
 

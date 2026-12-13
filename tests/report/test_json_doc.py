@@ -3,8 +3,8 @@
 These cover the compare document (``compare_document``), the measure document
 (``measure_document``), and the probe document (``probe_document``),
 including their per-metric and per-candidate serialization and worktree
-sections. They also cover the iterate document's confirm object, the start
-document's archived field (``start_document``), the discard document's ``seq``
+sections. They also cover the iterate document's confirm object and hook
+entries, the start document's archived field (``start_document``), the discard document's ``seq``
 and ``measured`` fields (``discard_document``), and the budget
 ``render_document`` appends.
 """
@@ -51,6 +51,7 @@ from tests.session.records._fixtures import (
     ARCHIVED_SESSION_ID,
     ARCHIVED_SESSION_PATH,
     discard_record,
+    hook_record,
     iteration_record,
     start_result,
 )
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-def test_compare_document_when_band_verdict_does_serialize_the_band_width():
+def test_compare_document_when_band_verdict_does_report_the_band_as_noise_without_a_p_value():
     result = create_comparison_result(
         metrics={"decode/time": band_metric(verdict="no-signal", delta=-1, noise_pct=4.0)},
     )
@@ -75,7 +76,7 @@ def test_compare_document_when_band_verdict_does_serialize_the_band_width():
         "candidates"
     ][0]
 
-    assert candidate["band_pct"] == 4.0
+    assert (candidate["method"], candidate["noise_pct"], candidate["p"]) == ("band", 4.0, None)
 
 
 def test_compare_document_when_verdict_carries_a_reason_and_a_detectable_change_does_serialize_both():
@@ -111,7 +112,6 @@ _UNMEASURED_ROW: dict[str, object] = {
     "noise_pct": None,
     "detectable_pct": None,
     "p": None,
-    "band_pct": None,
     "reason": None,
 }
 
@@ -222,9 +222,17 @@ def test_iterate_document_when_rerun_varies_does_serialize_the_confirm_object(
 ):
     record = iteration_record(confirm=confirm)
 
-    doc = json.loads(render_document(iterate_document(record)))
+    doc = json.loads(render_document(iterate_document(record, hooks=())))
 
     assert doc["confirm"] == expected
+
+
+def test_iterate_document_when_hook_timed_out_does_serialize_its_stage_exit_code_and_timeout():
+    hook = hook_record(stage="after", exit_code=1, timed_out=True)
+
+    doc = json.loads(render_document(iterate_document(iteration_record(), hooks=(hook,))))
+
+    assert doc["hooks"] == [{"stage": "after", "exit_code": 1, "timed_out": True}]
 
 
 # ---------------------------------------------------------------------------

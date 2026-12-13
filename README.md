@@ -434,9 +434,10 @@ stdin:
 A `before` hook gets the previous iteration's record in `last_iteration`, or `null` on the first
 iteration. An `after` hook gets the record gymrat just appended for this `seq`.
 
-gymrat reports a hook's non-zero exit in the iteration output; the iteration still succeeds. Under
-`supervise`, a failed hook ends the run and leaves the iteration it bracketed for a person to keep or
-discard. gymrat kills a hook that runs longer than 30 seconds.
+gymrat reports a hook's non-zero exit in the iteration output; the iteration still succeeds. With
+`--format json`, read the `hooks` list: it holds the `stage`, `exit_code` and `timed_out` of each
+hook that ran. Under `supervise`, a failed hook ends the run and leaves the iteration it bracketed
+for a person to keep or discard. gymrat kills a hook that runs longer than 30 seconds.
 
 An `after` hook must not modify the experiment worktree: gymrat captures the worktree's contents when
 it measures, so anything the hook changes afterwards goes unrecorded.
