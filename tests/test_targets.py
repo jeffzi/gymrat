@@ -116,6 +116,43 @@ def test_resolve_target_when_input_is_not_a_commit_does_raise_naming_it(repo: st
 
 
 @pytest.fixture
+def unresolvable_target_hint(repo: str) -> str | None:
+    """The hint carried by the error for a target that names nothing in ``repo``."""
+    with pytest.raises(GymratError) as exc_info:
+        resolve_target("banana", repo)
+    return exc_info.value.hint
+
+
+def test_resolve_target_when_input_is_a_negated_revision_does_raise_like_an_unresolvable_target(
+    repo: str, unresolvable_target_hint: str | None
+):
+    with pytest.raises(GymratError) as exc_info:
+        resolve_target("^HEAD", repo)
+
+    assert "'^HEAD'" in str(exc_info.value)
+    assert unresolvable_target_hint is not None
+    assert exc_info.value.hint == unresolvable_target_hint
+
+
+@pytest.mark.parametrize(
+    "ref",
+    [
+        pytest.param("HEAD^", id="parent-suffix"),
+        pytest.param(":/^speed", id="anchored-message-search"),
+    ],
+)
+def test_resolve_target_when_a_caret_does_not_negate_the_input_does_return_the_commit(
+    repo: str, ref: str
+):
+    sha = commit_all(repo, "speed up parser", file="parser.txt")
+    commit_all(repo, "unrelated", file="other.txt")
+
+    result = resolve_target(ref, repo)
+
+    assert result == RefTarget(ref=ref, resolved_sha=sha)
+
+
+@pytest.fixture
 def stat_failing_target(tmp_path: Path) -> Path:
     """A path whose stat fails with an errno other than ENOENT or ENOTDIR: a symlink loop."""
     loop = tmp_path / "loop"

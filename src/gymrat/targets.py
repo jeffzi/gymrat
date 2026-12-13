@@ -106,8 +106,9 @@ def resolve_target(target_input: str, repo_dir: str) -> Target:
 
     Raises:
         GymratError: When the input is neither an existing directory nor a ref
-            git can verify, when git cannot be started, and when the directory
-            probe itself fails.
+            git can verify, when git reads it as a negated revision such as
+            ``^HEAD``, when git cannot be started, and when the directory probe
+            itself fails.
     """
     directory = _try_resolve_directory(target_input)
     if directory is not None:
@@ -128,5 +129,10 @@ def resolve_target(target_input: str, repo_dir: str) -> Target:
         _RESOLVE_TARGET_HINT,
         allow_interrupt=True,
     ).strip()
+    # ``--verify`` accepts a negated revision and prints ``^<sha>``. The output is
+    # tested, not the input, so git alone decides what a caret in the input means.
+    if resolved_sha.startswith("^"):
+        message = f"Cannot resolve target '{target_input}': a negated revision names no commit"
+        raise GymratError(message, hint=_RESOLVE_TARGET_HINT)
 
     return RefTarget(ref=target_input, resolved_sha=resolved_sha)
