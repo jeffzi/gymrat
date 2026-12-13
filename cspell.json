@@ -60,6 +60,7 @@
     "metacharacter",
     "mitata",
     "mkfifo",
+    "mklink",
     "NOSYSTEM",
     "ntdll",
     "NTSTATUS",

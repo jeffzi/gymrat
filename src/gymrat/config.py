@@ -103,12 +103,27 @@ def absolute_config_env() -> dict[str, str]:
     raw = os.environ.get(CONFIG_ENV)
     if raw is None or is_blank(raw):
         return {}
-    return {CONFIG_ENV: _absolute_lexical(raw)}
+    return {CONFIG_ENV: _absolute_as_opened(raw)}
 
 
-def _absolute_lexical(path: str) -> str:
-    # Lexical, not resolved, so the path keeps the symlinks the user named.
-    return os.path.normpath(Path(path).absolute())
+def _absolute_as_opened(path: str | Path) -> str:
+    # A `..` after a symlink leaves the link's target, so the part up to the last `..`
+    # is resolved on disk. The rest keeps the symlinks the user named.
+    absolute = Path(path).absolute()
+    parts = absolute.parts
+    if ".." not in parts:
+        return str(absolute)
+    rest_start = len(parts) - parts[::-1].index("..")
+    climbed = Path(*parts[:rest_start])
+    try:
+        # `resolve` alone accepts a missing directory, and on Python 3.12 raises
+        # RuntimeError on a symlink loop; `stat` fails on both with an OSError.
+        climbed.stat()
+        resolved = climbed.resolve()
+    except (OSError, ValueError):
+        # Left as written, so opening the path reports the reason to the user.
+        return str(absolute)
+    return str(resolved.joinpath(*parts[rest_start:]))
 
 
 def _env_problem(env_var: str, phrase: str, raw: str) -> str:
@@ -334,7 +349,11 @@ class ConfigFile:
     metrics: Annotated[dict[str, MetricEntry], _NoLineBreakKeys] | None = None
     kinds: Annotated[dict[str, KindEntry], _NoLineBreakKeys] | None = None
     env: (
-        Annotated[dict[str, EnvEntry], AfterValidator(_reject_unusable_env_names), _NoLineBreakKeys]
+        Annotated[
+            dict[str, EnvEntry],
+            AfterValidator(_reject_line_break_keys),
+            AfterValidator(_reject_unusable_env_names),
+        ]
         | None
     ) = None
     checks: _NonEmptyStr | None = None
@@ -791,7 +810,7 @@ def _resolve_config_source(
     if explicit_config is not None:
         # Absolute, so a child process started in another working directory loads
         # the same file.
-        resolved_path = _absolute_lexical(explicit_config)
+        resolved_path = _absolute_as_opened(explicit_config)
     else:
         anchor = base_dir if base_dir is not None else find_implicit_base()
         resolved_path = str(Path(anchor) / CONFIG_FILENAME)
@@ -817,14 +836,18 @@ def _resolve_runbook(
             runbook cannot be resolved.
 
     Returns:
-        The config with ``runbook`` joined onto the config file's directory and
-        normalized (absolute only when ``config_path`` is), or unchanged when no
-        resolution is needed or a problem was recorded.
+        The config with ``runbook`` made absolute against the directory the config
+        file sits in, or unchanged when no resolution is needed or a problem was
+        recorded.
     """
     if config.runbook is None or config_path is None:
         return config
-    config_dir = Path(config_path).parent
-    resolved = os.path.normpath(config_dir / config.runbook)
+    base = Path(config_path).parent
+    if ".." in Path(config.runbook).parts:
+        # Windows collapses `..` before it follows a link, so joining onto the path as
+        # named would land beside the link there.
+        base = base.resolve()
+    resolved = _absolute_as_opened(base / config.runbook)
     try:
         info = Path(resolved).stat()
     except FileNotFoundError:

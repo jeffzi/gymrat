@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping only the last one's results.
 - Name only the commands that clear the block, `discard` or a new `iterate`, when `gymrat stop`
   refuses after a gating regression.
+- Load the config file and the runbook the system opens when their path climbs out of a symlinked
+  directory with `..`, instead of a file of the same name beside the link.
 
 ## [0.23.0] - 2026-12-12
 

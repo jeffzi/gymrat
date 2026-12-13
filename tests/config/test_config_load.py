@@ -167,6 +167,29 @@ def test_load_config_file_collecting_when_env_name_unusable_does_report_the_name
     assert shown_name in problems[0]
 
 
+def test_load_config_file_collecting_when_env_name_embeds_line_break_does_not_blame_an_equals_sign(
+    tmp_path: Path,
+):
+    config_path = write_config(tmp_path, {"env": {"node\n26": {"vars": {"NODE_OPTIONS": ""}}}})
+
+    config_file, problems = load_config_file_collecting(config_path, required=False)
+
+    assert (config_file, len(problems)) == (None, 1)
+    assert "node\\n26" in problems[0]
+    assert "=" not in problems[0]
+
+
+def test_load_config_file_collecting_when_env_name_and_contents_invalid_does_report_contents_first(
+    tmp_path: Path,
+):
+    config_path = write_config(tmp_path, {"env": {"node\n26": {"vars": {"NODE=VERSION": "26"}}}})
+
+    config_file, problems = load_config_file_collecting(config_path, required=False)
+
+    assert config_file is None
+    assert "NODE=VERSION" in problems[0]
+
+
 # ---------------------------------------------------------------------------
 # validate_config_dict
 # ---------------------------------------------------------------------------
