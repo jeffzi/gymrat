@@ -674,6 +674,22 @@ def is_broken_pipe(error: BaseException) -> bool:
     return sys.platform == "win32" and isinstance(error, OSError) and error.errno == errno.EINVAL
 
 
+_ERROR_INVALID_NAME = 123
+
+
+def is_invalid_name_error(error: OSError) -> bool:
+    """Whether Windows refused a path for holding a character file names forbid there.
+
+    Args:
+        error: The failure a filesystem call raised.
+
+    Returns:
+        ``True`` for Windows error 123, so always ``False`` elsewhere, where
+        ``OSError`` carries no ``winerror``.
+    """
+    return getattr(error, "winerror", None) == _ERROR_INVALID_NAME
+
+
 def point_stream_at_devnull(stream: IO[str]) -> None:
     """Redirect ``stream``'s file descriptor to devnull; a stream without one is left alone.
 

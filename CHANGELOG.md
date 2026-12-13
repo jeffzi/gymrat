@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   template passes it to the bench.
 - Round the smallest detectable change up in the text table, so it never promises to detect a
   smaller change than the run could.
+- Accept a commit-message search such as `:/fix parser` as a target, and on Windows a revision that
+  holds a character file names forbid, such as `main@{12:00}`.
 
 ## [0.23.0] - 2026-12-12
 

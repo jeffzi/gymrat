@@ -12,6 +12,7 @@ from pathlib import Path
 
 from gymrat.errors import GymratError
 from gymrat.git import run_git_step
+from gymrat.utils import is_invalid_name_error, os_error_reason
 
 # Hint attached to every unresolvable target, naming the two readings gymrat
 # accepts for the input.
@@ -61,14 +62,11 @@ def _try_resolve_directory(target_input: str) -> InPlaceTarget | None:
 
     Raises:
         GymratError: When the probe fails for a reason other than an absent
-            path.
+            path or a name Windows forbids.
     """
-    # ``absolute`` mirrors path resolution against the process cwd without
-    # touching the filesystem, so a symlink loop surfaces from the stat probe
-    # below (where it is classified) rather than here.
-    absolute_path = Path(target_input).absolute()
+    path = Path(target_input)
     try:
-        stats = absolute_path.stat()
+        stats = path.stat()
     except (FileNotFoundError, NotADirectoryError):
         # NotADirectoryError is a ref name carrying a slash that resolves
         # underneath one of its own components (``fix/typo`` with a file named
@@ -76,14 +74,20 @@ def _try_resolve_directory(target_input: str) -> InPlaceTarget | None:
         # input's only remaining reading; any other error is reported instead.
         return None
     except OSError as error:
-        message = f"Cannot resolve target '{target_input}': {error}"
+        # A revision such as ``main@{12:00}`` holds a character Windows forbids
+        # in file names, so no directory can carry that name.
+        if is_invalid_name_error(error):
+            return None
+        # The reason alone: the error names the path as ``Path`` respells it, so
+        # ``./loop`` would be quoted a second time as ``loop``.
+        message = f"Cannot resolve target '{target_input}': {os_error_reason(error)}"
         raise GymratError(message, hint=_RESOLVE_TARGET_HINT) from error
 
     if not stat.S_ISDIR(stats.st_mode):
         return None
     # realpath collapses symlinks so a symlinked target and its destination
     # compare as the same place.
-    return InPlaceTarget(dir=str(absolute_path.resolve()))
+    return InPlaceTarget(dir=str(path.resolve()))
 
 
 def resolve_target(target_input: str, repo_dir: str) -> Target:
@@ -109,12 +113,16 @@ def resolve_target(target_input: str, repo_dir: str) -> Target:
     if directory is not None:
         return directory
 
-    # ``--end-of-options`` stops a leading-dash input being parsed as a git
-    # option. ``^{commit}`` peels the ref, so a tag resolves to the commit it
-    # points at and a tree or blob sha fails instead of yielding a sha no
-    # worktree can check out.
+    # ``^{commit}`` peels the ref, so a tag resolves to the commit it points at, a
+    # tree or blob sha fails instead of yielding a sha no worktree can check out,
+    # and an abbreviated sha shared with other objects still names the commit. A
+    # ``:/text`` search finds only commits and runs to the end of the argument, so
+    # the suffix would become part of the searched text.
+    is_message_search = target_input.startswith(":/")
+    revision = target_input if is_message_search else f"{target_input}^{{commit}}"
+    # ``--end-of-options`` stops a leading-dash input being parsed as a git option.
     resolved_sha = run_git_step(
-        ["rev-parse", "--verify", "--end-of-options", f"{target_input}^{{commit}}"],
+        ["rev-parse", "--verify", "--end-of-options", revision],
         repo_dir,
         f"Cannot resolve target '{target_input}'",
         _RESOLVE_TARGET_HINT,
