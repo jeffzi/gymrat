@@ -23,14 +23,14 @@ from gymrat.cli.commands.probe import probe
 from gymrat.cli.commands.session import finalize, start, stop, sync
 from gymrat.cli.commands.supervise import supervise_command
 from gymrat.cli.console import apply_command_flags
-from gymrat.cli.exit import BUGS_URL, exit_with_error, write_stdout
+from gymrat.cli.exit import BUGS_URL, REPOSITORY_URL, exit_with_error, write_stdout
 from gymrat.cli.options import (  # noqa: TC001 -- typer resolves these annotations at runtime
     ColorOption,
     DebugOption,
 )
 from gymrat.report.style import format_hint
 
-_DOCS_URL = "https://github.com/jeffzi/gymrat#readme"
+_DOCS_URL = f"{REPOSITORY_URL}#readme"
 
 _ROOT_EPILOGUE = f"""
 Examples:
@@ -149,12 +149,7 @@ def main() -> None:
     """Console-script entry: run the assembled app.
 
     ``prog_name`` is pinned so usage lines read ``gymrat`` no matter how the
-    process was launched — the installed script, ``python -m gymrat``, or
-    ``python -m gymrat.cli.app`` — since click would otherwise derive it from
-    ``sys.argv[0]``.
+    process was launched, by the installed script or ``python -m gymrat``, since
+    click would otherwise derive it from ``sys.argv[0]``.
     """
     app(prog_name="gymrat")
-
-
-if __name__ == "__main__":
-    main()

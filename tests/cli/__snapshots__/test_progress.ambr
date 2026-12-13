@@ -1,11 +1,5 @@
 # serializer version: 1
-# name: test_frame_when_command_given_does_show_header_with_command_and_labels[compare]
-  '''
-  compare main, candidate · 5 samples
-  ⠋ preparing · main 0:00:00
-  '''
-# ---
-# name: test_frame_when_command_given_does_show_header_with_command_and_labels[measure]
+# name: test_frame_when_command_given_does_show_header_with_command_and_label
   '''
   measure ecstatic-ts · 5 samples
   ⠋ preparing 0:00:00

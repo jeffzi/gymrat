@@ -8,7 +8,6 @@ to stdout once the lock is released. It never gates the exit code.
 from __future__ import annotations
 
 import sys
-from dataclasses import dataclass
 from typing import Annotated
 
 import typer
@@ -54,36 +53,29 @@ _RecordOption = Annotated[
 ]
 
 
-@dataclass(frozen=True, slots=True)
-class MeasureFlags(SharedFlags):
-    """The measure command's flags: the shared set plus whether to record the run."""
-
-    record: bool = False
-
-
 async def _measure_body(
-    flags: MeasureFlags,
+    flags: SharedFlags,
     variant: VariantSpec,
+    *,
+    record: bool,
 ) -> tuple[MeasurementResult, RequiredSession | None]:
     # The open session ``--record`` wrote the baseline into is carried out of
     # the lock so the post-report note can name the session by id.
-    progress = begin_run(flags, 1, variant_labels=[variant.display_label])
+    progress = begin_run(flags, 1)
     try:
         config_resolved = resolve_config(flags)
         # Session check before bench: failing after a long run would lose samples.
-        recording = (
-            require_open_session(repo_root(), "recording a measurement") if flags.record else None
-        )
+        recording = require_open_session(repo_root(), "recording a measurement") if record else None
         run_opts = RunOptions.from_config(
             config_resolved, on_progress=progress.report, warn=progress.warn
         )
-        result, record = await measure_baseline(variant, run_opts)
+        result, baseline = await measure_baseline(variant, run_opts)
     finally:
         progress.stop()
 
     # Still under the repo lock: only a completed run reaches here.
     if recording is not None:
-        append_record(recording.jsonl_path, record)
+        append_record(recording.jsonl_path, baseline)
     return result, recording
 
 
@@ -108,7 +100,7 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         if target is None
         else parse_positional(target, "TARGET")
     )
-    flags = MeasureFlags(
+    flags = SharedFlags(
         bench=bench,
         prepare=prepare,
         adapter=adapter,
@@ -116,14 +108,13 @@ def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the share
         timeout=timeout,
         config=config,
         format=output_format,
-        record=record,
     )
 
     async def run() -> None:
         warn_duration_over_budget(halve=True)
         result, recording = await with_repo_lock(
             "measure",
-            lambda _trace: _measure_body(flags, variant),
+            lambda _trace: _measure_body(flags, variant, record=record),
             args=config_trace_args(flags, target=variant.display_label, record=record or None),
         )
         emit_report(

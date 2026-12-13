@@ -69,19 +69,8 @@ def _run_two_rounds(
 
 @pytest.fixture
 def state() -> ProgressState:
-    """A fresh single-variant state whose sample count is unknown, with nothing running yet."""
-    return ProgressState.start(variant_count=1, sample_count=None)
-
-
-# ---------------------------------------------------------------------------
-# ProgressState.start
-# ---------------------------------------------------------------------------
-
-
-def test_start_when_sample_count_known_does_set_the_total_per_variant():
-    result = ProgressState.start(variant_count=2, sample_count=3)
-
-    assert result.total == 6
+    """A fresh state whose pass total is unknown, with nothing running yet."""
+    return ProgressState()
 
 
 # ---------------------------------------------------------------------------
@@ -89,18 +78,10 @@ def test_start_when_sample_count_known_does_set_the_total_per_variant():
 # ---------------------------------------------------------------------------
 
 
-def test_advance_when_pass_started_and_total_unknown_does_set_total_from_event(
+def test_advance_when_pass_started_does_set_the_total_from_the_event(
     state: ProgressState,
 ):
     result = advance(state, _pass_started(1, 5, variant_count=2, at_ms=2_000))
-
-    assert result.total == 10
-
-
-def test_advance_when_pass_started_and_total_known_does_keep_total(state: ProgressState):
-    first = advance(state, _pass_started(1, 5, variant_count=2, at_ms=2_000))
-
-    result = advance(first, _pass_started(2, 7, variant_count=2, at_ms=14_000))
 
     assert result.total == 10
 
@@ -183,29 +164,18 @@ def test_frame_when_compact_layout_on_short_console_does_show_single_row(
 
 
 # ---------------------------------------------------------------------------
-# Header line -- command name, variant labels, sample count
+# Header line -- command name, variant label, sample count
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("command", "variant_labels"),
-    [
-        pytest.param("measure", ("ecstatic-ts",), id="measure"),
-        pytest.param("compare", ("main", "candidate"), id="compare"),
-    ],
-)
 @pytest.mark.usefixtures("manual_refresh")
-def test_frame_when_command_given_does_show_header_with_command_and_labels(
-    command: str, variant_labels: tuple[str, ...], snapshot: SnapshotAssertion
+def test_frame_when_command_given_does_show_header_with_command_and_label(
+    snapshot: SnapshotAssertion,
 ):
     _console, _clock, reporter = progress_reporter(
-        "live",
-        command=command,
-        variant_labels=variant_labels,
-        variant_count=len(variant_labels),
-        sample_count=5,
+        "live", command="measure", label="ecstatic-ts", sample_count=5
     )
-    reporter.report(PrepareStarted(label=variant_labels[0], at_ms=0))
+    reporter.report(PrepareStarted(label="ecstatic-ts", at_ms=0))
 
     result = frame_text(reporter.frame())
 

@@ -94,7 +94,7 @@ _TTY_DISCARD = (
     "from gymrat.cli.commands import loop\n"
     "loop.is_tty = create_autospec(loop.is_tty, return_value=True)\n"
     "sys.argv = ['gymrat', 'discard']\n"
-    "runpy.run_module('gymrat.cli.app', run_name='__main__')\n"
+    "runpy.run_module('gymrat', run_name='__main__')\n"
 )
 """A child-process driver running ``gymrat discard`` as if stdin were a terminal."""
 

@@ -30,7 +30,7 @@ from gymrat.cli.options import (
     OutputFormat,
     SamplesOption,
 )
-from gymrat.cli.run_setup import SharedFlags, begin_run, run_with_signal_abort
+from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.cli.supervised import guard_supervised_origin
 from gymrat.command_run import with_repo_lock
 from gymrat.config import config_trace_args, resolve_config
@@ -54,23 +54,18 @@ async def _probe_body(root: str, flags: SharedFlags, names: list[str]) -> ProbeR
     guard_supervised_origin(root, "probe")
     # Warn before the progress reporter starts, or the warning prints under a live display.
     warn_duration_over_budget(halve=True)
-    progress = begin_run(flags, 1, command="probe", variant_labels=[EXPERIMENT_LABEL])
+    progress = begin_run(flags, 1, command="probe", label=EXPERIMENT_LABEL)
     try:
         resolved = resolve_config(flags, root)
-        # ProbeOptions takes no abort event, so the one handed out here goes
-        # unused: the value of the wrapper is its cleanup, which kills the live
-        # bench process group before the signal handler exits the process.
-        return await run_with_signal_abort(
-            lambda _abort: probe_session(
-                root,
-                resolved,
-                ProbeOptions(
-                    names=names,
-                    samples=flags.samples,
-                    on_progress=progress.report,
-                    warn=progress.warn,
-                ),
-            )
+        return await probe_session(
+            root,
+            resolved,
+            ProbeOptions(
+                names=names,
+                samples=flags.samples,
+                on_progress=progress.report,
+                warn=progress.warn,
+            ),
         )
     finally:
         progress.stop()

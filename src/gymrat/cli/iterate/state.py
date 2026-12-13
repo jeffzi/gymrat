@@ -146,14 +146,12 @@ class IterateNodes:
     """Per-phase node states for a single iteration.
 
     Attributes:
-        before_hook: The before-hook row, present in ``all_nodes`` only when the
-            iteration runs one.
+        before_hook: The before-hook row, skipped when the iteration runs none.
         prepare: The worktree preparation row.
         passes: The measure-pass row.
         judge: The verdict row.
         confirm: The confirmation-pass row.
         record: The outcome row.
-        has_before_hook: Whether the before-hook row belongs in the checklist.
     """
 
     before_hook: NodeState
@@ -162,13 +160,18 @@ class IterateNodes:
     judge: NodeState
     confirm: NodeState
     record: NodeState
-    has_before_hook: bool
 
     @property
     def all_nodes(self) -> tuple[NodeState, ...]:
         """The checklist rows in display order."""
-        hook_rows = (self.before_hook,) if self.has_before_hook else ()
-        return (*hook_rows, self.prepare, self.passes, self.judge, self.confirm, self.record)
+        return (
+            self.before_hook,
+            self.prepare,
+            self.passes,
+            self.judge,
+            self.confirm,
+            self.record,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,14 +233,20 @@ def initial_state(facts: IterationFacts) -> IterateState:
         facts: What is known about the iteration before it runs.
 
     Returns:
-        A state with every row pending and no event applied yet.
+        A state with no event applied yet: every row pending, the before-hook row
+        skipped when the iteration runs no such hook.
     """
     total = facts.sample_count * SIDES_PER_ITERATE
     judge_hint = f"{facts.primary_metric} primary"
     if facts.metric_count > 0:
         judge_hint = f"{pluralize(facts.metric_count, 'metric')} · {judge_hint}"
     nodes = IterateNodes(
-        before_hook=NodeState(noun="before hook", gerund="before hook", past="before hook"),
+        before_hook=NodeState(
+            noun="before hook",
+            gerund="before hook",
+            past="before hook",
+            status="pending" if facts.has_before_hook else "skipped",
+        ),
         prepare=NodeState(noun="prepare", gerund="preparing", past="prepared"),
         passes=NodeState(noun="passes", gerund="sampling", past="sampled"),
         judge=NodeState(
@@ -259,7 +268,6 @@ def initial_state(facts: IterationFacts) -> IterateState:
             past="recorded",
             hint="then after hook" if facts.has_after_hook else "",
         ),
-        has_before_hook=facts.has_before_hook,
     )
     return IterateState(
         nodes=nodes,

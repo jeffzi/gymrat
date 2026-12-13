@@ -317,11 +317,7 @@ def _trace_args(flags: CompareFlags, variants: list[VariantSpec]) -> dict[str, o
 
 
 async def _compare_body(flags: CompareFlags, variants: list[VariantSpec]) -> ComparisonResult:
-    progress = begin_run(
-        flags,
-        len(variants),
-        variant_labels=[spec.display_label for spec in variants],
-    )
+    progress = begin_run(flags, len(variants))
     try:
         config_resolved = resolve_config(flags)
         if flags.envs:

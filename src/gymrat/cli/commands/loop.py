@@ -11,6 +11,7 @@ its checks kills the checks process group before the process exits.
 
 from __future__ import annotations
 
+import asyncio
 import sys
 import traceback
 from typing import TYPE_CHECKING, Annotated
@@ -47,11 +48,12 @@ from gymrat.cli.options import (
     SamplesOption,
     TimeoutOption,
 )
-from gymrat.cli.run_setup import SharedFlags, resolve_render_mode, run_with_signal_abort
+from gymrat.cli.run_setup import SharedFlags, resolve_render_mode
 from gymrat.cli.supervised import guard_supervised_origin
 from gymrat.command_run import CommandTrace, with_repo_lock
 from gymrat.config import CliFlags, config_trace_args, resolve_benchless_config, resolve_config
 from gymrat.errors import GATE_EXIT_CODE
+from gymrat.exec import kill_live_process_groups
 from gymrat.loop.discard import DiscardResult, discard_session
 from gymrat.loop.iterate import IterateOptions, IterateResult, iterate_session
 from gymrat.loop.keep import KeepOptions, KeepResult, keep_session
@@ -72,7 +74,7 @@ from gymrat.signals import install_termination_cleanup
 from gymrat.utils import MS_PER_SECOND, fan_out, is_tty, os_error_reason, write_and_flush
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from gymrat.utils import WarnSink
 
@@ -91,6 +93,47 @@ _KeepMessageOption = Annotated[
     str | None,
     typer.Option("--message", "-m", help="commit message for the kept edit"),
 ]
+
+# ---------------------------------------------------------------------------
+# Termination signals
+# ---------------------------------------------------------------------------
+
+
+async def run_with_signal_abort[T](
+    execute: Callable[[asyncio.Event], Awaitable[T]],
+) -> T:
+    """Run ``execute`` with an abort event a termination signal trips.
+
+    A ``SIGINT`` / ``SIGTERM`` sets the abort event so the current sample is
+    abandoned rather than the process being torn down mid-command. The signal
+    handler owns the exit itself (``128 +`` the signal number); this only wires
+    the event and always removes the cleanup afterward, so a completed run
+    leaves no handler behind.
+
+    On the signal path the loop cannot resume to act on the abort before the
+    process exits, so the cleanup kills any live exec-spawned group synchronously
+    before setting the event; the event still drives the async abort race when
+    the loop does keep running.
+
+    Args:
+        execute: An async callable that receives the abort event, to hand the
+            in-flight bench, and returns the run result.
+
+    Returns:
+        The value returned by ``execute``.
+    """
+    abort = asyncio.Event()
+
+    def terminate() -> None:
+        kill_live_process_groups()
+        abort.set()
+
+    uninstall = install_termination_cleanup(terminate)
+    try:
+        return await execute(abort)
+    finally:
+        uninstall()
+
 
 # ---------------------------------------------------------------------------
 # Iterate

@@ -21,7 +21,7 @@ Glyphs, verb forms, and timer colors follow the conventions in
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Literal, Self, override
+from typing import TYPE_CHECKING, Literal, override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -86,9 +86,6 @@ class ProgressState:
     """Everything the progress display needs to paint a frame.
 
     Attributes:
-        variant_count: How many variants (baseline plus candidates) the run covers.
-        sample_count: Samples per variant, or ``None`` when the total is only
-            discovered at runtime from ``PassStarted.total_rounds``.
         prepare_start_ms: Timestamp the current prepare step began.
         pass_start_ms: Timestamp the current pass began.
         run_start_ms: Timestamp of the first event seen, or ``None`` until the
@@ -96,9 +93,8 @@ class ProgressState:
         run_end_ms: Timestamp of the most recent event, or ``None`` until the
             first event arrives.
         eta: Finished-pass samples and the remaining-time estimate they make.
-            Its ``total`` is ``0`` while the pass count is still unknown, which
-            happens when no ``--samples`` flag pinned it up front; the first
-            ``PassStarted`` fills it in.
+            Its ``total`` is ``0`` until the first ``PassStarted`` states the
+            pass count.
         prepare_visible: Whether the prepare row is shown. Cleared on
             ``PrepareFinished`` even though the run is still in progress; it
             tracks row visibility, not whether the prepare phase is done.
@@ -107,8 +103,6 @@ class ProgressState:
             is currently visible, or ``""`` before one is set.
     """
 
-    variant_count: int
-    sample_count: int | None = None
     prepare_start_ms: float = 0.0
     pass_start_ms: float = 0.0
     run_start_ms: float | None = None
@@ -118,25 +112,6 @@ class ProgressState:
     pass_visible: bool = False
     current_variant: str = ""
 
-    @classmethod
-    def start(cls, *, variant_count: int, sample_count: int | None) -> Self:
-        """Build the state a run begins in.
-
-        Args:
-            variant_count: How many variants (baseline plus candidates) the run covers.
-            sample_count: Samples per variant, or ``None`` when the total is only
-                discovered at runtime from ``PassStarted.total_rounds``.
-
-        Returns:
-            A state with nothing visible and the total pre-sized when it is known.
-        """
-        total = (sample_count or 0) * variant_count
-        return cls(
-            variant_count=variant_count,
-            sample_count=sample_count,
-            eta=SamplingEta(total=total),
-        )
-
     @property
     def total(self) -> int:
         """Passes the run expects in all, as the estimate counts them."""
@@ -144,10 +119,9 @@ class ProgressState:
 
 
 def _pass_started(state: ProgressState, event: PassStarted) -> ProgressState:
-    total = state.total or event.total_passes
     return replace(
         state,
-        eta=replace(state.eta, total=total),
+        eta=replace(state.eta, total=event.total_passes),
         pass_start_ms=event.at_ms,
         pass_visible=True,
         current_variant=event.label,
@@ -428,17 +402,18 @@ class RunShape:
 
     Attributes:
         variant_count: How many variants (baseline + candidates) the run covers.
-        sample_count: The number of samples per variant, or ``None`` when the
-            total is discovered at runtime from ``PassStarted.total_rounds``.
-        command: A label printed in the header row of the live display.
-        variant_labels: Labels for each variant, listed after ``command`` in the
-            live header; unused when ``command`` is ``None``.
+        sample_count: The samples per variant the header shows, or ``None`` to
+            show no count.
+        command: A label printed in the header row of the live display, or
+            ``None`` for no header.
+        label: The measured variant's label, shown after ``command`` in the live
+            header; unused when ``command`` is ``None``.
     """
 
     variant_count: int
     sample_count: int | None = None
     command: str | None = None
-    variant_labels: tuple[str, ...] = ()
+    label: str = ""
 
 
 class ProgressReporter(LiveDisplayMixin):
@@ -464,11 +439,8 @@ class ProgressReporter(LiveDisplayMixin):
         clock: Callable[[], float] | None = None,
     ) -> None:
         self._console = console
-        self._command = shape.command
-        self._variant_labels = shape.variant_labels
-        self._state = ProgressState.start(
-            variant_count=shape.variant_count, sample_count=shape.sample_count
-        )
+        self._shape = shape
+        self._state = ProgressState()
 
         self._clock_column: ClockColumn | None = None
         self._prepare_progress: Progress | None = None
@@ -499,14 +471,13 @@ class ProgressReporter(LiveDisplayMixin):
         self._mount_live(transient=True, get_renderable=self.frame)
 
     def _header_text(self) -> Text | None:
-        if not self._command:
+        shape = self._shape
+        if not shape.command:
             return None
         header = Text()
-        header.append(self._command, style=STYLE_LABEL)
-        sample_count = self._state.sample_count
-        label_str = ", ".join(self._variant_labels)
-        sample_str = f"{sample_count} samples" if sample_count is not None else ""
-        dim_parts = [p for p in (label_str, sample_str) if p]
+        header.append(shape.command, style=STYLE_LABEL)
+        sample_str = f"{shape.sample_count} samples" if shape.sample_count is not None else ""
+        dim_parts = [p for p in (shape.label, sample_str) if p]
         if dim_parts:
             header.append(" ")
             header.append(" · ".join(dim_parts), style=STYLE_META)
@@ -514,7 +485,7 @@ class ProgressReporter(LiveDisplayMixin):
 
     def _variant_field(self, label: str) -> str:
         """The label a row shows for ``label``, empty when there is only one variant."""
-        return label if self._state.variant_count > 1 else ""
+        return label if self._shape.variant_count > 1 else ""
 
     def frame(self) -> Group:
         """Return the renderable the live display paints from."""
@@ -594,7 +565,7 @@ class ProgressReporter(LiveDisplayMixin):
             if state.run_start_ms is None or state.run_end_ms is None
             else state.run_end_ms - state.run_start_ms
         )
-        verb = "compared" if state.variant_count > 1 else "measured"
+        verb = "compared" if self._shape.variant_count > 1 else "measured"
 
         summary = Text()
         summary.append(f"{verb} in ", style=STYLE_META)

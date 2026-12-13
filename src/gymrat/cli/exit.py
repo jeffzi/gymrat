@@ -24,7 +24,8 @@ from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
 from gymrat.report.style import format_hint, highlight_inline_code, markup, render_lines
 from gymrat.utils import error_message, is_broken_pipe, point_stream_at_devnull, write_and_flush
 
-BUGS_URL = "https://github.com/jeffzi/gymrat/issues"
+REPOSITORY_URL = "https://github.com/jeffzi/gymrat"
+BUGS_URL = f"{REPOSITORY_URL}/issues"
 
 
 def format_cli_error(error: Exception, *, debug: bool = False) -> str:
