@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from gymrat.errors import GymratError
-from gymrat.loop.baseline import measure_baseline
+from gymrat.loop.baseline import measure
 from gymrat.loop.judge import EXPERIMENT_LABEL, scoped_bench
 from gymrat.sampling import RunOptions, VariantSpec
 from gymrat.session.store import latest_baseline, require_open_session
@@ -105,29 +105,6 @@ class ProbeResult:
     names: tuple[str, ...]
 
 
-def _probe_bench(config: ResolvedConfig, names: tuple[str, ...]) -> str:
-    """The bench command a probe of ``names`` runs.
-
-    Args:
-        config: The run configuration, carrying the bench command and the
-            optional ``filter`` template.
-        names: The metric names to narrow the bench to; empty narrows nothing.
-
-    Returns:
-        ``config.bench`` when there is nothing to narrow, otherwise the
-        ``filter`` template with the shell-quoted names substituted in.
-
-    Raises:
-        GymratError: When ``names`` is non-empty and no ``filter`` is configured
-            — silently benching everything would answer a different question
-            than the one asked.
-    """
-    if names and config.filter is None:
-        message = "filter is not configured — set filter in gymrat.toml to scope a probe"
-        raise GymratError(message, reason="no-filter")
-    return scoped_bench(config, names)
-
-
 async def probe_session(
     root: str,
     config: ResolvedConfig,
@@ -158,7 +135,10 @@ async def probe_session(
     """
     required = require_open_session(root, "probing")
     names = tuple(options.names)
-    bench = _probe_bench(config, names)
+    if names and config.filter is None:
+        # Benching everything would answer a different question than the one asked.
+        message = "filter is not configured — set filter in gymrat.toml to scope a probe"
+        raise GymratError(message, reason="no-filter")
 
     baseline = latest_baseline(required.records)
     if baseline is None:
@@ -171,10 +151,14 @@ async def probe_session(
 
     samples = PROBE_DEFAULT_SAMPLES if options.samples is None else options.samples
     run_options = RunOptions.from_config(
-        config, samples=samples, bench=bench, on_progress=options.on_progress, warn=options.warn
+        config,
+        samples=samples,
+        bench=scoped_bench(config, names),
+        on_progress=options.on_progress,
+        warn=options.warn,
     )
     variant = VariantSpec(label=EXPERIMENT_LABEL, target=required.session.worktrees.experiment)
-    result, _ = await measure_baseline(variant, run_options)
+    result = await measure(run=run_options, variant=variant)
 
     references = medians_by_name(baseline.samples)
     metrics: list[ProbeMetric] = []

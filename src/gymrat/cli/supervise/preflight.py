@@ -26,7 +26,7 @@ from gymrat.cli.console import resolve_stream_color
 from gymrat.cli.exit import write_stdout
 from gymrat.cli.run_setup import SharedFlags, begin_run
 from gymrat.command_run import CommandTrace, with_repo_lock
-from gymrat.config import CliFlags, ResolvedConfig, config_trace_args
+from gymrat.config import CliFlags, ResolvedConfig
 from gymrat.doctor import build_doctor_report, render_doctor_report
 from gymrat.errors import TOOL_FAILURE_EXIT_CODE, GymratError
 from gymrat.loop.baseline import measure_baseline
@@ -126,11 +126,10 @@ def run_preflight(*, root: str, config: ResolvedConfig, flags: PreflightFlags) -
         _check_feasibility(root, max_minutes=flags.max_minutes, force=flags.force)
         return result
 
-    args = config_trace_args(CliFlags(), stage="preflight")
-    return asyncio.run(with_repo_lock("supervise", body, args=args, root=root))
+    return asyncio.run(with_repo_lock("supervise", body, args={"stage": "preflight"}, root=root))
 
 
-def doctor_gate(root: str, *, color: bool | None = None) -> None:
+def doctor_gate(root: str) -> None:
     """Run the four doctor sections and refuse to launch if any check fails.
 
     On a failure the rendered doctor report goes to stderr before anything else
@@ -138,8 +137,6 @@ def doctor_gate(root: str, *, color: bool | None = None) -> None:
 
     Args:
         root: The repository root path.
-        color: The explicit color choice for the report, or ``None`` to defer to
-            the environment and TTY detection.
 
     Raises:
         typer.Exit: With the tool-failure code when a doctor check fails.
@@ -147,7 +144,7 @@ def doctor_gate(root: str, *, color: bool | None = None) -> None:
     report = build_doctor_report(CliFlags(), root)
     if not report.has_failures:
         return
-    resolved_color = resolve_stream_color(color, sys.stderr)
+    resolved_color = resolve_stream_color(None, sys.stderr)
     rendered = render_doctor_report(report, color=resolved_color)
     write_and_flush(sys.stderr, rendered + "\n")
     raise typer.Exit(TOOL_FAILURE_EXIT_CODE)
@@ -203,31 +200,17 @@ async def _baseline_step(
         progress.stop()
 
 
-def _ms_to_minutes(ms: float) -> float:
-    return ms / MS_PER_MINUTE
-
-
 def _check_feasibility(root: str, *, max_minutes: float, force: bool) -> None:
     """Refuse to launch when the cap cannot fit one iterate, unless ``force``."""
-    records = read_session_records(root)
-    estimate = estimate_iterate_duration(records)
-    if estimate is None:
-        write_and_flush(
-            sys.stderr,
-            "one iterate runs one baseline pass and one experiment pass\n",
-        )
-        return
-
-    needed_ms = estimate.duration_ms
-    cap_ms = minutes_to_ms(max_minutes)
-    if needed_ms <= cap_ms or force:
+    estimate = estimate_iterate_duration(read_session_records(root))
+    if force or estimate is None or estimate.duration_ms <= minutes_to_ms(max_minutes):
         return
 
     # Rounding away from each other keeps a refused launch from printing a
     # needed figure that reads as fitting inside the cap.
-    source_minutes = round(_ms_to_minutes(estimate.source_duration_ms))
-    needed_minutes = math.ceil(_ms_to_minutes(needed_ms))
-    cap_minutes = math.floor(_ms_to_minutes(cap_ms))
+    source_minutes = round(estimate.source_duration_ms / MS_PER_MINUTE)
+    needed_minutes = math.ceil(estimate.duration_ms / MS_PER_MINUTE)
+    cap_minutes = math.floor(max_minutes)
     message = (
         f"the {estimate.source} took {source_minutes}m; "
         f"one iterate needs about {needed_minutes}m; "

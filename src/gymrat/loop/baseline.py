@@ -16,7 +16,6 @@ the log.
 """
 
 import asyncio
-from dataclasses import dataclass
 from functools import partial
 
 from gymrat import utils
@@ -25,24 +24,18 @@ from gymrat.metric_meta import resolve_metric_meta_from_samples
 from gymrat.metric_stats import compute_metric_stats
 from gymrat.model import ResolvedMetricMeta
 from gymrat.report.types import MeasurementResult, MetricMeasurement
-from gymrat.sampling import RunOptions, VariantSpec, WorktreeInfo, collect_samples, to_context
+from gymrat.sampling import (
+    RunOptions,
+    VariantSamples,
+    VariantSpec,
+    WorktreeInfo,
+    collect_samples,
+    to_context,
+)
 from gymrat.session.records import BaselineRecord
 from gymrat.targets import resolve_target
 from gymrat.utils import own_values
 from gymrat.worktree_sweep import CleanupResult, run_with_worktrees
-
-
-@dataclass(frozen=True, slots=True)
-class _Measurement:
-    """Everything the measurement phase produced that the result is built from.
-
-    Bundling these lets the whole set outlive the phase, so the result can be
-    assembled after worktree cleanup has already run.
-    """
-
-    label: str
-    samples: list[dict[str, float]]
-    metric_meta: dict[str, ResolvedMetricMeta]
 
 
 async def _measure_phase(
@@ -51,7 +44,7 @@ async def _measure_phase(
     repo_dir: str,
     worktrees: list[WorktreeInfo],
     abort: asyncio.Event,
-) -> _Measurement:
+) -> tuple[VariantSamples, dict[str, ResolvedMetricMeta]]:
     """Resolve the variant's target, sample it, and resolve its metric metadata."""
     adapter = get_adapter(run.adapter)
     target = resolve_target(spec.target, repo_dir)
@@ -60,38 +53,33 @@ async def _measure_phase(
 
     (collected,) = await collect_samples(adapter, [ctx], run.sampling, abort)
 
-    return _Measurement(
-        label=ctx.label,
-        samples=collected.samples,
-        metric_meta=resolve_metric_meta_from_samples(
-            [collected],
-            run.config_metrics,
-            run.config_kinds,
-            warn=run.sampling.warn,
-        ),
+    metric_meta = resolve_metric_meta_from_samples(
+        [collected], run.config_metrics, run.config_kinds, warn=run.sampling.warn
     )
+    return collected, metric_meta
 
 
 def _build_measurement_result(
-    measurement: _Measurement,
+    measurement: tuple[VariantSamples, dict[str, ResolvedMetricMeta]],
     cleanup: CleanupResult,
     *,
     run: RunOptions,
 ) -> MeasurementResult:
     """Assemble the rendered result from the measurement and the cleanup outcome."""
+    collected, metric_meta = measurement
     metrics: dict[str, MetricMeasurement] = {}
-    for metric_name, meta in measurement.metric_meta.items():
-        stats = compute_metric_stats(metric_name, own_values(measurement.samples, metric_name))
+    for metric_name, meta in metric_meta.items():
+        stats = compute_metric_stats(metric_name, own_values(collected.samples, metric_name))
         metrics[metric_name] = MetricMeasurement(
             median=stats.median, spread=stats.spread, meta=meta
         )
 
     return MeasurementResult(
-        label=measurement.label,
+        label=collected.ctx.label,
         samples=run.sampling.samples,
         adapter=run.adapter,
         metrics=metrics,
-        rounds=tuple(measurement.samples),
+        rounds=tuple(collected.samples),
         cleanup=cleanup,
         config_kinds=run.config_kinds,
     )
@@ -161,7 +149,7 @@ async def measure_baseline(
         type="baseline",
         at=utils.now_ns(),
         label=result.label,
-        samples=tuple(result.rounds),
+        samples=result.rounds,
         duration_ms=duration_ms,
     )
     return result, record

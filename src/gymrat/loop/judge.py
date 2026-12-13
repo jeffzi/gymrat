@@ -60,7 +60,6 @@ from gymrat.worktree_sweep import CleanupResult
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from gymrat.adapters.contract import Adapter
     from gymrat.config import KindEntry
     from gymrat.loop.iterate import IterateOptions
     from gymrat.model import MetricVerdict, ResolvedMetricMeta
@@ -70,9 +69,6 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 # Bench and judge
 # ---------------------------------------------------------------------------
-
-EXPERIMENT_INDEX = 0
-"""The candidate an iteration measures: the experiment, judged against the baseline."""
 
 BASELINE_LABEL = "baseline"
 """The label the baseline worktree's variant carries in progress and reports."""
@@ -184,24 +180,26 @@ async def bench_and_judge(
     ctx: IterationContext,
     bench: str,
     metric_meta: dict[str, ResolvedMetricMeta] | None = None,
-    *,
-    announce_judging: bool = False,
 ) -> BenchRunOutputs:
     """Bench a session's worktrees and judge the resulting samples, in one call.
 
+    The schedule is the one :func:`gymrat.compare.compare` samples in: round 1
+    runs the baseline then the experiment, round 2 the experiment then the
+    baseline, and so on, so a round of the loop perturbs the two sides in the
+    same sequence a plain comparison would and neither side always runs first.
+
+    The first run emits a judge-started progress event once benching finishes, so
+    a progress renderer shows judging as running only while verdicts are being
+    computed. The confirmation rerun emits none: its judging belongs to the
+    confirm phase, which reports itself.
+
     Args:
         ctx: The iteration context, carrying the session, config, and options.
-        bench: The bench command to run against both worktrees.
-        metric_meta: Previously resolved metric metadata to reuse, or ``None``
-            to resolve it fresh from the collected samples.  Optional because
-            the first run does not know the metric set until it has samples to
-            read it from; the confirmation rerun already has one from the first
-            run and passes it through unchanged.
-        announce_judging: Whether to emit a judge-started progress event once
-            benching finishes, so a progress renderer shows judging as running
-            only while verdicts are actually being computed.  The confirmation
-            rerun leaves it off: its judging belongs to the confirm phase,
-            which reports itself.
+        bench: The bench command to run against both worktrees; a confirmation
+            rerun narrows it.
+        metric_meta: The metadata the first run resolved, which the confirmation
+            rerun passes through unchanged, or ``None`` on the first run, which
+            resolves it from the samples it collects.
 
     Returns:
         The bench run with baseline/experiment samples, resolved metric metadata,
@@ -215,78 +213,39 @@ async def bench_and_judge(
             unacceptable metric name.
     """
     adapter = get_adapter(ctx.config.adapter)
-    baseline, experiment = await _measure(ctx, adapter, bench)
-    if announce_judging:
-        emit_progress(ctx.options.on_progress, JudgeStarted(at_ms=utils.monotonic_ms()))
-    resolved_meta = (
-        metric_meta
-        if metric_meta is not None
-        else resolve_metric_meta_from_samples(
-            [baseline, experiment],
-            ctx.config.metrics,
-            ctx.config.kinds,
-            warn=ctx.options.warn,
-        )
+    config, options, worktrees = ctx.config, ctx.options, ctx.session.worktrees
+    baseline, experiment = await collect_samples(
+        adapter,
+        [
+            _worktree_context(worktrees.baseline, BASELINE_LABEL, role="baseline"),
+            _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, role="candidate"),
+        ],
+        RunOptions.from_config(
+            config, bench=bench, on_progress=options.on_progress, warn=options.warn
+        ).sampling,
+        options.abort if options.abort is not None else asyncio.Event(),
     )
+    if metric_meta is None:
+        emit_progress(options.on_progress, JudgeStarted(at_ms=utils.monotonic_ms()))
+        metric_meta = resolve_metric_meta_from_samples(
+            [baseline, experiment], config.metrics, config.kinds, warn=options.warn
+        )
     verdicts = compute_verdicts(
         baseline.samples,
         experiment.samples,
-        resolved_meta,
-        unstable_noise_pct=ctx.config.unstable_noise_pct,
-        warn=ctx.options.warn,
+        metric_meta,
+        unstable_noise_pct=config.unstable_noise_pct,
+        warn=options.warn,
     )
     return BenchRunOutputs(
         baseline=baseline,
         experiment=experiment,
         verdicts=verdicts,
-        metric_meta=resolved_meta,
+        metric_meta=metric_meta,
         samples=PairedSamples(
             experiment=tuple(experiment.samples), baseline=tuple(baseline.samples)
         ),
     )
-
-
-async def _measure(
-    ctx: IterationContext, adapter: Adapter, bench: str
-) -> tuple[VariantSamples, VariantSamples]:
-    """Bench both of the session's worktrees, rotating which one runs first each round.
-
-    The schedule is the one :func:`gymrat.compare.compare` samples in: round 1
-    runs the baseline then the experiment, round 2 the experiment then the
-    baseline, and so on, so a round of the loop perturbs the two sides in the
-    same sequence a plain comparison would and neither side always runs first.
-
-    Args:
-        ctx: The iteration context: the session whose baseline and experiment
-            worktrees are benched, the configuration supplying prepare, samples,
-            and timeout, and the options supplying the progress callback and the
-            warning sink.
-        adapter: Parses a bench run's stdout into a metric record.
-        bench: The bench command to run. A parameter because a confirmation rerun
-            narrows the command while sampling the same pair of worktrees the same
-            way.
-
-    Returns:
-        The baseline and experiment samples, in that order.
-
-    Raises:
-        CommandError: When a prepare or bench command times out or exits
-            non-zero, or a bench run's stdout overran the capture cap.
-        AdapterError: When a bench run's output yields no usable metric or an
-            unacceptable metric name.
-    """
-    worktrees = ctx.session.worktrees
-    options = ctx.options
-    contexts: list[VariantContext] = [
-        _worktree_context(worktrees.baseline, BASELINE_LABEL, role="baseline"),
-        _worktree_context(worktrees.experiment, EXPERIMENT_LABEL, role="candidate"),
-    ]
-    sampling_options = RunOptions.from_config(
-        ctx.config, bench=bench, on_progress=options.on_progress, warn=options.warn
-    ).sampling
-    abort = options.abort if options.abort is not None else asyncio.Event()
-    baseline, experiment = await collect_samples(adapter, contexts, sampling_options, abort)
-    return baseline, experiment
 
 
 def _worktree_context(directory: str, label: str, role: VariantRole) -> VariantContext:
@@ -360,7 +319,7 @@ def target_reached(
     metric = metrics.get(primary.name)
     if metric is None:
         return False
-    median = metric.candidates[EXPERIMENT_INDEX].median
+    median = metric.candidates[0].median
     if median is None:
         return False
     return median >= target if metric.meta.direction == "higher" else median <= target
@@ -373,38 +332,17 @@ def target_reached(
 
 @dataclass(frozen=True, slots=True)
 class Confirmation:
-    """What a confirmation rerun measured, and which regressions it stood behind.
+    """What a confirmation rerun measured, and what it answered about each regression.
 
     Attributes:
-        filtered: The metrics the rerun re-measured, in the order the run
-            reported them.
+        answers: What the rerun settled about each metric it re-measured, by name,
+            in the order the first run reported them.
         samples: The rerun's own rounds, kept raw so a later statistics change
             can re-read them.
-        confirmed: The subset of ``filtered`` the rerun also gated as regressed.
-        absent: The subset of ``filtered`` the rerun produced no verdict for at
-            all — disjoint from ``confirmed``, and not the complement of it.
     """
 
-    filtered: tuple[str, ...]
+    answers: dict[str, RerunAnswer]
     samples: PairedSamples
-    confirmed: frozenset[str]
-    absent: frozenset[str]
-
-
-def rerun_answer(confirmation: Confirmation, metric: str) -> RerunAnswer:
-    """What the confirmation rerun answered about one metric it re-measured.
-
-    Args:
-        confirmation: The rerun's findings.
-        metric: A metric in ``confirmation.filtered``.
-
-    Returns:
-        ``"absent"`` when the rerun produced no verdict for it, ``"confirmed"``
-        when the rerun also gated it as regressed, and ``"disagreed"`` otherwise.
-    """
-    if metric in confirmation.absent:
-        return "absent"
-    return "confirmed" if metric in confirmation.confirmed else "disagreed"
 
 
 def with_confirm_phase(ctx: IterationContext) -> IterationContext:
@@ -422,21 +360,6 @@ def with_confirm_phase(ctx: IterationContext) -> IterationContext:
     return replace(ctx, options=replace(ctx.options, on_progress=wrapper))
 
 
-def regresses_gating(meta: ResolvedMetricMeta, verdict: MetricVerdict | None) -> bool:
-    """Whether ``meta``'s metric gates the run and ``verdict`` calls it regressed.
-
-    Args:
-        meta: The metric's resolved metadata.
-        verdict: The metric's verdict, or ``None`` when it has none.
-
-    Returns:
-        ``True`` for a gating metric whose verdict is ``regressed``.
-    """
-    return is_gating_regression(
-        gating=meta.gating, verdict=None if verdict is None else verdict.verdict
-    )
-
-
 def gating_regressions(
     verdicts: dict[str, MetricVerdict], metric_meta: dict[str, ResolvedMetricMeta]
 ) -> tuple[str, ...]:
@@ -450,7 +373,10 @@ def gating_regressions(
         The regressed gating metrics' names.
     """
     return tuple(
-        name for name, meta in metric_meta.items() if regresses_gating(meta, verdicts.get(name))
+        name
+        for name, meta in metric_meta.items()
+        if name in verdicts
+        and is_gating_regression(gating=meta.gating, verdict=verdicts[name].verdict)
     )
 
 
@@ -495,22 +421,19 @@ async def confirm_regressions(
 
     confirm_ctx = with_confirm_phase(ctx)
     rerun = await bench_and_judge(confirm_ctx, bench, metric_meta)
-    confirmed = frozenset(
-        name for name in filtered if regresses_gating(metric_meta[name], rerun.verdicts.get(name))
-    )
-    absent = frozenset(name for name in filtered if rerun.verdicts.get(name) is None)
+    reproduced = gating_regressions(rerun.verdicts, metric_meta)
 
+    def answer(name: str) -> RerunAnswer:
+        if name not in rerun.verdicts:
+            return "absent"
+        return "confirmed" if name in reproduced else "disagreed"
+
+    answers = {name: answer(name) for name in filtered}
     emit_progress(
         ctx.options.on_progress,
-        ConfirmFinished(reproduced=bool(confirmed), at_ms=utils.monotonic_ms()),
+        ConfirmFinished(reproduced="confirmed" in answers.values(), at_ms=utils.monotonic_ms()),
     )
-
-    return Confirmation(
-        filtered=filtered,
-        samples=rerun.samples,
-        confirmed=confirmed,
-        absent=absent,
-    )
+    return Confirmation(answers=answers, samples=rerun.samples)
 
 
 def apply_confirmation(
@@ -541,17 +464,15 @@ def apply_confirmation(
     if confirmation is None:
         return verdicts
 
-    settled: dict[str, MetricVerdict] = {}
-    for name, verdict in verdicts.items():
-        disagreed = (
-            not isinstance(verdict, ExactVerdict)
-            and name in confirmation.filtered
-            and rerun_answer(confirmation, name) == "disagreed"
+    return {
+        name: (
+            replace(verdict, verdict="no-signal", reason="unconfirmed")
+            if not isinstance(verdict, ExactVerdict)
+            and confirmation.answers.get(name) == "disagreed"
+            else verdict
         )
-        settled[name] = (
-            replace(verdict, verdict="no-signal", reason="unconfirmed") if disagreed else verdict
-        )
-    return settled
+        for name, verdict in verdicts.items()
+    }
 
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,6 @@ from gymrat.loop.judge import (
     build_iteration_comparison,
     confirm_regressions,
     gating_regressions,
-    rerun_answer,
     resolve_primary,
     target_reached,
 )
@@ -160,6 +159,7 @@ def recorded_verdicts(
         and verdicts with no finite figure, so a record handed to a caller
         matches the one read back off the log.
     """
+    answers = {} if confirmation is None else confirmation.answers
     recorded: dict[str, IterationMetricVerdict] = {}
     for name, verdict in verdicts.items():
         p, noise_pct, reason, detectable_pct = verdict_stats(verdict)
@@ -168,7 +168,7 @@ def recorded_verdicts(
             verdict=verdict.verdict,
             method=verdict.method,
             gating=metric_meta[name].gating,
-            confirmed=name in confirmation.confirmed if confirmation is not None else False,
+            confirmed=answers.get(name) == "confirmed",
             p=p,
             noise_pct=noise_pct,
             detectable_pct=detectable_pct,
@@ -204,10 +204,11 @@ def build_iteration_record(
     confirmation = judged.confirmation
     confirm: Confirm | None = None
     if confirmation is not None:
-        absent = tuple(name for name in confirmation.filtered if name in confirmation.absent)
+        answers = confirmation.answers
+        absent = tuple(name for name, answer in answers.items() if answer == "absent")
         confirm = Confirm(
             ran=True,
-            filtered=confirmation.filtered,
+            filtered=tuple(answers),
             samples=confirmation.samples,
             absent=absent or None,
         )
@@ -677,7 +678,7 @@ async def _hook_stage(
 
 
 async def _measure_and_judge(ctx: IterationContext) -> Judged:
-    first = await bench_and_judge(ctx, ctx.config.bench, announce_judging=True)
+    first = await bench_and_judge(ctx, ctx.config.bench)
 
     primary = resolve_primary(ctx.config.primary, first.verdicts, first.metric_meta)
     regressed_names = gating_regressions(first.verdicts, first.metric_meta)
@@ -734,10 +735,10 @@ def render_iteration(
     """
     confirmation = judged.confirmation
     result = judged.result
-    reruns: list[RerunConfirmation] = (
+    reruns = (
         [
-            RerunConfirmation(metric=name, answer=rerun_answer(confirmation, name))
-            for name in confirmation.filtered
+            RerunConfirmation(metric=name, answer=answer)
+            for name, answer in confirmation.answers.items()
         ]
         if confirmation is not None
         else []
