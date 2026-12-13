@@ -25,7 +25,7 @@ Every command runs from the repository root. Never `cd` into a worktree. Reach a
 `filter`, `primary`, `runbook`, `stop`, and `hooks` live. `adapter` defaults to `metric-lines`;
 `samples` defaults to `12`, and `start`, `iterate` and `compare` refuse an odd count before any
 bench or hook runs; a `compare` with more candidates needs a multiple of its cycle (6 for three
-targets). Without `checks`, `keep` commits with the gate off and only warns.
+variants). Without `checks`, `keep` commits with the gate off and only warns.
 
 Load the per-repo runbook before your first edit. `gymrat start` prints the path. No runbook line
 → ask which metrics gate and what to optimize.
