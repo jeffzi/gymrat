@@ -10,7 +10,8 @@ Five states refuse a stop:
 1. **No session** — ``require_open_session`` raises.
 2. **Finalized** — ``require_open_session`` raises.
 3. **Unsettled iteration** — the edit must be kept or discarded first.
-4. **Standing gating block** — same: the blocked edit must be settled first.
+4. **Standing gating block** — the blocked edit must be discarded, or fixed and
+   measured again; a keep is refused while the block stands.
 5. **Already stopped** — the log already ends on a stop; iterate to continue.
 """
 
@@ -21,12 +22,7 @@ from dataclasses import dataclass
 from gymrat import utils
 from gymrat.errors import GymratError
 from gymrat.session.records import StopRecord
-from gymrat.session.store import (
-    append_record,
-    require_open_session,
-    require_settled,
-    settle_first_hint,
-)
+from gymrat.session.store import append_record, require_open_session, require_settled
 from gymrat.utils import first_line
 
 _SETTLE_VERB = "stopping"
@@ -70,7 +66,10 @@ def stop_session(root: str, message: str) -> StopResult:
         msg = f"Iteration {blocked_seq} is blocked by a gating regression"
         raise GymratError(
             msg,
-            hint=settle_first_hint(_SETTLE_VERB),
+            hint=(
+                "Fix the regression and run gymrat iterate, or run gymrat discard, "
+                f"before {_SETTLE_VERB}."
+            ),
             reason="gating-block",
         )
 

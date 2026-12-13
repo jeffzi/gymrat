@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Refuse a `repset` report that holds two versions of one runtime for the same case, instead of
   keeping only the last one's results.
+- Name only the commands that clear the block, `discard` or a new `iterate`, when `gymrat stop`
+  refuses after a gating regression.
 
 ## [0.23.0] - 2026-12-12
 

@@ -1,14 +1,16 @@
 """Behavioral tests for ``stop_session``.
 
 Appending a stop record to the session log, with refusals for a gating block
-and an already-stopped session. The no-session, finalized, and unsettled
-refusals come from the shared session guards, pinned in
-``tests/session/test_store.py``.
+and an already-stopped session, and the commands a refusal's hint points to.
+The no-session, finalized, and unsettled refusals come from the shared session
+guards, pinned in ``tests/session/test_store.py``.
 
 Every test drives the real ``stop_session`` against a throwaway repository from
 the shared ``create_scratch_repo`` factory, so the suite is order-independent
 and safe under ``pytest-xdist`` / ``pytest-randomly``.
 """
+
+import re
 
 import pytest
 
@@ -22,6 +24,7 @@ from tests.loop._settle import (
 )
 from tests.session.records._fixtures import (
     gate_block,
+    iteration_record,
     log_records,
     settled_history,
     stop_record,
@@ -87,3 +90,20 @@ def test_stop_session_when_nothing_measured_follows_block_does_name_blocked_iter
     error = capture_error(lambda: stop_session(repo, "done"))
 
     assert "Iteration 1 " in str(error)
+
+
+@pytest.mark.parametrize(
+    ("history", "commands"),
+    [
+        pytest.param(gating_blocked_history(), {"discard", "iterate"}, id="gating-block-stands"),
+        pytest.param((iteration_record(seq=1),), {"keep", "discard"}, id="iteration-unsettled"),
+    ],
+)
+def test_stop_session_when_refused_does_hint_only_the_commands_that_clear_the_refusal(
+    repo: str, history: tuple[SessionLogRecord, ...], commands: set[str]
+):
+    start_with(repo, history)
+
+    error = capture_error(lambda: stop_session(repo, "done"))
+
+    assert set(re.findall(r"gymrat (\w+)", error.hint or "")) == commands

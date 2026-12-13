@@ -277,7 +277,7 @@ def validate_experiment_worktree(root: str) -> None:
         return
 
     if state.unsettled:
-        message = "The experiment worktree has an unsettled iteration with uncommitted changes."
+        message = "The experiment worktree has an unsettled iteration."
         hint = "Run gymrat keep or gymrat discard first."
     elif state.ends_on_gating_block:
         message = "The last keep was refused for a gating regression."
