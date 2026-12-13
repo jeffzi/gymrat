@@ -138,37 +138,114 @@
           "type": "string"
         },
         "reason": {
-          "description": "Why the command exited non-zero, when it did: stop-condition (a configured stop condition is met), budget-exceeded (the time left on the budget cannot fit another iteration), unsettled (an iteration is neither kept nor discarded), gating-block (a keep blocked by a gating regression still stands), already-stopped (the session is already stopped), no-session (no session has been started), finalized (the session is finalized), nothing-measured (no iteration was measured since the last keep or discard), gating-regression (a gating metric regressed, so the keep was blocked), nothing-to-commit (the experiment worktree has no change to commit), checks-failed (the configured checks failed), not-improved (the iteration to keep was not improved), nothing-to-discard (nothing changed since the last keep or discard), stale-session (another session replaced the one the discard prompt named), nothing-kept (the session to finalize has no kept iteration), dirty-worktree (the experiment worktree has uncommitted changes), unkept-commits (the experiment worktree has commits that were never kept), bad-branch (the branch name starts with a dash), branch-exists (the branch already exists), fail-on (exit 1: a --fail-on condition tripped), nothing-compared (exit 2: a candidate had no gating metric for --fail-on to judge), no-filter (metric names were given but no filter is configured), no-baseline (the session has no recorded baseline), supervised-use-tool (the command was typed during a live supervised run instead of called as a tool), unbalanced-samples (the sample count cannot balance the run order of the variants), or error (a failure with no reason of its own).",
-          "enum": [
-            "stop-condition",
-            "budget-exceeded",
-            "unsettled",
-            "gating-block",
-            "already-stopped",
-            "no-session",
-            "finalized",
-            "nothing-measured",
-            "gating-regression",
-            "nothing-to-commit",
-            "checks-failed",
-            "not-improved",
-            "nothing-to-discard",
-            "stale-session",
-            "nothing-kept",
-            "dirty-worktree",
-            "unkept-commits",
-            "bad-branch",
-            "branch-exists",
-            "fail-on",
-            "nothing-compared",
-            "no-filter",
-            "no-baseline",
-            "supervised-use-tool",
-            "unbalanced-samples",
-            "error"
+          "description": "Why the command exited non-zero, when it did.",
+          "oneOf": [
+            {
+              "const": "stop-condition",
+              "description": "A configured stop condition is met."
+            },
+            {
+              "const": "budget-exceeded",
+              "description": "The time left on the budget cannot fit another iteration."
+            },
+            {
+              "const": "unsettled",
+              "description": "An iteration is neither kept nor discarded."
+            },
+            {
+              "const": "gating-block",
+              "description": "A keep blocked by a gating regression still stands."
+            },
+            {
+              "const": "already-stopped",
+              "description": "The session is already stopped."
+            },
+            {
+              "const": "no-session",
+              "description": "No session has been started."
+            },
+            {
+              "const": "finalized",
+              "description": "The session is finalized."
+            },
+            {
+              "const": "nothing-measured",
+              "description": "No iteration was measured since the last keep or discard."
+            },
+            {
+              "const": "gating-regression",
+              "description": "A gating metric regressed, so the keep was blocked."
+            },
+            {
+              "const": "nothing-to-commit",
+              "description": "The experiment worktree has no change to commit."
+            },
+            {
+              "const": "checks-failed",
+              "description": "The configured checks failed."
+            },
+            {
+              "const": "not-improved",
+              "description": "The iteration to keep was not improved."
+            },
+            {
+              "const": "nothing-to-discard",
+              "description": "Nothing changed since the last keep or discard."
+            },
+            {
+              "const": "stale-session",
+              "description": "Another session replaced the one the discard prompt named."
+            },
+            {
+              "const": "nothing-kept",
+              "description": "The session to finalize has no kept iteration."
+            },
+            {
+              "const": "dirty-worktree",
+              "description": "The experiment worktree has uncommitted changes."
+            },
+            {
+              "const": "unkept-commits",
+              "description": "The experiment worktree has commits that were never kept."
+            },
+            {
+              "const": "bad-branch",
+              "description": "The branch name starts with a dash."
+            },
+            {
+              "const": "branch-exists",
+              "description": "The branch already exists."
+            },
+            {
+              "const": "fail-on",
+              "description": "Exit 1: a `--fail-on` condition tripped."
+            },
+            {
+              "const": "nothing-compared",
+              "description": "Exit 2: a candidate had no gating metric for `--fail-on` to judge."
+            },
+            {
+              "const": "no-filter",
+              "description": "Metric names were given but no filter is configured."
+            },
+            {
+              "const": "no-baseline",
+              "description": "The session has no recorded baseline."
+            },
+            {
+              "const": "supervised-use-tool",
+              "description": "The command was typed during a live supervised run instead of called as a tool."
+            },
+            {
+              "const": "unbalanced-samples",
+              "description": "The sample count cannot balance the run order of the variants."
+            },
+            {
+              "const": "error",
+              "description": "A failure with no reason of its own."
+            }
           ],
-          "title": "Reason",
-          "type": "string"
+          "title": "CommandReason"
         },
         "seq": {
           "description": "Iteration sequence number, present on per-iteration records.",
