@@ -137,7 +137,6 @@ class ConfirmSkipped:
 class IterationRecorded:
     """Emitted when an iteration's outcome is recorded."""
 
-    seq: int
     outcome: str
     at_ms: float
 

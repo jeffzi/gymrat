@@ -6,14 +6,12 @@ discriminant: ``isinstance`` checks distinguish them, so no separate tag field i
 carried.
 """
 
-import errno
 import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 from gymrat.errors import GymratError
 from gymrat.git import run_git_step
-from gymrat.utils import stderr_text_of
 
 # Hint attached to every unresolvable target, naming the two readings gymrat
 # accepts for the input.
@@ -71,14 +69,14 @@ def _try_resolve_directory(target_input: str) -> InPlaceTarget | None:
     absolute_path = Path(target_input).absolute()
     try:
         stats = absolute_path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        # NotADirectoryError is a ref name carrying a slash that resolves
+        # underneath one of its own components (``fix/typo`` with a file named
+        # ``fix`` present). Like a missing path, it leaves ref resolution as the
+        # input's only remaining reading; any other error is reported instead.
+        return None
     except OSError as error:
-        # ENOENT is a missing path; ENOTDIR is a ref name carrying a slash that
-        # resolves underneath one of its own components (``fix/typo`` with a
-        # file named ``fix`` present). Both leave ref resolution as the input's
-        # only remaining reading; any other errno is reported instead.
-        if error.errno in (errno.ENOENT, errno.ENOTDIR):
-            return None
-        message = f"Cannot resolve target '{target_input}': {stderr_text_of(error)}"
+        message = f"Cannot resolve target '{target_input}': {error}"
         raise GymratError(message, hint=_RESOLVE_TARGET_HINT) from error
 
     if not stat.S_ISDIR(stats.st_mode):

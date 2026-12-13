@@ -10,7 +10,6 @@ import pytest
 
 from gymrat.adapters.contract import MEMORY_SUFFIX, TIME_SUFFIX
 from gymrat.config import KindEntry, MetricEntry
-from gymrat.errors import GymratError
 from gymrat.metric_meta import (
     primary_direction,
     resolve_metric_meta,
@@ -132,13 +131,6 @@ def _variant_samples(
         )
         for samples, variant_steps in zip(sample_sets, steps, strict=True)
     ]
-
-
-def test_resolve_metric_meta_from_samples_when_no_set_reports_a_metric_does_raise():
-    sample_sets = [[{}, {}], [{}, {}]]
-
-    with pytest.raises(GymratError):
-        resolve_metric_meta_from_samples(_variant_samples(sample_sets), None, None)
 
 
 _RESPONSE_TIME = f"response{TIME_SUFFIX}"

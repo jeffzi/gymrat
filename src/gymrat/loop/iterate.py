@@ -464,7 +464,7 @@ async def iterate_session(
     append_record(ctx.jsonl_path, record)
     emit_progress(
         ctx.options.on_progress,
-        IterationRecorded(seq=record.seq, outcome=record.outcome, at_ms=utils.monotonic_ms()),
+        IterationRecorded(outcome=record.outcome, at_ms=utils.monotonic_ms()),
     )
 
     after_report = await _hook_stage(

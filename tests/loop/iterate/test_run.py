@@ -119,7 +119,7 @@ async def test_iterate_session_when_improved_does_record_the_paired_iteration_wi
     (judge,) = [e for e in events if isinstance(e, JudgeFinished)]
     assert judge.regressed == ()
     (recorded,) = [e for e in events if isinstance(e, IterationRecorded)]
-    assert (recorded.seq, recorded.outcome) == (record.seq, "improved")
+    assert recorded.outcome == "improved"
 
 
 # ---------------------------------------------------------------------------

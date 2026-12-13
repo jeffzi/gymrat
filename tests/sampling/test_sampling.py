@@ -441,8 +441,8 @@ async def test_collect_samples_when_runs_report_versions_does_keep_each_once_in_
     )
 
     assert [ts.versions for ts in result] == [
-        ("deno 1.0.0", "node 1.0.0", "bun 1.0.0"),
-        ("bun 1.0.0", "node 1.0.0"),
+        ["deno 1.0.0", "node 1.0.0", "bun 1.0.0"],
+        ["bun 1.0.0", "node 1.0.0"],
     ]
 
 

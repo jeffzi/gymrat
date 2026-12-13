@@ -28,7 +28,6 @@ from gymrat.sampling import (
     WorktreeInfo,
     materialize_worktree,
     plan_worktree,
-    resolve_label,
     to_context,
 )
 from gymrat.targets import InPlaceTarget, RefTarget
@@ -55,12 +54,21 @@ UNKNOWN_SHA = "0" * 40
 # ---------------------------------------------------------------------------
 
 
-def test_to_context_when_in_place_target_does_run_in_its_own_dir():
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        pytest.param(None, "bench", id="basename-without-a-label"),
+        pytest.param("custom", "custom", id="explicit-label-wins"),
+    ],
+)
+def test_to_context_when_in_place_target_does_run_in_its_own_dir(label: str | None, expected: str):
+    directory = "/some/path/bench"
+
     result = to_context(
-        VariantSpec(label=None, target="/bench"), InPlaceTarget(dir="/bench"), "/repo", []
+        VariantSpec(label=label, target=directory), InPlaceTarget(dir=directory), "/repo", []
     )
 
-    assert result.dir == "/bench"
+    assert (result.dir, result.label) == (directory, expected)
 
 
 def test_to_context_when_ref_target_does_run_in_its_registered_worktree(repo: str):
@@ -68,34 +76,15 @@ def test_to_context_when_ref_target_does_run_in_its_registered_worktree(repo: st
     worktrees: list[WorktreeInfo] = []
 
     result = to_context(
-        VariantSpec(label=None, target=sha), RefTarget(ref=sha, resolved_sha=sha), repo, worktrees
+        VariantSpec(label=None, target="feature"),
+        RefTarget(ref="feature", resolved_sha=sha),
+        repo,
+        worktrees,
     )
 
+    assert result.label == "feature"
     assert [worktree.dir for worktree in worktrees] == [result.dir]
     assert (Path(result.dir) / "README.md").is_file()
-
-
-# ---------------------------------------------------------------------------
-# resolve_label
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("explicit", "target", "expected"),
-    [
-        pytest.param(
-            "custom", RefTarget(ref="feature", resolved_sha="abc"), "custom", id="explicit-wins"
-        ),
-        pytest.param(None, RefTarget(ref="feature", resolved_sha="abc"), "feature", id="ref-name"),
-        pytest.param(None, InPlaceTarget(dir="/some/path/bench"), "bench", id="in-place-basename"),
-    ],
-)
-def test_resolve_label_when_given_target_does_prefer_explicit_label_then_ref_name_then_dir_basename(
-    explicit: str | None, target: InPlaceTarget | RefTarget, expected: str
-):
-    result = resolve_label(explicit, target)
-
-    assert result == expected
 
 
 # ---------------------------------------------------------------------------

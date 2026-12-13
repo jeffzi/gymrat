@@ -248,7 +248,7 @@ def test_advance_when_confirm_started_unfiltered_does_note_the_full_suite():
         ),
         pytest.param(
             (),
-            IterationRecorded(seq=2, outcome="improved", at_ms=15000),
+            IterationRecorded(outcome="improved", at_ms=15000),
             "recorded improved suggested",
             id="recorded",
         ),
@@ -293,7 +293,7 @@ def test_plain_line_when_non_milestone_event_does_return_none(
 
 def test_plain_line_when_recorded_with_checks_cmd_does_name_the_checks_run_at_keep():
     before = _state(checks_cmd="npm test")
-    event = IterationRecorded(seq=2, outcome="unsettled", at_ms=15000)
+    event = IterationRecorded(outcome="unsettled", at_ms=15000)
 
     result = plain_line(before, advance(before, event), event)
 

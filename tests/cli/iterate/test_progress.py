@@ -218,7 +218,7 @@ def test_frame_when_confirm_skipped_after_a_regression_does_keep_a_skipped_confi
     renderer.report(JudgeFinished(primary_delta_pct=2.0, regressed=("latency",), at_ms=_ms(clock)))
     renderer.report(ConfirmSkipped(at_ms=_ms(clock)))
     clock.tick(1)
-    renderer.report(IterationRecorded(seq=1, outcome="regressed", at_ms=_ms(clock)))
+    renderer.report(IterationRecorded(outcome="regressed", at_ms=_ms(clock)))
 
     result = _frame(renderer, clock)
 
