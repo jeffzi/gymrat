@@ -50,6 +50,17 @@ def test_read_progress_when_written_a_day_ago_does_return_the_snapshot(root: str
     assert result == _SNAPSHOT
 
 
+def test_read_progress_when_sidecar_exists_does_report_when_it_was_written_in_whole_ms(root: str):
+    write_progress(root, _SNAPSHOT)
+    modified_ns = 1_700_000_000_123_900_000
+    os.utime(_progress_file(root), ns=(modified_ns, modified_ns))
+
+    result = read_progress(root)
+
+    assert result is not None
+    assert result.written_at_ms == 1_700_000_000_123
+
+
 @pytest.fixture
 def unsearchable_sidecar(root: str) -> Iterator[str]:
     """A written sidecar whose session directory denies search, so the file cannot be read."""
@@ -65,6 +76,32 @@ def test_read_progress_when_sidecar_cannot_be_read_does_return_none(unsearchable
     result = read_progress(unsearchable_sidecar)
 
     assert result is None
+
+
+def test_read_progress_when_sidecar_does_not_parse_does_return_none(root: str):
+    write_progress(root, _SNAPSHOT)
+    _progress_file(root).write_text("banana", encoding="utf-8")
+
+    result = read_progress(root)
+
+    assert result is None
+
+
+# ---------------------------------------------------------------------------
+# write_progress
+# ---------------------------------------------------------------------------
+
+
+def test_write_progress_when_snapshot_has_a_write_time_does_leave_it_out_of_the_file(root: str):
+    write_progress(root, _SNAPSHOT)
+    without_write_time = _progress_file(root).read_text(encoding="utf-8")
+    stamped = ProgressSnapshot(
+        passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5, written_at_ms=2000
+    )
+
+    write_progress(root, stamped)
+
+    assert _progress_file(root).read_text(encoding="utf-8") == without_write_time
 
 
 # ---------------------------------------------------------------------------

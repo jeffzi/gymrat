@@ -376,7 +376,10 @@ def _build_iterate_nest_row(
     if not is_iterate:
         return None
     sidecar = read_progress(root)
-    if sidecar is None:
+    if sidecar is None or sidecar.written_at_ms is None:
+        return None
+    # A sidecar no newer than the call was left behind by a killed run.
+    if sidecar.written_at_ms <= liveness.since:
         return None
     elapsed = format_duration(now - liveness.since)
     text = f"  passes {sidecar.passes_completed}/{sidecar.passes_total} · {elapsed}"
