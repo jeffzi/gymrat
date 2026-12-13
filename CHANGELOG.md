@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   takes, and drop what a killed run left behind when the next `iterate` starts.
 - Quote a metric name that holds a character special to the Windows command shell when the `filter`
   template passes it to the bench.
+- Round the smallest detectable change up in the text table, so it never promises to detect a
+  smaller change than the run could.
 
 ## [0.23.0] - 2026-12-12
 

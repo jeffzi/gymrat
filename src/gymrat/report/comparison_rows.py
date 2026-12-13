@@ -16,6 +16,7 @@ from gymrat.report.format import (
     format_metric_cell_parts,
     format_noise_band_value,
     format_pair_count,
+    format_percent_ceiling,
     format_percent_delta,
 )
 from gymrat.report.table_cells import VerdictParts, indented_section_label
@@ -147,7 +148,7 @@ def shown_verdict(
     if with_band and not unstable and shown != "inconclusive" and verdict.method != "exact":
         band = format_noise_band_value(verdict.noise_pct)
         if shown == "within-noise" and verdict.detectable_pct is not None:
-            detects = format_noise_band_value(verdict.detectable_pct)
+            detects = format_percent_ceiling(verdict.detectable_pct)
     return ShownVerdict(
         parts=VerdictParts(
             glyph=GLYPHS[shown],

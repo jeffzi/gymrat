@@ -122,6 +122,15 @@ def test_shown_verdict_when_verdict_carries_a_detectable_change_does_state_it_on
     assert shown.parts.detects == detects
 
 
+def test_shown_verdict_when_band_and_detectable_change_fall_between_decimals_does_round_only_the_detectable_change_up():
+    verdict = replace(permutation_verdict(noise_pct=2.04), detectable_pct=2.04)
+
+    shown = shown_verdict(verdict, 10, with_band=True)
+
+    assert shown is not None
+    assert (shown.parts.band, shown.parts.detects) == ("2.0%", "2.1%")
+
+
 # ---------------------------------------------------------------------------
 # comparison_aggregate_rows — each scope's geomean and the outcomes vetoing it
 # ---------------------------------------------------------------------------

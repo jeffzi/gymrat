@@ -233,8 +233,26 @@ def format_verdict_delta(verdict: MetricVerdict) -> str:
 
 
 def format_noise_band_value(noise_pct: float) -> str:
-    """A noise band's or detectable change's figure, without the prefix it is stated behind."""
+    """A noise band's figure, without the prefix it is stated behind."""
     return f"{noise_pct:.1f}%"
+
+
+def format_percent_ceiling(pct: float) -> str:
+    """An unsigned percentage rounded up to one decimal, for a figure that must not be understated.
+
+    A figure within float error of a one-decimal value counts as that value, so
+    ``0.07 * 100``, which is a hair above 7, does not step up to ``7.1%``.
+
+    Args:
+        pct: The finite, non-negative percentage to format.
+
+    Returns:
+        The percentage, such as ``"2.1%"`` for ``2.04``.
+    """
+    rounded = round(pct, 1)
+    if rounded < pct and not math.isclose(rounded, pct):
+        rounded += 0.1
+    return f"{rounded:.1f}%"
 
 
 def format_pair_count(n: int) -> str:
