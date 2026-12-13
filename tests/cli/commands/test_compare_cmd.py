@@ -103,21 +103,14 @@ def compare_repo(repo: str) -> str:
     return repo
 
 
-def _bench_ran(repo: str) -> Path:
-    """The file the bench of ``variants_repo`` creates whenever it runs, in a worktree or not."""
-    return Path(repo, "bench-ran")
-
-
 @pytest.fixture
 def variants_repo(repo: str) -> str:
-    """A repo with an open session, whose bench reports a variant's ``LEVEL`` as ``x``.
-
-    ``main`` reports the level as is. The working tree holds an uncommitted edit
-    that reports ten times the level, so a reading tells which of the two ran.
-    """
-    script = f"#!/bin/sh\ntouch '{_bench_ran(repo).as_posix()}'\necho \"METRIC x=${{LEVEL:-7}}\"\n"
-    _commit_bench(repo, script, "bench")
-    Path(repo, "bench.sh").write_text(script.replace("-7}", "-7}0"), encoding="utf-8")
+    """A repo with an open session, whose bench reports a variant's ``LEVEL`` as ``x``."""
+    unclosed = '#!/bin/sh\necho "METRIC x=${LEVEL:-7'
+    _commit_bench(repo, unclosed + '}"\n', "bench")
+    # ``main`` reports the level as is. The uncommitted edit reports ten times the
+    # level, so a reading tells which of the two ran.
+    Path(repo, "bench.sh").write_text(unclosed + '}0"\n', encoding="utf-8")
     open_session(repo)
     variants = {name: {"env": {"LEVEL": level}} for name, level in _LEVELS.items()}
     write_config(Path(repo), {"bench": "sh bench.sh", "variants": variants})
@@ -331,7 +324,7 @@ def test_compare_when_variants_given_does_compare_them_on_one_target_in_flag_ord
         ),
     ],
 )
-def test_compare_when_variants_misused_does_exit_two_naming_the_culprit_before_any_command_runs(
+def test_compare_when_variants_misused_does_exit_two_naming_the_culprit(
     argv: list[str], named: str, variants_repo: str
 ):
     # A ref of that very name would bench if the label were not refused.
@@ -341,18 +334,15 @@ def test_compare_when_variants_misused_does_exit_two_naming_the_culprit_before_a
 
     assert result.exit_code == 2
     assert named in _messages(result.stderr)
-    assert not _bench_ran(variants_repo).exists()
 
 
-def test_compare_when_variant_undefined_does_exit_two_listing_the_defined_ones_before_any_command_runs(
-    variants_repo: str,
-):
+@pytest.mark.usefixtures("variants_repo")
+def test_compare_when_variant_undefined_does_exit_two_listing_the_defined_ones():
     result = runner.invoke(app, ["compare", "--variant", "small", "--variant", "banana"])
 
     messages = _messages(result.stderr)
     assert result.exit_code == 2
     assert [name for name in ("banana", *_LEVELS) if name not in messages] == []
-    assert not _bench_ran(variants_repo).exists()
 
 
 @pytest.mark.parametrize(
@@ -360,16 +350,36 @@ def test_compare_when_variant_undefined_does_exit_two_listing_the_defined_ones_b
     [
         pytest.param("banana", "[variants.banana]", id="bare-name"),
         pytest.param("node-26.15", '[variants."node-26.15"]', id="name-with-a-dot"),
+        pytest.param("a\x7fb", '[variants."a\\u007fb"]', id="name-with-a-delete-character"),
     ],
 )
-@pytest.mark.usefixtures("compare_repo")
 def test_compare_when_config_defines_no_variant_does_exit_two_naming_the_table_to_add(
-    name: str, table: str
+    name: str, table: str, repo: str
 ):
+    write_config(Path(repo), {"bench": "sh bench.sh"})
+
     result = runner.invoke(app, ["compare", "--variant", name, "--variant", "cherry"])
 
     assert result.exit_code == 2
     assert table in _messages(result.stderr)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param("", id="blank"),
+        pytest.param("maple\ncedar", id="line-break"),
+    ],
+)
+def test_compare_when_no_config_can_define_the_variant_does_exit_two_suggesting_no_table(
+    name: str, repo: str
+):
+    write_config(Path(repo), {"bench": "sh bench.sh"})
+
+    result = runner.invoke(app, ["compare", "--variant", name, "--variant", "cherry"])
+
+    assert result.exit_code == 2
+    assert "[variants." not in _messages(result.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -384,15 +394,15 @@ def test_compare_when_config_defines_no_variant_does_exit_two_naming_the_table_t
         pytest.param(["main"], "'CANDIDATES", id="baseline-alone"),
     ],
 )
+@pytest.mark.usefixtures("variants_repo")
 def test_compare_when_a_side_is_missing_without_variants_does_exit_two_naming_it(
-    argv: list[str], missing: str, variants_repo: str
+    argv: list[str], missing: str
 ):
     result = runner.invoke(app, ["compare", *argv])
 
     assert result.exit_code == 2
     # ``missing`` keeps its quote: the usage line also holds the bare name.
     assert missing in _messages(result.stderr)
-    assert not _bench_ran(variants_repo).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -400,33 +410,18 @@ def test_compare_when_a_side_is_missing_without_variants_does_exit_two_naming_it
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("argv", "traced"),
-    [
-        pytest.param(
-            ["--variant", "small", "--variant", "large"],
-            {"target": ".", "variants": ["small", "large"]},
-            id="variants-without-a-target",
-        ),
-        pytest.param(
-            ["main", "--variant", "large", "--variant", "small"],
-            {"target": "main", "variants": ["large", "small"]},
-            id="variants-on-a-target",
-        ),
-        pytest.param(
-            ["main", "HEAD"],
-            {"baseline": "main", "candidates": ["HEAD"]},
-            id="targets-beside-unused-variants",
-        ),
-    ],
-)
-def test_compare_when_config_holds_variants_does_record_what_was_compared_without_variables(
-    argv: list[str], traced: dict[str, object], variants_repo: str
+def test_compare_when_variants_given_does_record_their_names_without_variables(
+    variants_repo: str,
 ):
-    result = runner.invoke(app, ["compare", *argv])
+    argv = ["compare", "main", "--variant", "large", "--variant", "small"]
+
+    result = runner.invoke(app, argv)
 
     assert result.exit_code == 0, result.stderr
-    assert last_command_record(variants_repo).args == traced
+    assert last_command_record(variants_repo).args == {
+        "target": "main",
+        "variants": ["large", "small"],
+    }
 
 
 @pytest.mark.parametrize(

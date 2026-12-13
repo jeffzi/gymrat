@@ -17,7 +17,6 @@ empty is left, along with its ancestors.
 """
 
 import contextlib
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -25,7 +24,7 @@ from typing import Literal
 from gymrat.bundled_skill import read_bundled_skill
 from gymrat.config import CONFIG_FILENAME, validate_config_dict
 from gymrat.errors import GymratError
-from gymrat.utils import create_text_atomic
+from gymrat.utils import create_text_atomic, toml_basic_string
 
 SKILL_RELATIVE_PATH = ".claude/skills/gymrat/SKILL.md"
 """Path, relative to the project root, where init writes and doctor checks for the skill."""
@@ -180,11 +179,7 @@ def _write_artifact(
 def _prepare_config(request: ScaffoldRequest) -> str:
     """Validate the scaffold config and serialize it as hand-written TOML.
 
-    One key per line, with a trailing newline. Each value is a TOML basic
-    string: ``json.dumps`` escapes quotes, backslashes, and C0 control
-    characters, and DEL is escaped on top since TOML forbids it raw. Non-ASCII
-    characters are written as-is: JSON would escape a character outside the
-    Basic Multilingual Plane as a surrogate pair, which TOML rejects.
+    One key per line, each value a TOML basic string.
 
     Args:
         request: The user choices; ``bench`` goes into the config and
@@ -194,17 +189,17 @@ def _prepare_config(request: ScaffoldRequest) -> str:
         The TOML string with a trailing newline.
 
     Raises:
-        GymratError: When the config fails validation.
+        GymratError: When the request has no bench command, or the config fails
+            validation.
     """
-    config_dict: dict[str, object] = {"bench": request.bench}
+    if request.bench is None:
+        msg = "Missing --bench flag."
+        raise GymratError(msg)
+    values = {"bench": request.bench}
     if request.runbook:
-        config_dict["runbook"] = DEFAULT_RUNBOOK_PATH
-    validate_config_dict(config_dict)
-    return "".join(f"{key} = {_toml_basic_string(value)}\n" for key, value in config_dict.items())
-
-
-def _toml_basic_string(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+        values["runbook"] = DEFAULT_RUNBOOK_PATH
+    validate_config_dict({**values})
+    return "".join(f"{key} = {toml_basic_string(value)}\n" for key, value in values.items())
 
 
 def _blocking_path(base_dir: Path, relative: str, *, follow_symlink: bool) -> str | None:
@@ -328,9 +323,6 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
         raise GymratError(msg, hint="Check directory permissions.") from error
 
     # An existing config is kept as-is, so its bench command stands in for the flag.
-    if not config_exists and request.bench is None:
-        msg = "Missing --bench flag."
-        raise GymratError(msg)
     config_content = None if config_exists else _prepare_config(request)
     skill_content = read_bundled_skill() if request.install_skill else None
 

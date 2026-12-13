@@ -132,24 +132,24 @@ than parse output it cut short. Keep logging out of the code you measure.
 
 ## Commands
 
-| Command                                     | What it does                                                               |
-| ------------------------------------------- | -------------------------------------------------------------------------- |
-| `gymrat init`                               | Scaffold a `gymrat.toml`, an agent skill file, and a runbook               |
-| `gymrat compare <baseline> <cand>…`         | Judge one or more candidates against a baseline                            |
-| `gymrat compare [target] --variant <name>…` | Judge the same code under two or more [variants](#variants)                |
-| `gymrat measure [target]`                   | Measure a single revision or directory on its own                          |
-| `gymrat doctor`                             | Check the project setup and report problems                                |
-| `gymrat start [--baseline <ref>]`           | Pin the baseline and open a session                                        |
-| `gymrat probe [names…]`                     | Spot-check the experiment worktree against the recorded baseline           |
-| `gymrat iterate`                            | Measure the experiment worktree against the baseline                       |
-| `gymrat keep [-m "<message>"]`              | Commit an improved iteration whose checks pass                             |
-| `gymrat discard`                            | Revert the experiment worktree to the last kept commit (baseline if none)  |
-| `gymrat status`                             | Print the session history                                                  |
-| `gymrat sync`                               | Copy uncommitted main-tree edits into the experiment worktree              |
-| `gymrat stop -m "<report>"`                 | Record a closing report in the session log (the session stays open)        |
-| `gymrat finalize`                           | Squash the kept iterations into one commit and close the session           |
-| `gymrat supervise [prompt] --max-minutes N` | Run the optimization loop under an AI agent with wall-clock and spend caps |
-| `gymrat export [session-log]`               | Replay a session log's spans to an OpenTelemetry collector                 |
+| Command                                                      | What it does                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| `gymrat init`                                                | Scaffold a `gymrat.toml`, an agent skill file, and a runbook               |
+| `gymrat compare <baseline> <cand>…`                          | Judge one or more candidates against a baseline                            |
+| `gymrat compare [target] --variant <name> --variant <name>…` | Judge the same code under two or more [variants](#variants)                |
+| `gymrat measure [target]`                                    | Measure a single revision or directory on its own                          |
+| `gymrat doctor`                                              | Check the project setup and report problems                                |
+| `gymrat start [--baseline <ref>]`                            | Pin the baseline and open a session                                        |
+| `gymrat probe [names…]`                                      | Spot-check the experiment worktree against the recorded baseline           |
+| `gymrat iterate`                                             | Measure the experiment worktree against the baseline                       |
+| `gymrat keep [-m "<message>"]`                               | Commit an improved iteration whose checks pass                             |
+| `gymrat discard`                                             | Revert the experiment worktree to the last kept commit (baseline if none)  |
+| `gymrat status`                                              | Print the session history                                                  |
+| `gymrat sync`                                                | Copy uncommitted main-tree edits into the experiment worktree              |
+| `gymrat stop -m "<report>"`                                  | Record a closing report in the session log (the session stays open)        |
+| `gymrat finalize`                                            | Squash the kept iterations into one commit and close the session           |
+| `gymrat supervise [prompt] --max-minutes N`                  | Run the optimization loop under an AI agent with wall-clock and spend caps |
+| `gymrat export [session-log]`                                | Replay a session log's spans to an OpenTelemetry collector                 |
 
 Targets are git refs or directories, optionally labeled: `gymrat compare old=main new=perf/simd`.
 Every command takes `-h` for its full options.
@@ -270,7 +270,8 @@ one target: the current directory, or the ref or directory you name before the f
 
 The report shows the runtime each side ran on when the adapter reports one, which only `repset`
 does. With any other adapter, gymrat cannot tell whether a variant took effect. If the bench command
-ignores the variable, both sides run the same setup, and the verdicts read as "no difference".
+ignores the variable, both sides run the same setup, and the metrics land within noise, as if the
+setups performed the same.
 
 `--format json` includes each variant's `env`, so do not put a secret there.
 

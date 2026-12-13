@@ -29,7 +29,7 @@ from gymrat.adapters.payload_entry import (
     named_subject,
     record_metric,
 )
-from gymrat.utils import Number, WarnSink, warn_skip
+from gymrat.utils import Number, WarnSink, collapse_whitespace, warn_skip
 
 _SCHEMA = 1
 _COLLISION_ADVICE = "give the cases distinct ids"
@@ -131,7 +131,7 @@ def _named_runtimes(results: list[Any]) -> tuple[str, ...]:
         match entry:
             case {"runtime": {"name": str(name), "version": str(version)}}:
                 # A report shows a label on one line, so a line break in it becomes a space.
-                labels[" ".join(f"{name} {version}".split())] = None
+                labels[collapse_whitespace(f"{name} {version}")] = None
     return tuple(labels)
 
 

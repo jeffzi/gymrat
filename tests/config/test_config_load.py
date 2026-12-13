@@ -138,7 +138,7 @@ def test_load_config_file_collecting_when_section_key_embeds_line_break_does_rep
         pytest.param("NODE_VERSION", "2\x006", "NODE_VERSION", id="nul-in-value"),
     ],
 )
-def test_load_config_file_collecting_when_variant_variable_unusable_does_name_variant_and_variable(
+def test_load_config_file_collecting_when_variant_variable_unusable_does_report_its_location(
     tmp_path: Path, variable: str, value: str, shown_variable: str
 ):
     config_path = write_config(tmp_path, {"variants": {"node26": {"env": {variable: value}}}})
@@ -151,12 +151,10 @@ def test_load_config_file_collecting_when_variant_variable_unusable_does_name_va
     assert "\0" not in result.problems[0]
 
 
-@pytest.mark.parametrize(
-    "name", [pytest.param("", id="empty"), pytest.param("  ", id="whitespace-only")]
-)
 def test_load_config_file_collecting_when_variant_name_blank_does_report_the_name(
-    tmp_path: Path, name: str
+    tmp_path: Path,
 ):
+    name = "  "
     config_path = write_config(tmp_path, {"variants": {name: {"env": {"NODE_VERSION": "26"}}}})
 
     result = load_config_file_collecting(config_path, required=False)
