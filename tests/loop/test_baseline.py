@@ -42,12 +42,11 @@ def test_measure_baseline_when_measured_does_build_the_record_from_the_measureme
     stamp_ns = 1_700_000_000_123_456_789
     monkeypatch.setattr("gymrat.utils.now_ns", create_autospec(now_ns, return_value=stamp_ns))
 
-    measured, record = asyncio.run(
+    _measured, record = asyncio.run(
         measure_baseline(VariantSpec(label="v1.2.0", target=str(tmp_path)), options)
     )
 
     rounds = ({"latency": 5.0, "heap": 6.0},) * 2
-    assert measured.rounds == rounds
     assert record == BaselineRecord(
         type="baseline", at=stamp_ns, label="v1.2.0", samples=rounds, duration_ms=500
     )

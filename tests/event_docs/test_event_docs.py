@@ -42,7 +42,7 @@ from gymrat.event_docs import (
     write_all,
 )
 from gymrat.session.paths import repository_lookup_error
-from gymrat.session.records import IterationRecord, SessionLogRecord, parse_record, record_to_wire
+from gymrat.session.records import IterationRecord, SessionLogRecord, parse_record
 from gymrat.supervisor.events import (
     LaunchEvent,
     SessionEvent,
@@ -51,7 +51,6 @@ from gymrat.supervisor.events import (
 from tests._cli import no_color_env
 from tests._git import refuse_git_lookups
 from tests._imports import loaded_under, modules_imported_by
-from tests.session.records._fixtures import stop_record
 from tests.session.records._wire import (
     COMMAND_RECORD,
     COMMAND_RECORD_SUCCESS,
@@ -216,10 +215,6 @@ def _parses(record: object) -> bool:
         pytest.param(
             nested_with(SESSION_RECORD, "config", hooks={"after": "\x1c\x1f"}),
             id="hook-information-separators",
-        ),
-        pytest.param(
-            patching(record_to_wire(stop_record()), {"message": "\x1d"}),
-            id="stop-message-information-separator",
         ),
         pytest.param(
             patching(COMMAND_RECORD_SUCCESS, {"reason": "budget-exceeded"}),

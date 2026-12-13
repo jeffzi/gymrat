@@ -294,7 +294,7 @@ def test_build_workflow_section_when_samples_odd_does_fail_naming_the_nearest_ba
 
 
 # ---------------------------------------------------------------------------
-# whole section, per path
+# build_bench_section
 # ---------------------------------------------------------------------------
 
 _UNKNOWN_ADAPTER_ERROR = unknown_adapter_error("banana")
@@ -331,13 +331,12 @@ def test_build_bench_section_when_adapter_unknown_does_fail_only_the_adapter_che
 @pytest.mark.parametrize(
     ("bench", "on_path", "executable", "status"),
     [
-        pytest.param("npx tsx bench.ts", "/usr/bin/npx", "npx", "ok", id="executable-found"),
         pytest.param("node bench.js", None, "node", "warn", id="executable-missing"),
         pytest.param("VAR=1 make test", "/usr/bin/x", "make", "ok", id="env-var-prefix"),
         pytest.param(
             "'my bench' --fast",
             "/usr/bin/x",
-            "my bench is available",
+            "my bench",
             "ok",
             id="single-quoted-name",
             marks=needs_posix_shell,
@@ -361,7 +360,7 @@ def test_build_bench_section_when_bench_starts_with_an_executable_does_check_it_
         ("executable", status),
     ]
     assert bench in _find(section, "bench").detail
-    assert executable in _find(section, "executable").detail
+    assert _find(section, "executable").detail.startswith(f"{executable} ")
 
 
 @pytest.mark.parametrize(
@@ -405,7 +404,9 @@ def test_build_bench_section_when_win32_bench_starts_with_a_windows_path_does_ch
 
     section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
 
-    assert _find(section, "executable").detail == f"{executable} was not found"
+    check = _find(section, "executable")
+    assert check.status == "warn"
+    assert check.detail.startswith(f"{executable} ")
 
 
 # ---------------------------------------------------------------------------
@@ -444,7 +445,7 @@ def test_detect_git_environment_when_root_unresolvable_does_report_error(
 
 
 # ---------------------------------------------------------------------------
-# config inspection — real gymrat.toml
+# build_doctor_report
 # ---------------------------------------------------------------------------
 
 

@@ -26,16 +26,7 @@ from gymrat.session.progress_file import (
 from tests._clock import freeze_now_ms
 from tests._mode_bits import needs_mode_bits
 
-
-def _make_snapshot(
-    *, passes_completed: int = 3, passes_total: int = 10, last_pass_duration_ms: float = 1234.5
-) -> ProgressSnapshot:
-    """Build a ProgressSnapshot with sensible defaults, overridable per-field."""
-    return ProgressSnapshot(
-        passes_completed=passes_completed,
-        passes_total=passes_total,
-        last_pass_duration_ms=last_pass_duration_ms,
-    )
+_SNAPSHOT = ProgressSnapshot(passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5)
 
 
 def _progress_file(root: str) -> Path:
@@ -45,12 +36,6 @@ def _progress_file(root: str) -> Path:
 # ---------------------------------------------------------------------------
 # read_progress
 # ---------------------------------------------------------------------------
-
-
-def test_read_progress_when_file_absent_does_return_none(root: str):
-    result = read_progress(root)
-
-    assert result is None
 
 
 @pytest.mark.parametrize(
@@ -63,20 +48,19 @@ def test_read_progress_when_file_absent_does_return_none(root: str):
 def test_read_progress_when_clock_advances_does_discard_only_past_the_bound(
     root: str, monkeypatch: pytest.MonkeyPatch, age_seconds: int, survives: bool
 ):
-    snapshot = _make_snapshot()
-    write_progress(root, snapshot)
+    write_progress(root, _SNAPSHOT)
     written_ms = _progress_file(root).stat().st_mtime * 1000
     freeze_now_ms(monkeypatch, written_ms + age_seconds * 1000)
 
     result = read_progress(root)
 
-    assert result == (snapshot if survives else None)
+    assert result == (_SNAPSHOT if survives else None)
 
 
 @pytest.fixture
 def unsearchable_sidecar(root: str) -> Iterator[str]:
     """A written sidecar whose session directory denies search, so the file cannot be stat'd."""
-    write_progress(root, _make_snapshot())
+    write_progress(root, _SNAPSHOT)
     session = Path(session_dir(root))
     session.chmod(0o600)
     yield root

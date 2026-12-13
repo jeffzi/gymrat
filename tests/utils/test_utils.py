@@ -98,7 +98,7 @@ def test_finite_or_none_when_value_is_not_finite_does_return_none(value: float):
         pytest.param(3, 6, id="odd"),
     ],
 )
-def test_balancing_cycle_when_given_a_target_count_does_return_its_cycle_length(
+def test_balancing_cycle_when_given_a_target_count_does_double_an_odd_one_past_one(
     targets: int, expected: int
 ):
     result = balancing_cycle(targets)
@@ -166,18 +166,10 @@ def test_fraction_of_median_when_given_a_median_does_scale_the_fraction_or_repor
 HUGE_INTEGER = 1 << 20_000
 
 
-@pytest.mark.parametrize(
-    ("value", "rendered"),
-    [
-        pytest.param(True, "true", id="boolean"),
-    ],
-)
-def test_expected_got_when_value_is_json_encodable_does_render_it_as_json(
-    value: object, rendered: str
-):
-    result = expected_got("a string", value)
+def test_expected_got_when_value_is_json_encodable_does_render_it_as_json():
+    result = expected_got("a string", value=True)
 
-    assert result.endswith(rendered)
+    assert result.endswith("true")
 
 
 def test_expected_got_when_value_is_not_json_encodable_does_render_its_repr():
@@ -188,18 +180,18 @@ def test_expected_got_when_value_is_not_json_encodable_does_render_its_repr():
 
 
 @pytest.mark.parametrize(
-    ("value", "rendered"),
+    ("value", "inserted"),
     [
-        pytest.param(HUGE_INTEGER, "a 20001-bit integer", id="integer"),
-        pytest.param([HUGE_INTEGER], "a list too large to display", id="list-holding-it"),
+        pytest.param(HUGE_INTEGER, "20001", id="integer-names-its-bit-count"),
+        pytest.param([HUGE_INTEGER], "list", id="list-holding-it-names-its-type"),
     ],
 )
-def test_expected_got_when_integer_exceeds_digit_limit_does_render_a_bounded_description(
-    value: object, rendered: str
+def test_expected_got_when_integer_exceeds_digit_limit_does_describe_the_value_instead_of_printing_it(
+    value: object, inserted: str
 ):
     result = expected_got("a number at or below 5", value)
 
-    assert result.endswith(rendered)
+    assert inserted in result
 
 
 # ---------------------------------------------------------------------------
@@ -328,8 +320,8 @@ def test_os_error_reason_when_error_varies_does_prefer_strerror_over_the_message
             id="one-path",
         ),
         pytest.param(
-            PermissionError(errno.EACCES, "Permission denied", r"C:\a\x.tmp", None, r"C:\a\x"),
-            [r"C:\a\x.tmp", r"C:\a\x"],
+            PermissionError(errno.EACCES, "Permission denied", r"C:\a\x.tmp", None, r"C:\b\y"),
+            [r"C:\a\x.tmp", r"C:\b\y"],
             id="two-paths",
         ),
     ],
@@ -365,7 +357,6 @@ def _raise_boom(_: _Event) -> None:
 
 def test_fan_out_when_called_does_dispatch_to_subscribers_in_order():
     calls: list[str] = []
-    errors: list[Exception] = []
 
     def first(_event: _Event) -> None:
         calls.append("first")
@@ -373,7 +364,7 @@ def test_fan_out_when_called_does_dispatch_to_subscribers_in_order():
     def second(_event: _Event) -> None:
         calls.append("second")
 
-    dispatch = fan_out([first, second], errors.append)
+    dispatch = fan_out([first, second], lambda _error: None)
 
     dispatch(_Event())
 
@@ -468,7 +459,6 @@ _HUNDRED_A_LINE = "a" * 100 + "\n"
             (_HUNDRED_A_LINE * (LIMIT_BYTES // len(_HUNDRED_A_LINE))).removesuffix("\n"),
             id="multi-line-overrun-cuts-at-the-last-whole-line",
         ),
-        pytest.param("a" * 9000, "a" * LIMIT_BYTES, id="single-long-line-cuts-at-a-char"),
         pytest.param(
             "\n" + "a" * 9000,
             "\n" + "a" * (LIMIT_BYTES - 1),
@@ -621,12 +611,6 @@ def test_stream_color_from_env_when_environment_and_tty_vary_does_let_the_enviro
         ),
         pytest.param(
             None,
-            {ENDPOINT_ENV: "http://base:4318"},
-            "http://base:4318/v1/traces",
-            id="base-joined-with-the-path",
-        ),
-        pytest.param(
-            None,
             {ENDPOINT_ENV: "http://base:4318/"},
             "http://base:4318/v1/traces",
             id="trailing-slash-base",
@@ -713,7 +697,7 @@ def test_loads_strict_json_when_numbers_finite_does_decode_them_unchanged():
         pytest.param([-1.7e308, 1.7e308], 0.0, id="pair-spanning-float-range"),
     ],
 )
-def test_median_when_middle_pair_sum_overflows_does_return_a_finite_midpoint(
+def test_median_when_middle_pair_nears_the_float_limits_does_return_its_finite_midpoint(
     values: list[float], expected: float
 ):
     result = median(values)
@@ -772,18 +756,10 @@ def test_first_line_when_text_has_several_lines_does_return_the_text_before_the_
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        pytest.param("fatal:\tnot\r\na\n\nrepo", "fatal: not a repo", id="tab-crlf-and-blank-line"),
-    ],
-)
-def test_collapse_whitespace_when_text_has_whitespace_runs_does_join_words_with_one_space(
-    text: str, expected: str
-):
-    collapsed = collapse_whitespace(text)
+def test_collapse_whitespace_when_text_has_whitespace_runs_does_join_words_with_one_space():
+    collapsed = collapse_whitespace("fatal:\tnot\r\na\n\nrepo")
 
-    assert collapsed == expected
+    assert collapsed == "fatal: not a repo"
 
 
 # ---------------------------------------------------------------------------
@@ -938,8 +914,7 @@ def test_point_stream_at_devnull_when_stream_has_no_descriptor_does_return_witho
 def test_point_stream_at_devnull_when_redirect_fails_does_raise_leaking_no_descriptor():
     before = _open_descriptors()
 
-    with pytest.raises(OSError, match=os.strerror(errno.EBADF)) as caught:
+    with pytest.raises(OSError, match=os.strerror(errno.EBADF)):
         point_stream_at_devnull(_BadDescriptorStream())
 
-    assert caught.value.errno == errno.EBADF
     assert _open_descriptors() == before

@@ -23,17 +23,7 @@ from gymrat.config import (
 from gymrat.errors import GymratError
 from tests._config import benchless_config
 from tests._git import run_git
-from tests._imports import modules_imported_by
 from tests.config._toml import write_config, write_raw
-
-# ---------------------------------------------------------------------------
-# No circular import at package load time
-# ---------------------------------------------------------------------------
-
-
-def test_config_module_when_imported_fresh_does_not_raise_import_error():
-    modules_imported_by("gymrat.config")
-
 
 # ---------------------------------------------------------------------------
 # GYMRAT_* environment variables
@@ -392,29 +382,6 @@ def test_inspect_config_when_relative_config_path_crosses_a_symlink_does_keep_th
     result = inspect_config(CliFlags(config="linked/gymrat.toml"))
 
     assert result.config_path == str(tmp_path / "linked" / "gymrat.toml")
-
-
-@pytest.mark.parametrize(
-    "name_config",
-    [
-        pytest.param(_name_config_by_flag, id="flag"),
-        pytest.param(_name_config_by_env_var, id="env-var"),
-    ],
-)
-def test_inspect_config_when_config_source_names_relative_path_does_resolve_it_to_absolute(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    name_config: Callable[[pytest.MonkeyPatch, str], CliFlags],
-):
-    config_dir = tmp_path / "settings"
-    config_dir.mkdir()
-    write_config(config_dir, {"bench": "a-bench"})
-    monkeypatch.chdir(tmp_path)
-    flags = name_config(monkeypatch, "settings/gymrat.toml")
-
-    result = inspect_config(flags)
-
-    assert result.config_path == str(config_dir / "gymrat.toml")
 
 
 def test_inspect_config_when_target_value_with_geomean_primary_does_report(

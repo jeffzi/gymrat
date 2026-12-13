@@ -54,7 +54,7 @@ def test_phrase_for_error_when_constraint_fails_does_insert_the_bound(
         ),
     ],
 )
-def test_phrase_for_error_when_validation_fails_does_phrase_expected_shape(
+def test_phrase_for_error_when_string_is_blank_does_expect_a_non_empty_string(
     annotation: object, value: object, expected: str
 ):
     error = validation_error(annotation, value).errors()[0]
