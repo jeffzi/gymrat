@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refusals and command errors, so a copied value is the right one.
 - Print the closing "compared in" or "measured in" line only after a run that succeeded, not after
   one that was refused or failed.
+- Keep showing the progress of a running `iterate` in the `supervise` dashboard however long one pass
+  takes, and drop what a killed run left behind when the next `iterate` starts.
 
 ## [0.23.0] - 2026-12-12
 

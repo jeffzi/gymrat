@@ -11,7 +11,7 @@ import json
 import os
 import shlex
 import signal
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import create_autospec
@@ -24,8 +24,13 @@ from gymrat.cli.app import app
 from gymrat.cli.console import stderr_console
 from gymrat.cli.iterate.progress import IterateRenderer
 from gymrat.progress_events import ProgressEvent
-from gymrat.session.paths import progress_path
-from gymrat.session.progress_file import SidecarWriter
+from gymrat.session.paths import lockfile_path, progress_path
+from gymrat.session.progress_file import (
+    ProgressSnapshot,
+    SidecarWriter,
+    read_progress,
+    write_progress,
+)
 from gymrat.session.records import CommandRecord
 from tests._ansi import (
     strip_ansi,
@@ -33,6 +38,7 @@ from tests._ansi import (
     warning_lines,
 )
 from tests._clock import install_monotonic_clock
+from tests._lock import hold_lock
 from tests._platform import needs_posix_signals
 from tests._process_helpers import wait_for_pid_file_blocking
 from tests._rich import Clock, frame_text, sealed_console
@@ -71,6 +77,9 @@ from tests.session.records._fixtures import (
 # ---------------------------------------------------------------------------
 
 
+_SNAPSHOT = ProgressSnapshot(passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5)
+
+
 def test_iterate_command_when_run_does_trace_the_measured_iteration_seq(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
@@ -87,15 +96,50 @@ def test_iterate_command_when_run_ends_does_remove_the_progress_sidecar(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
     write_iterate_session(repo)
-    install_improved_bench(monkeypatch, repo)
-    sidecar = Path(progress_path(repo))
-    sidecar.parent.mkdir(parents=True, exist_ok=True)
-    sidecar.write_text("{}", encoding="utf-8")
+    bench = install_improved_bench(monkeypatch, repo)
+    bench.before_each = lambda: write_progress(repo, _SNAPSHOT)
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
 
     assert result.exit_code == 0
-    assert not sidecar.exists()
+    assert not Path(progress_path(repo)).exists()
+
+
+@pytest.fixture
+def rival_iterate(repo: str) -> Iterator[None]:
+    """Another ``iterate`` holding the repository lock until teardown."""
+    lock = hold_lock(lockfile_path(repo), "iterate")
+    yield
+    lock.release()
+
+
+def test_iterate_command_when_killed_run_left_a_progress_file_does_remove_it_before_measuring(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    # The failing writer adds no progress file of its own, so one seen mid-bench is the leftover.
+    bench = _wire_failing_subscriber(repo, monkeypatch, OSError("disk full"))
+    write_progress(repo, _SNAPSHOT)
+    seen: list[ProgressSnapshot | None] = []
+    bench.before_each = lambda: seen.append(read_progress(repo))
+
+    result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
+
+    assert result.exit_code == 0
+    assert seen[0] is None
+
+
+@pytest.mark.usefixtures("rival_iterate")
+def test_iterate_command_when_rival_holds_the_lock_does_leave_its_progress_file_alone(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    write_iterate_session(repo)
+    bench = install_improved_bench(monkeypatch, repo)
+    write_progress(repo, _SNAPSHOT)
+
+    result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
+
+    assert (result.exit_code, bench.commands) == (2, [])
+    assert read_progress(repo) == _SNAPSHOT
 
 
 def test_iterate_command_when_supervised_run_live_does_refuse_as_supervised_use_tool(
@@ -244,14 +288,24 @@ class _FailingSidecar:
 
 def _wire_failing_subscriber(
     repo: str, monkeypatch: pytest.MonkeyPatch, *failures: OSError
-) -> None:
-    """Wire ``iterate`` with a sidecar raising ``failures`` for each event, in order."""
+) -> FakeBench:
+    """Wire ``iterate`` with a sidecar raising ``failures`` for each event, in order.
+
+    Args:
+        repo: The repository the session is opened in.
+        monkeypatch: The fixture the bench and the sidecar writer are replaced through.
+        *failures: The errors raised, one per event, starting over after the last.
+
+    Returns:
+        The fake bench the run measures with.
+    """
     write_iterate_session(repo)
-    install_improved_bench(monkeypatch, repo)
+    bench = install_improved_bench(monkeypatch, repo)
     monkeypatch.setattr(
         "gymrat.cli.commands.loop.SidecarWriter",
         create_autospec(SidecarWriter, return_value=_FailingSidecar(failures)),
     )
+    return bench
 
 
 def test_iterate_command_when_debug_and_subscriber_raises_does_follow_the_warning_with_traceback(

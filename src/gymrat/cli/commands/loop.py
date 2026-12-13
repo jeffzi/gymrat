@@ -168,6 +168,9 @@ async def _iterate_body(
     verbose: bool,
     resolved_color: bool,
 ) -> IterateResult:
+    # The repository lock is held here, so no live run owns the sidecar: one that
+    # exists was left by a killed run. Outside the lock it could be a rival's.
+    clear_progress(root)
     guard_supervised_origin(root, "iterate")
     resolved = resolve_config(flags, root)
     required = require_open_session(root, "iterate")

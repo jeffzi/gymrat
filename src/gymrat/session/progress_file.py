@@ -2,8 +2,9 @@
 
 The sidecar is a single JSON file written atomically on every progress event
 so that a concurrent reader (the dashboard or supervisor) never sees a partial
-write.  Staleness detection lets readers discard orphaned files left by a
-crashed iteration.
+write.  A file's age says nothing about whether its run is alive, since one pass
+may take arbitrarily long, so readers accept a file of any age and ``iterate``
+clears a leftover one before it measures.
 """
 
 from dataclasses import dataclass
@@ -11,22 +12,14 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-from gymrat import utils
 from gymrat.progress_events import PassFinished, PassStarted, ProgressEvent
 from gymrat.session.paths import progress_path
 from gymrat.utils import (
-    MS_PER_SECOND,
     read_sidecar,
     remove_sidecar,
     warn_to_stderr,
     write_text_atomic,
 )
-
-STALENESS_BOUND_SECONDS: int = 600
-"""A reader discards files whose mtime is older than this many seconds.
-
-600 s (10 min) is well above the longest single benchmark pass.
-"""
 
 
 class ProgressSnapshot(BaseModel):
@@ -72,32 +65,23 @@ def read_progress(root: str) -> ProgressSnapshot | None:
 
     Returns:
         The snapshot, or ``None`` when the file is absent or unreadable,
-        contains invalid JSON, is not an object with exactly the snapshot's
-        keys and field types, or is stale (mtime older than
-        ``STALENESS_BOUND_SECONDS``).
+        contains invalid JSON, or is not an object with exactly the
+        snapshot's keys and field types.
     """
-    path = Path(progress_path(root))
-    try:
-        stat = path.stat()
-    except OSError:
-        return None
-
-    age_ms = utils.now_ms() - stat.st_mtime * MS_PER_SECOND
-    if age_ms > STALENESS_BOUND_SECONDS * MS_PER_SECOND:
-        return None
-
-    return read_sidecar(path, ProgressSnapshot)
+    return read_sidecar(Path(progress_path(root)), ProgressSnapshot)
 
 
 def clear_progress(root: str) -> None:
     """Remove the progress sidecar, best-effort.
 
-    A missing sidecar is a silent success. A removal the OS refuses is never
-    raised: the sidecar is cleared on the way out of an iteration, where an
-    error here would replace the iteration's own outcome. On win32 a reader
-    holding the sidecar open makes the removal fail with a sharing violation.
-    A sidecar left behind is discarded by readers once it is older than
-    ``STALENESS_BOUND_SECONDS``. The failure is warned on stderr instead.
+    Call it only while holding the repository lock: without it, the sidecar may
+    belong to another process's running iteration.
+
+    A missing sidecar is a silent success. A removal the OS refuses is warned on
+    stderr and never raised, since an error here would replace the iteration's
+    own outcome. On win32 a reader holding the sidecar open makes the removal
+    fail with a sharing violation. Readers keep reporting a sidecar left behind
+    until the next iteration clears or overwrites it.
 
     Args:
         root: Repository root under which the progress sidecar lives.

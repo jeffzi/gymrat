@@ -6,7 +6,9 @@ partial file.  ``SidecarWriter`` is a callback that translates ``PassStarted`` /
 ``PassFinished`` events into sidecar writes.
 """
 
+import os
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -23,7 +25,6 @@ from gymrat.session.progress_file import (
     read_progress,
     write_progress,
 )
-from tests._clock import freeze_now_ms
 from tests._mode_bits import needs_mode_bits
 
 _SNAPSHOT = ProgressSnapshot(passes_completed=3, passes_total=10, last_pass_duration_ms=1234.5)
@@ -38,28 +39,20 @@ def _progress_file(root: str) -> Path:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("age_seconds", "survives"),
-    [
-        pytest.param(540, True, id="inside-the-ten-minute-bound"),
-        pytest.param(660, False, id="past-the-ten-minute-bound"),
-    ],
-)
-def test_read_progress_when_clock_advances_does_discard_only_past_the_bound(
-    root: str, monkeypatch: pytest.MonkeyPatch, age_seconds: int, survives: bool
-):
+def test_read_progress_when_written_a_day_ago_does_return_the_snapshot(root: str):
     write_progress(root, _SNAPSHOT)
-    written_ms = _progress_file(root).stat().st_mtime * 1000
-    freeze_now_ms(monkeypatch, written_ms + age_seconds * 1000)
+    sidecar = _progress_file(root)
+    day_old_s = sidecar.stat().st_mtime - timedelta(days=1).total_seconds()
+    os.utime(sidecar, (day_old_s, day_old_s))
 
     result = read_progress(root)
 
-    assert result == (_SNAPSHOT if survives else None)
+    assert result == _SNAPSHOT
 
 
 @pytest.fixture
 def unsearchable_sidecar(root: str) -> Iterator[str]:
-    """A written sidecar whose session directory denies search, so the file cannot be stat'd."""
+    """A written sidecar whose session directory denies search, so the file cannot be read."""
     write_progress(root, _SNAPSHOT)
     session = Path(session_dir(root))
     session.chmod(0o600)
@@ -68,7 +61,7 @@ def unsearchable_sidecar(root: str) -> Iterator[str]:
 
 
 @needs_mode_bits
-def test_read_progress_when_sidecar_cannot_be_stat_does_return_none(unsearchable_sidecar: str):
+def test_read_progress_when_sidecar_cannot_be_read_does_return_none(unsearchable_sidecar: str):
     result = read_progress(unsearchable_sidecar)
 
     assert result is None
