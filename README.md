@@ -375,7 +375,7 @@ command has finished, nothing needs a person's decision, and at least one iterat
 run ends with a settled session and the `-final` branch that `finalize` creates.
 
 Some iterations stay in the worktree for you: those whose checks failed, whose worktree changed
-after measuring, or whose hook failed. Unmeasured edits stay too, and the summary names each one.
+after measuring, or whose hook failed. Unmeasured edits stay too, and the summary counts them.
 Pass `--no-finalize` to leave the session open.
 
 Settling may overrun the wall-clock cap by up to two `timeout_seconds` periods: one waiting for a
