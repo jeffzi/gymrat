@@ -68,22 +68,35 @@ type MetricComparisons = dict[str, MetricComparison]
 
 
 @dataclass(frozen=True, slots=True)
+class ComparedSide:
+    """What identifies one side of a comparison, the baseline or a candidate.
+
+    No field has a default, so code that builds a side states each one.
+
+    Attributes:
+        label: The side's display label.
+        env: The variables the side's commands ran with on top of the inherited
+            environment, or ``None`` when it is not a variant.
+        runtimes: Each distinct runtime the side's runs named, such as
+            ``node 26.12.1``, in first-seen order; empty when the report names none.
+    """
+
+    label: str
+    env: Mapping[str, str] | None
+    runtimes: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class CandidateComparison:
     """One candidate's run-level results, judged against the shared baseline.
 
     Attributes:
-        label: The candidate's display label.
+        side: The candidate's label, variables and runtimes.
         kinds: One entry per kind the run reported, in first-appearance order.
-        env: The variables the candidate's commands ran with on top of the
-            inherited environment, or ``None`` when it is not a variant.
-        runtimes: Each distinct runtime the candidate's runs named, such as
-            ``node 26.12.1``, in first-seen order; empty when they named none.
     """
 
-    label: str
+    side: ComparedSide
     kinds: tuple[KindAggregate, ...]
-    env: Mapping[str, str] | None = None
-    runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +111,7 @@ class ComparisonResult:
     a tested quantity.
 
     Attributes:
-        baseline_label: Label of the target every candidate is judged against.
+        baseline: The side every candidate is judged against.
         candidates: The candidates, in command-line order.
         samples: How many samples the run collected.
         adapter: The adapter that produced the measurements.
@@ -106,21 +119,20 @@ class ComparisonResult:
         cleanup: What the worktree cleanup after sampling removed and left behind.
         config_kinds: The ``kinds`` section of the resolved config, when it had
             one, so the report can name the config line behind a gating decision.
-        baseline_env: The variables the baseline's commands ran with on top of
-            the inherited environment, or ``None`` when it is not a variant.
-        baseline_runtimes: Each distinct runtime the baseline's runs named, in
-            first-seen order; empty when they named none.
     """
 
-    baseline_label: str
+    baseline: ComparedSide
     candidates: tuple[CandidateComparison, ...]
     samples: int
     adapter: str
     metrics: MetricComparisons
     cleanup: CleanupResult
     config_kinds: dict[str, KindEntry] | None = None
-    baseline_env: Mapping[str, str] | None = None
-    baseline_runtimes: tuple[str, ...] = ()
+
+    @property
+    def sides(self) -> tuple[ComparedSide, ...]:
+        """Every side of the comparison, the baseline first."""
+        return (self.baseline, *(candidate.side for candidate in self.candidates))
 
 
 @dataclass(frozen=True, slots=True)

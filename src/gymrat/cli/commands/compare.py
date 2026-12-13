@@ -56,7 +56,7 @@ from gymrat.report.types import (
     ReportOptions,
 )
 from gymrat.sampling import RunOptions, TargetSpec
-from gymrat.utils import warn_to_stderr
+from gymrat.utils import LINE_TERMINATORS, is_blank, toml_basic_string, warn_to_stderr
 
 _TOML_BARE_KEY_RE = re.compile(r"[A-Za-z0-9_-]+")
 
@@ -137,6 +137,10 @@ def _variant_sides(
     if extra_targets:
         message = f"'{extra_targets[0]}' is a second target; --variant compares on one target."
         raise typer.BadParameter(message, param_hint=["CANDIDATES"])
+    for name in variants:
+        if is_blank(name) or LINE_TERMINATORS.search(name):
+            message = f"{json.dumps(name)} cannot name a variant; pass a name that fills one line."
+            raise typer.BadParameter(message, param_hint=["--variant"])
     if len(variants) == 1:
         message = f"'{variants[0]}' has nothing to be compared with; pass --variant at least twice."
         raise typer.BadParameter(message, param_hint=["--variant"])
@@ -156,9 +160,7 @@ def _variant_env(name: str, defined: dict[str, dict[str, str]]) -> dict[str, str
             hint = f"defined variants are: {', '.join(defined)}"
         else:
             # An unquoted dot, as in node-26.15, would nest a table instead of naming one.
-            key = (
-                name if _TOML_BARE_KEY_RE.fullmatch(name) else json.dumps(name, ensure_ascii=False)
-            )
+            key = name if _TOML_BARE_KEY_RE.fullmatch(name) else toml_basic_string(name)
             hint = f"the config defines no variant; add a `[variants.{key}]` table to it"
         message = f'Unknown variant: "{name}".'
         raise GymratError(message, hint=hint) from None
@@ -220,7 +222,7 @@ def candidates_without_verdict(
     if not conditions:
         return ()
     return tuple(
-        candidate.label
+        candidate.side.label
         for index, candidate in enumerate(result.candidates)
         if not _has_gating_verdict(result, index)
     )
@@ -249,7 +251,7 @@ def warn_empty_geomean_gates(
         gated = [kind.gated_geomean for kind in candidate.kinds if kind.gated_geomean is not None]
         if all(geomean.n == 0 for geomean in gated):
             warn_to_stderr(
-                f'warning: geomean gate for "{candidate.label}" '
+                f'warning: geomean gate for "{candidate.side.label}" '
                 "had no stable gating metrics to measure"
             )
 

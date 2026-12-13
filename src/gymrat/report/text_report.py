@@ -133,13 +133,16 @@ def with_display_labels(result: ComparisonResult) -> ComparisonResult:
     Returns:
         A copy with shortened variant labels.
     """
-    labels = truncate_labels([result.baseline_label, *(c.label for c in result.candidates)])
+    labels = truncate_labels([side.label for side in result.sides])
+    baseline, *candidate_sides = (
+        replace(side, label=label) for side, label in zip(result.sides, labels, strict=True)
+    )
     return replace(
         result,
-        baseline_label=labels[0],
+        baseline=baseline,
         candidates=tuple(
-            replace(candidate, label=labels[index + 1])
-            for index, candidate in enumerate(result.candidates)
+            replace(candidate, side=side)
+            for candidate, side in zip(result.candidates, candidate_sides, strict=True)
         ),
     )
 
@@ -152,11 +155,11 @@ def paired_samples(samples: int) -> str:
 def _compare_header(display: ComparisonResult) -> str:
     """The compare report's run header as markup: the baseline's role, the variants, the run."""
     candidate_names = ", ".join(
-        markup(candidate.label, VARIANT_NAME_STYLE) for candidate in display.candidates
+        markup(candidate.side.label, VARIANT_NAME_STYLE) for candidate in display.candidates
     )
     return run_header(
         "compare",
-        f"baseline {markup(display.baseline_label, VARIANT_NAME_STYLE)} ↔ {candidate_names}",
+        f"baseline {markup(display.baseline.label, VARIANT_NAME_STYLE)} ↔ {candidate_names}",
         paired_samples(display.samples),
         display.adapter,
     )
@@ -164,15 +167,11 @@ def _compare_header(display: ComparisonResult) -> str:
 
 def _runtime_lines(display: ComparisonResult) -> list[str]:
     """One markup line per side that reported a runtime, the baseline first."""
-    sides = [
-        (display.baseline_label, display.baseline_runtimes),
-        *((candidate.label, candidate.runtimes) for candidate in display.candidates),
-    ]
     return [
-        f"{markup(label, VARIANT_NAME_STYLE)}: "
-        f"{escape_literal(', '.join(runtimes), before_tag=False)}"
-        for label, runtimes in sides
-        if runtimes
+        f"{markup(side.label, VARIANT_NAME_STYLE)}: "
+        f"{escape_literal(', '.join(side.runtimes), before_tag=False)}"
+        for side in display.sides
+        if side.runtimes
     ]
 
 
@@ -188,9 +187,9 @@ def _render_summary(metrics: MetricComparisons, candidate_index: int) -> str:
 
 def _render_summaries(result: ComparisonResult) -> list[str]:
     """One markup summary line per candidate, each behind that candidate's bold label."""
-    label_width = max(cell_len(candidate.label) for candidate in result.candidates)
+    label_width = max(cell_len(candidate.side.label) for candidate in result.candidates)
     return [
-        f"{markup(set_cell_size(candidate.label, label_width), 'bold')}  "
+        f"{markup(set_cell_size(candidate.side.label, label_width), 'bold')}  "
         f"{_render_summary(result.metrics, index)}"
         for index, candidate in enumerate(result.candidates)
     ]
@@ -500,7 +499,7 @@ def _render_highlights(
                     *_gate_trip_lines(candidate, conditions),
                 ),
                 unstable=block.unstable,
-                label=candidate.label if multi else None,
+                label=candidate.side.label if multi else None,
             )
         )
     return _highlight_section(blocks)
@@ -679,10 +678,9 @@ def footer_lines(
 
 def _variant_hints(result: ComparisonResult) -> list[str]:
     """The hint that nothing shows the variants took effect, when they named no runtime."""
-    sides_env = (result.baseline_env, *(candidate.env for candidate in result.candidates))
-    if all(env is None for env in sides_env):
+    if all(side.env is None for side in result.sides):
         return []
-    if result.baseline_runtimes or any(candidate.runtimes for candidate in result.candidates):
+    if any(side.runtimes for side in result.sides):
         return []
     return [format_hint(_NO_RUNTIME_HINT)]
 

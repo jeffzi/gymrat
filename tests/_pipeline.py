@@ -4,7 +4,8 @@
 pipeline, so the compare and measure orchestrator tests pin result assembly
 through real target resolution, collection and cleanup without spawning
 processes or creating worktrees. :func:`run_options` builds the run settings
-those tests hand the orchestrators. :func:`is_quantized_warning` recognizes the
+those tests hand the orchestrators, and :func:`script_run_options` the settings
+for a real ``sh bench.sh`` run. :func:`is_quantized_warning` recognizes the
 text sampling warns with when time readings look quantized.
 """
 
@@ -92,6 +93,19 @@ def run_options(
     )
 
 
+def script_run_options(*, samples: int, prepare: str | None = None) -> RunOptions:
+    """Build run options for a real ``sh bench.sh`` run.
+
+    Args:
+        samples: The number of rounds.
+        prepare: The command run once per target before sampling, or ``None``.
+
+    Returns:
+        The run options.
+    """
+    return run_options(samples=samples, bench="sh bench.sh", prepare=prepare, timeout_seconds=30.0)
+
+
 def install_pipeline(
     monkeypatch: pytest.MonkeyPatch,
     root: Path,
@@ -104,14 +118,14 @@ def install_pipeline(
     target. Only the process boundary is faked: a stand-in for the ``exec``
     sampling calls answers the n-th bench run in a target's directory with that
     target's n-th round, and any other command (the prepare step) with no
-    output. A round of metrics is printed as metric lines, a round of text as it
-    stands.
+    output.
 
     Args:
         monkeypatch: The fixture the stand-ins and working directory go through.
         root: The directory the target directories are created under.
-        rounds: Each target's per-round metrics or bench output, keyed by the
-            target name the options name.
+        rounds: Each target's rounds, keyed by the target name the options name.
+            A round given as metrics is printed as metric lines; a round given
+            as text is printed as it stands.
 
     Returns:
         Each command run so far with its options, in run order; it grows as the

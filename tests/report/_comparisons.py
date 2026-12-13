@@ -9,6 +9,7 @@ from gymrat.config import KindEntry
 from gymrat.report.types import (
     CandidateComparison,
     CandidateMetric,
+    ComparedSide,
     ComparisonResult,
     MetricComparison,
     MetricComparisons,
@@ -127,10 +128,8 @@ def create_candidate(
         The candidate comparison.
     """
     return CandidateComparison(
-        label=label,
+        side=ComparedSide(label=label, env=env, runtimes=tuple(runtimes)),
         kinds=tuple(kinds) if kinds is not None else (other_kind(-5.8, 10),),
-        env=env,
-        runtimes=tuple(runtimes),
     )
 
 
@@ -165,15 +164,15 @@ def create_comparison_result(
         The comparison result.
     """
     return ComparisonResult(
-        baseline_label=baseline_label,
+        baseline=ComparedSide(
+            label=baseline_label, env=baseline_env, runtimes=tuple(baseline_runtimes)
+        ),
         candidates=tuple(candidates) if candidates is not None else (create_candidate(),),
         samples=samples,
         adapter=adapter,
         metrics=dict(metrics) if metrics is not None else {},
         config_kinds=config_kinds,
         cleanup=cleanup,
-        baseline_env=baseline_env,
-        baseline_runtimes=tuple(baseline_runtimes),
     )
 
 

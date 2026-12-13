@@ -63,7 +63,7 @@ def kind_geomean_of(candidate: CandidateComparison, kind: str) -> GeomeanResult:
     """
     aggregate = _kind_aggregate_of(candidate, kind)
     if aggregate is None:
-        msg = f"candidate {candidate.label!r} reported no aggregate for kind {kind!r}"
+        msg = f"candidate {candidate.side.label!r} reported no aggregate for kind {kind!r}"
         raise LookupError(msg)
     return aggregate.geomean
 
@@ -92,7 +92,8 @@ def group_geomean_of(candidate: CandidateComparison, kind: str, group: str) -> G
         if entry.group == group:
             return entry.geomean
     msg = (
-        f"candidate {candidate.label!r} reported no aggregate for group {group!r} of kind {kind!r}"
+        f"candidate {candidate.side.label!r} reported no aggregate "
+        f"for group {group!r} of kind {kind!r}"
     )
     raise LookupError(msg)
 

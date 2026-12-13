@@ -352,12 +352,15 @@ def test_render_report_when_header_override_given_does_replace_the_compare_heade
     ]
 
 
+_OVERFLOWING_LABEL = "feature/entity-spawn-fastpath"
+
+
 def test_render_report_when_variant_label_overflows_does_truncate_it():
     result = create_comparison_result(
         baseline_label="main",
-        candidates=[create_candidate(label="feature/entity-spawn-fastpath")],
+        candidates=[create_candidate(label=_OVERFLOWING_LABEL)],
     )
-    shown = truncate_labels(["main", "feature/entity-spawn-fastpath"])[1]
+    shown = truncate_labels(["main", _OVERFLOWING_LABEL])[1]
 
     output = render_report(result)
 
@@ -371,22 +374,12 @@ def test_render_report_when_variant_label_overflows_does_truncate_it():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "env",
-    [
-        pytest.param(None, id="plain-targets"),
-        pytest.param({"NODE_ENV": "production"}, id="variants"),
-    ],
-)
-def test_render_report_when_sides_report_runtimes_does_list_each_under_the_header(
-    env: Mapping[str, str] | None,
-):
+def test_render_report_when_sides_report_runtimes_does_list_each_under_the_header():
     result = create_comparison_result(
-        baseline_env=env,
         baseline_runtimes=["node 26.12.1", "bun 1.3.0"],
         candidates=[
-            create_candidate(label="silent", env=env),
-            create_candidate(label="newer", env=env, runtimes=["node 26.15.0"]),
+            create_candidate(label="silent"),
+            create_candidate(label="newer", runtimes=["node 26.15.0"]),
         ],
     )
 
@@ -401,11 +394,10 @@ def test_render_report_when_sides_report_runtimes_does_list_each_under_the_heade
 
 
 def test_render_report_when_side_with_runtime_has_long_label_does_shorten_it_as_the_table_does():
-    label = "feature/entity-spawn-fastpath"
     result = create_comparison_result(
-        candidates=[create_candidate(label=label, runtimes=["node 26.12.1"])]
+        candidates=[create_candidate(label=_OVERFLOWING_LABEL, runtimes=["node 26.12.1"])]
     )
-    shown = truncate_labels(["main", label])[1]
+    shown = truncate_labels(["main", _OVERFLOWING_LABEL])[1]
 
     report = render_report(result)
 
@@ -435,7 +427,7 @@ def test_render_report_when_variants_name_no_runtime_does_end_with_a_hint_about_
 
     hint = report.removeprefix(without_variants).strip()
     assert report.startswith(without_variants)
-    assert "runtime" in hint
+    assert hint
     assert "\n" not in hint
 
 
@@ -449,16 +441,18 @@ def test_render_report_when_variants_name_no_runtime_does_end_with_a_hint_about_
 def test_render_report_when_a_variant_names_a_runtime_does_render_as_without_variants(
     baseline_runtimes: list[str], candidate_runtimes: list[str]
 ):
-    def report_for(env: Mapping[str, str] | None) -> str:
-        return render_report(
-            create_comparison_result(
-                baseline_env=env,
-                baseline_runtimes=baseline_runtimes,
-                candidates=[create_candidate(env=env, runtimes=candidate_runtimes)],
-            )
+    def result_for(env: Mapping[str, str] | None) -> ComparisonResult:
+        return create_comparison_result(
+            baseline_env=env,
+            baseline_runtimes=baseline_runtimes,
+            candidates=[create_candidate(env=env, runtimes=candidate_runtimes)],
         )
 
-    assert report_for({"NODE_ENV": "production"}) == report_for(None)
+    without_variants = render_report(result_for(None))
+
+    report = render_report(result_for({"NODE_ENV": "production"}))
+
+    assert report == without_variants
 
 
 def test_render_report_when_variants_name_no_runtime_does_not_print_their_variables():

@@ -83,9 +83,6 @@ def baseline_rounds() -> list[dict[str, float]]:
     return rounds(BASELINE_MS, BASELINE_BYTES)
 
 
-#: The runtime every stubbed bench run names.
-RUNTIME = "node 26.12.1"
-
 #: The filter template a bench that can run a subset of its metrics is configured with.
 FILTER = "npm run bench -- --filter {names}"
 
@@ -281,7 +278,7 @@ def _samples_by_dir(
         except KeyError as error:
             message = f"{stub}: unrecognized worktree dir {ctx.dir}"
             raise AssertionError(message) from error
-        collected.append(TargetSamples(ctx=ctx, samples=samples, steps={}, runtimes=(RUNTIME,)))
+        collected.append(TargetSamples(ctx=ctx, samples=samples, steps={}))
     return collected
 
 

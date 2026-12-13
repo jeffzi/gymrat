@@ -153,8 +153,8 @@ def render_table(result: ComparisonResult, *, color: bool | None) -> list[str]:
         The rendered table lines.
     """
     candidate = result.candidates[0]
-    baseline = result.baseline_label
-    headers = (baseline, candidate.label, f"vs {baseline}")
+    baseline = result.baseline.label
+    headers = (baseline, candidate.side.label, f"vs {baseline}")
 
     layout = plan_sections(
         result.metrics,

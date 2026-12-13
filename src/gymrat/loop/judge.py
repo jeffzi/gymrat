@@ -43,6 +43,7 @@ from gymrat.report.loop import (
     LoopPrimary,
     MetricPrimary,
 )
+from gymrat.report.types import ComparedSide
 from gymrat.sampling import RunOptions, TargetContext, TargetSamples, collect_samples
 from gymrat.session.records import PairedSamples, SessionRecord
 from gymrat.targets import InPlaceTarget
@@ -146,12 +147,12 @@ def build_iteration_comparison(
     )
 
     candidate = CandidateMeasurement(
-        label=run.experiment.ctx.label,
+        side=_session_side(run.experiment),
         samples=run.experiment.samples,
         verdicts=run.verdicts,
     )
     measurement = ComparisonMeasurement(
-        baseline_label=run.baseline.ctx.label,
+        baseline=_session_side(run.baseline),
         baseline_samples=run.baseline.samples,
         candidates=[candidate],
         metric_meta=run.metric_meta,
@@ -163,6 +164,11 @@ def build_iteration_comparison(
         adapter=adapter,
         config_kinds=config_kinds,
     )
+
+
+def _session_side(target: TargetSamples) -> ComparedSide:
+    """One session worktree as a report side, which names no variables and no runtimes."""
+    return ComparedSide(label=target.ctx.label, env=None, runtimes=())
 
 
 async def bench_and_judge(

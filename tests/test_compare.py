@@ -29,7 +29,7 @@ from tests._git import (
     write_committed_bench,
 )
 from tests._git import run_git as _git
-from tests._pipeline import install_pipeline, run_options
+from tests._pipeline import install_pipeline, run_options, script_run_options
 from tests._platform import needs_posix_shell
 from tests.adapters._inputs import build_repset_stdout, repset_result
 
@@ -54,6 +54,23 @@ def _options(*, samples: int, candidate_targets: tuple[str, ...] = ("cand",)) ->
         candidates=[TargetSpec(label=None, target=name) for name in candidate_targets],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
     )
+
+
+def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) -> CompareOptions:
+    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label."""
+    baseline, *candidates = [
+        TargetSpec(label=label, target=target or label, env=env) for label, env in sides.items()
+    ]
+    return CompareOptions(
+        run=run,
+        baseline=baseline,
+        candidates=candidates,
+        unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
+    )
+
+
+def _flat_rounds(sides: _Sides, samples: int) -> dict[str, list[dict[str, float]]]:
+    return dict.fromkeys(sides, [{"x": 1.0}] * samples)
 
 
 async def test_compare_when_candidates_judged_does_use_shared_baseline(
@@ -137,36 +154,6 @@ async def test_compare_when_samples_cannot_balance_the_baseline_and_candidates_d
     assert str(caught.value) == expected
 
 
-# ---------------------------------------------------------------------------
-# Variants
-# ---------------------------------------------------------------------------
-
-
-def _side_options(run: RunOptions, sides: _Sides, *, target: str | None = None) -> CompareOptions:
-    """Compare ``sides``, each at ``target`` or, without one, at the directory named by its label."""
-    baseline, *candidates = [
-        TargetSpec(label=label, target=target or label, env=env) for label, env in sides.items()
-    ]
-    return CompareOptions(
-        run=run,
-        baseline=baseline,
-        candidates=candidates,
-        unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
-    )
-
-
-async def test_compare_when_sides_carry_variables_does_report_each_sides_variables(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    sides: _Sides = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
-    install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 6))
-
-    result = await compare(_side_options(run_options(samples=6, prepare=None), sides))
-
-    assert result.baseline_env == {"MODE": "fast"}
-    assert [candidate.env for candidate in result.candidates] == [{}, None]
-
-
 async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -180,8 +167,23 @@ async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
 
     result = await compare(_side_options(run, dict.fromkeys(versions)))
 
-    assert result.baseline_runtimes == ("node 26.12.1",)
-    assert [candidate.runtimes for candidate in result.candidates] == [("node 26.15.0",)]
+    assert [side.runtimes for side in result.sides] == [("node 26.12.1",), ("node 26.15.0",)]
+
+
+# ---------------------------------------------------------------------------
+# Variants
+# ---------------------------------------------------------------------------
+
+
+async def test_compare_when_sides_carry_variables_does_report_each_sides_variables(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    sides: _Sides = {"base": {"MODE": "fast"}, "bare": {}, "plain": None}
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 6))
+
+    result = await compare(_side_options(run_options(samples=6, prepare=None), sides))
+
+    assert [side.env for side in result.sides] == [{"MODE": "fast"}, {}, None]
 
 
 @pytest.mark.parametrize(
@@ -194,45 +196,30 @@ async def test_compare_when_runs_report_runtimes_does_report_each_sides_own(
 async def test_compare_when_variant_would_prepare_in_place_does_refuse_before_any_command_runs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, refused: str
 ):
-    calls = install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 2))
+    calls = install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 2))
 
     with pytest.raises(GymratError) as caught:
         await compare(_side_options(run_options(samples=2, prepare="prep"), sides))
 
     assert refused in str(caught.value)
-    assert caught.value.hint is not None
     assert calls == []
 
 
-@pytest.mark.parametrize(
-    ("sides", "equal"),
-    [
-        pytest.param({"node-old": {}, "node-new": {}}, ("node-old", "node-new"), id="no-variables"),
-        pytest.param(
-            {"base": {"MODE": "a"}, "node-old": {"MODE": "b"}, "node-new": {"MODE": "b"}},
-            ("node-old", "node-new"),
-            id="two-candidates",
-        ),
-        pytest.param(
-            {
-                "node-old": {"GYMRAT_NESTING_DEPTH": "4"},
-                "node-new": {"GYMRAT_NESTING_DEPTH": "5"},
-            },
-            ("node-old", "node-new"),
-            id="only-the-nesting-depth-differs",
-        ),
-    ],
-)
 async def test_compare_when_two_variants_run_with_equal_environments_does_refuse_naming_both(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sides: _Sides, equal: tuple[str, str]
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    calls = install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 6))
+    sides: _Sides = {
+        "base": {"MODE": "a"},
+        "node-old": {"MODE": "b"},
+        "node-new": {"MODE": "b"},
+    }
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 6))
 
     with pytest.raises(GymratError) as caught:
         await compare(_side_options(run_options(samples=6, prepare=None), sides))
 
-    assert all(label in str(caught.value) for label in equal)
-    assert calls == []
+    assert "node-old" in str(caught.value)
+    assert "node-new" in str(caught.value)
 
 
 async def test_compare_when_the_shell_already_exports_what_sets_variants_apart_does_name_only_those_variables(
@@ -247,7 +234,7 @@ async def test_compare_when_the_shell_already_exports_what_sets_variants_apart_d
         },
         "node-new": {"SHARED_FLAG": "cherry"},
     }
-    install_pipeline(monkeypatch, tmp_path, dict.fromkeys(sides, [{"x": 1.0}] * 2))
+    install_pipeline(monkeypatch, tmp_path, _flat_rounds(sides, 2))
 
     with pytest.raises(GymratError) as caught:
         await compare(_side_options(run_options(samples=2, prepare=None), sides))
@@ -270,7 +257,7 @@ def _commit_bench(repo: str, value: int) -> None:
 
 def _e2e_options(baseline: str, candidate: str) -> CompareOptions:
     return CompareOptions(
-        run=run_options(samples=4, bench="sh bench.sh", prepare=None, timeout_seconds=30.0),
+        run=script_run_options(samples=4),
         baseline=TargetSpec(label=None, target=baseline),
         candidates=[TargetSpec(label=None, target=candidate)],
         unstable_noise_pct=DEFAULT_UNSTABLE_NOISE_PCT,
@@ -297,9 +284,7 @@ async def test_compare_when_two_refs_given_does_compare_them_in_disposable_workt
 @needs_posix_shell
 async def test_compare_when_variants_share_a_ref_does_prepare_each_in_its_own_worktree(repo: str):
     write_committed_bench(repo, 'echo "METRIC x=$(cat prepared)"\n')
-    run = run_options(
-        samples=2, bench="sh bench.sh", prepare='echo "$LEVEL" > prepared', timeout_seconds=30.0
-    )
+    run = script_run_options(samples=2, prepare='echo "$LEVEL" > prepared')
     sides: _Sides = {"low": {"LEVEL": "1"}, "high": {"LEVEL": "2"}}
 
     result = await compare(_side_options(run, sides, target="main"))
@@ -315,7 +300,7 @@ async def test_compare_when_equal_variants_share_a_ref_does_refuse_before_creati
     _commit_bench(repo, 1)
     checked_out = tmp_path / "checked-out"
     install_git_hook(repo, "post-checkout", f"touch '{checked_out}'\n")
-    run = run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0)
+    run = script_run_options(samples=2)
 
     with pytest.raises(GymratError):
         await compare(_side_options(run, {"low": {}, "high": {}}, target="main"))

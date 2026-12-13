@@ -18,6 +18,7 @@ from tests._git import EMIT_ONE_BENCH, write_committed_bench
 from tests._pipeline import (
     install_pipeline,
     run_options,
+    script_run_options,
 )
 from tests._platform import needs_posix_shell
 
@@ -62,7 +63,7 @@ async def test_measure_when_ref_target_does_bench_in_a_disposable_worktree(
     write_committed_bench(repo, EMIT_ONE_BENCH)
 
     result = await measure(
-        run=run_options(samples=2, bench="sh bench.sh", prepare=None, timeout_seconds=30.0),
+        run=script_run_options(samples=2),
         target=TargetSpec(label=None, target="HEAD"),
     )
 

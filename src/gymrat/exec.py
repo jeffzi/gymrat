@@ -74,7 +74,7 @@ A nested run waits less, halved per nesting level (see :func:`_kill_live_process
 Read at call time, so a test can replace it to change how long the sweep waits.
 """
 
-_NESTING_DEPTH_ENV = "GYMRAT_NESTING_DEPTH"
+NESTING_DEPTH_ENV = "GYMRAT_NESTING_DEPTH"
 """Environment variable telling a gymrat run how many gymrat runs sit above it.
 
 :func:`spawn_contained` sets it on every child, so a nested run can wait a shorter
@@ -85,7 +85,7 @@ escalation grace than the run that spawned it.
 def _read_nesting_depth() -> int:
     """This process's nesting depth: 0 when the variable is missing, invalid, or negative."""
     try:
-        return max(int(os.environ.get(_NESTING_DEPTH_ENV, "0")), 0)
+        return max(int(os.environ.get(NESTING_DEPTH_ENV, "0")), 0)
     except ValueError:
         return 0
 
@@ -656,7 +656,7 @@ async def spawn_contained(
             # caller asked for; only an absent one inherits this process's.
             requested_env = cast("Mapping[str, str] | None", kwargs.get("env"))
             base_env = os.environ if requested_env is None else requested_env
-            child_env = {**base_env, _NESTING_DEPTH_ENV: str(NESTING_DEPTH + 1)}
+            child_env = {**base_env, NESTING_DEPTH_ENV: str(NESTING_DEPTH + 1)}
             child_kwargs = {**kwargs, "env": child_env}
             # Every asyncio creation function forwards unknown keywords to Popen,
             # which accepts the containment arguments.

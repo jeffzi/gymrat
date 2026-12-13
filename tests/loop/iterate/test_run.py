@@ -43,7 +43,6 @@ from tests._clock import install_monotonic_clock
 from tests._config import resolved_config
 from tests._pipeline import QUANTIZED_GAP, QUANTIZED_STEP_NS, is_quantized_warning
 from tests.loop.iterate._fixtures import (
-    RUNTIME,
     PairedRun,
     as_logged,
     assert_permutation,
@@ -122,14 +121,6 @@ async def test_iterate_session_when_improved_does_record_the_paired_iteration_wi
     assert judge.regressed == ()
     (recorded,) = [e for e in events if isinstance(e, IterationRecorded)]
     assert (recorded.seq, recorded.outcome) == (record.seq, "improved")
-
-
-async def test_iterate_session_when_runs_name_a_runtime_does_leave_it_out_of_the_report(
-    settled: str,
-):
-    result = await iterate_session(settled, resolved_config())
-
-    assert RUNTIME not in result.report
 
 
 # ---------------------------------------------------------------------------

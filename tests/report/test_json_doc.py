@@ -129,7 +129,7 @@ def test_render_json_when_candidate_unmeasured_does_null_every_field_but_its_lab
 # ---------------------------------------------------------------------------
 
 
-def test_render_json_when_sides_vary_does_describe_each_with_its_variables_and_runtimes():
+def test_render_json_when_side_env_empty_or_absent_does_emit_object_or_null():
     result = create_comparison_result(
         baseline_label="main",
         baseline_env={},

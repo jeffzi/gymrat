@@ -25,18 +25,21 @@ from itertools import combinations
 from gymrat.adapters.registry import get_adapter
 from gymrat.config import KindEntry
 from gymrat.errors import GymratError
+from gymrat.exec import NESTING_DEPTH_ENV
 from gymrat.metric_meta import resolve_metric_meta_from_samples
 from gymrat.metric_stats import compute_metric_stats
 from gymrat.model import MetricVerdict, ResolvedMetricMeta, pair_metric
 from gymrat.report.types import (
     CandidateComparison,
     CandidateMetric,
+    ComparedSide,
     ComparisonResult,
     MetricComparison,
 )
 from gymrat.sample_balance import require_balanced_samples
 from gymrat.sampling import (
     RunOptions,
+    TargetSamples,
     TargetSpec,
     WorktreeInfo,
     collect_samples,
@@ -73,15 +76,13 @@ class CompareOptions:
 # Variant refusals
 # ---------------------------------------------------------------------------
 
-# Every command's environment has this variable overwritten when it starts, so a
-# value a variant gives it never reaches the command.
-_OVERWRITTEN_ENV = "GYMRAT_NESTING_DEPTH"
-
 
 def _command_env(variables: Mapping[str, str]) -> dict[str, str]:
     """The environment a variant's commands see, less the variable gymrat overwrites."""
     env = env_with(variables)
-    env.pop(_OVERWRITTEN_ENV, None)
+    # Every command's environment has this variable overwritten when it starts, so a
+    # value a variant gives it never reaches the command.
+    env.pop(NESTING_DEPTH_ENV, None)
     return env
 
 
@@ -101,7 +102,7 @@ def _refuse_equal_variants(specs: Sequence[TargetSpec]) -> None:
         # A variable only one of them declares can leave them equal only when the
         # inherited environment already holds the declared value.
         one_sided = platform_env(declared).keys() ^ platform_env(other_declared).keys()
-        held = sorted(one_sided - {_OVERWRITTEN_ENV})
+        held = sorted(one_sided - {NESTING_DEPTH_ENV})
         if held:
             message += f": the inherited environment already holds {', '.join(held)}"
         raise GymratError(
@@ -137,19 +138,14 @@ class CandidateMeasurement:
     """One candidate's samples and the verdicts they earned against the baseline.
 
     Attributes:
-        label: The candidate's display label.
+        side: The candidate's label, variables and runtimes.
         samples: Per-round metric samples collected for the candidate.
         verdicts: The candidate's verdicts keyed by metric name.
-        env: The candidate's variables, or ``None`` when it is not a variant.
-        runtimes: The distinct runtimes the candidate's runs named, in
-            first-seen order.
     """
 
-    label: str
+    side: ComparedSide
     samples: list[dict[str, float]]
     verdicts: dict[str, MetricVerdict]
-    env: Mapping[str, str] | None = None
-    runtimes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,22 +156,16 @@ class ComparisonMeasurement:
     assembled after worktree cleanup has already run.
 
     Attributes:
-        baseline_label: Display label for the baseline target.
+        baseline: The baseline's label, variables and runtimes.
         baseline_samples: Per-round metric samples collected for the baseline.
         candidates: Measured candidates, each with its own verdicts.
         metric_meta: Resolved metric metadata keyed by metric name.
-        baseline_env: The baseline's variables, or ``None`` when it is not a
-            variant.
-        baseline_runtimes: The distinct runtimes the baseline's runs named, in
-            first-seen order.
     """
 
-    baseline_label: str
+    baseline: ComparedSide
     baseline_samples: list[dict[str, float]]
     candidates: list[CandidateMeasurement]
     metric_meta: dict[str, ResolvedMetricMeta]
-    baseline_env: Mapping[str, str] | None = None
-    baseline_runtimes: tuple[str, ...] = ()
 
 
 def _baseline_paired_values(
@@ -229,13 +219,11 @@ def build_comparison_result(
 ) -> ComparisonResult:
     """Build a comparison result from measured candidates and a cleanup outcome.
 
-    ``cleanup`` is taken as given: a loop iteration is judged without sweeping
-    its worktrees, so it passes a zeroed outcome.
-
     Args:
         measurement: The baseline samples, the measured candidates, and the
             resolved metric metadata.
-        cleanup: Outcome of the worktree cleanup performed after sampling.
+        cleanup: Outcome of the worktree cleanup, reported as given; zeroed when the
+            caller judges without sweeping its worktrees, as a loop iteration does.
         samples: Number of samples requested per target.
         adapter: Name of the adapter used to parse bench output.
         config_kinds: Kind entries from the config, or ``None`` when not set.
@@ -276,13 +264,11 @@ def build_comparison_result(
         )
 
     return ComparisonResult(
-        baseline_label=measurement.baseline_label,
+        baseline=measurement.baseline,
         candidates=tuple(
             CandidateComparison(
-                label=c.label,
+                side=c.side,
                 kinds=tuple(compute_kind_aggregates(c.verdicts, measurement.metric_meta)),
-                env=c.env,
-                runtimes=c.runtimes,
             )
             for c in candidates
         ),
@@ -291,9 +277,11 @@ def build_comparison_result(
         metrics=metrics,
         cleanup=cleanup,
         config_kinds=config_kinds,
-        baseline_env=measurement.baseline_env,
-        baseline_runtimes=measurement.baseline_runtimes,
     )
+
+
+def _compared_side(target: TargetSamples) -> ComparedSide:
+    return ComparedSide(label=target.ctx.label, env=target.ctx.env, runtimes=target.runtimes)
 
 
 async def _compare_phase(
@@ -333,11 +321,11 @@ async def _compare_phase(
     )
 
     return ComparisonMeasurement(
-        baseline_label=baseline.ctx.label,
+        baseline=_compared_side(baseline),
         baseline_samples=baseline.samples,
         candidates=[
             CandidateMeasurement(
-                label=candidate.ctx.label,
+                side=_compared_side(candidate),
                 samples=candidate.samples,
                 verdicts=compute_verdicts(
                     baseline.samples,
@@ -346,14 +334,10 @@ async def _compare_phase(
                     unstable_noise_pct=options.unstable_noise_pct,
                     warn=run.sampling.warn,
                 ),
-                env=candidate.ctx.env,
-                runtimes=candidate.runtimes,
             )
             for candidate in candidates
         ],
         metric_meta=metric_meta,
-        baseline_env=baseline.ctx.env,
-        baseline_runtimes=baseline.runtimes,
     )
 
 

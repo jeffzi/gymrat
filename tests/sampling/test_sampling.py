@@ -11,6 +11,7 @@ import itertools
 import json
 import os
 from collections.abc import Callable
+from typing import Literal
 
 import pytest
 
@@ -44,37 +45,38 @@ from tests._exec_fixtures import (
 from tests.adapters._inputs import STEPPED_ADAPTER, build_repset_stdout, repset_result
 
 
+def _in_place_target(
+    directory: str,
+    label: str,
+    *,
+    position: Literal["old", "new"] | None = None,
+    env: dict[str, str] | None = None,
+) -> TargetContext:
+    return TargetContext(
+        target=InPlaceTarget(dir=directory),
+        dir=directory,
+        label=label,
+        position=position,
+        env=env,
+    )
+
+
 def two_in_place_targets() -> list[TargetContext]:
     """Two in-place targets labelled old/new, rooted at distinct directories."""
     return [
-        TargetContext(
-            target=InPlaceTarget(dir="/a"),
-            dir="/a",
-            label="old",
-            position="old",
-        ),
-        TargetContext(
-            target=InPlaceTarget(dir="/b"),
-            dir="/b",
-            label="new",
-            position="new",
-        ),
+        _in_place_target("/a", "old", position="old"),
+        _in_place_target("/b", "new", position="new"),
     ]
 
 
 def one_in_place_target() -> list[TargetContext]:
     """Single in-place target at /a, labelled old, in the old position."""
-    return [
-        TargetContext(target=InPlaceTarget(dir="/a"), dir="/a", label="old", position="old"),
-    ]
+    return [_in_place_target("/a", "old", position="old")]
 
 
 def lettered_in_place_targets(count: int) -> list[TargetContext]:
     """``count`` in-place targets labelled a, b, c, ..., each rooted at ``/<label>``."""
-    return [
-        TargetContext(target=InPlaceTarget(dir=f"/{name}"), dir=f"/{name}", label=name)
-        for name in "abcdefgh"[:count]
-    ]
+    return [_in_place_target(f"/{name}", name) for name in "abcdefgh"[:count]]
 
 
 def numbered_sample(call: int) -> ExecResult:
@@ -118,13 +120,8 @@ async def test_collect_samples_when_one_target_carries_variables_does_lay_them_o
     monkeypatch.setenv("REPLACED", "inherited")
     calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
     targets = [
-        TargetContext(target=InPlaceTarget(dir="/a"), dir="/a", label="plain"),
-        TargetContext(
-            target=InPlaceTarget(dir="/b"),
-            dir="/b",
-            label="variant",
-            env={"REPLACED": "own", "ADDED": "own"},
-        ),
+        _in_place_target("/a", "plain"),
+        _in_place_target("/b", "variant", env={"REPLACED": "own", "ADDED": "own"}),
     ]
     options = SamplingOptions(bench="run", prepare="prep", samples=2, timeout_seconds=1.0)
 
@@ -156,9 +153,7 @@ async def test_collect_samples_when_variable_differs_from_an_inherited_one_by_ca
     monkeypatch.setattr("sys.platform", platform)
     monkeypatch.setenv("SETUP_MODE", "inherited")
     calls = install_exec(monkeypatch, SAMPLING_EXEC, expected_result("METRIC x=1")).calls
-    target = TargetContext(
-        target=InPlaceTarget(dir="/a"), dir="/a", label="variant", env={"Setup_Mode": "own"}
-    )
+    target = _in_place_target("/a", "variant", env={"Setup_Mode": "own"})
 
     await collect_samples(metric_lines_adapter, [target], _RUN_ONLY, asyncio.Event())
 
@@ -311,9 +306,7 @@ async def test_collect_samples_when_progress_given_does_emit_every_event_stamped
     ]
 
 
-_IN_PLACE_NEW = TargetContext(
-    target=InPlaceTarget(dir="/work"), dir="/work", label="main", position="new"
-)
+_IN_PLACE_NEW = _in_place_target("/work", "main", position="new")
 _REF_OLD = TargetContext(
     target=RefTarget(ref="feature", resolved_sha="deadbeef"),
     dir="/wt",
@@ -332,8 +325,9 @@ _TIMED_OUT_OVER_CAP = ExecTimeoutError(
 )
 _BENCH_ONLY = SamplingOptions(bench="run-bench", prepare=None, samples=1, timeout_seconds=1.5)
 _WITH_PREPARE = SamplingOptions(bench="run", prepare="setup", samples=1, timeout_seconds=1.5)
-_IN_PLACE_X = TargetContext(target=InPlaceTarget(dir="/work"), dir="/work", label="x")
+_IN_PLACE_X = _in_place_target("/work", "x")
 _RUN_ONLY = SamplingOptions(bench="run", prepare=None, samples=1, timeout_seconds=1.0)
+_RUN_TWO_SAMPLES = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
 
 
 #: What a failed run of bench ``run`` in ``/work`` inserts into the error's opening lines.
@@ -497,10 +491,9 @@ async def test_collect_samples_when_runs_state_steps_does_keep_each_targets_larg
     expected: list[dict[str, float]],
 ):
     install_exec(monkeypatch, SAMPLING_EXEC, _stepped_runs(steps_by_call))
-    options = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
 
     result = await collect_samples(
-        STEPPED_ADAPTER, two_in_place_targets(), options, asyncio.Event()
+        STEPPED_ADAPTER, two_in_place_targets(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
     assert [ts.steps for ts in result] == expected
@@ -518,10 +511,9 @@ async def test_collect_samples_when_runs_report_runtimes_does_keep_each_once_in_
     monkeypatch: pytest.MonkeyPatch,
 ):
     install_exec(monkeypatch, SAMPLING_EXEC, _run_under_two_runtimes)
-    options = SamplingOptions(bench="run", prepare=None, samples=2, timeout_seconds=1.0)
 
     (collected,) = await collect_samples(
-        get_adapter("repset"), one_in_place_target(), options, asyncio.Event()
+        get_adapter("repset"), one_in_place_target(), _RUN_TWO_SAMPLES, asyncio.Event()
     )
 
     assert collected.runtimes == ("deno 1.0.0", "node 1.0.0", "bun 1.0.0")

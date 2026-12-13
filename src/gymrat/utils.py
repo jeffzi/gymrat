@@ -213,6 +213,23 @@ def collapse_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+def toml_basic_string(text: str) -> str:
+    """Quote ``text`` as a TOML basic string.
+
+    ``json.dumps`` escapes quotes, backslashes, and C0 control characters, and DEL
+    is escaped on top since TOML forbids it raw. Non-ASCII characters are written
+    as-is: JSON would escape a character outside the Basic Multilingual Plane as a
+    surrogate pair, which TOML rejects.
+
+    Args:
+        text: The text to quote.
+
+    Returns:
+        The quoted string, valid as a TOML value or a quoted TOML key.
+    """
+    return json.dumps(text, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 UNICODE_LINE_BREAKS = str.maketrans(
     {
         "\N{NEXT LINE}": "\\u0085",
