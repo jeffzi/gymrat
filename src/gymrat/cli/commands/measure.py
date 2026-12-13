@@ -70,13 +70,12 @@ async def _measure_body(
             config_resolved, on_progress=progress.report, warn=progress.warn
         )
         result, baseline = await measure_baseline(variant, run_opts)
+        if recording is not None:
+            append_record(recording.jsonl_path, baseline)
+        progress.finish()
+        return result, recording
     finally:
         progress.stop()
-
-    # Still under the repo lock: only a completed run reaches here.
-    if recording is not None:
-        append_record(recording.jsonl_path, baseline)
-    return result, recording
 
 
 def measure(  # noqa: PLR0913 -- one parameter per CLI flag, mirroring the shared option surface

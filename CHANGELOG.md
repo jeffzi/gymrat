@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directory with `..`, instead of a file of the same name beside the link.
 - Print names, paths and error text that hold a backslash exactly as given in reports, `keep`
   refusals and command errors, so a copied value is the right one.
+- Print the closing "compared in" or "measured in" line only after a run that succeeded, not after
+  one that was refused or failed.
 
 ## [0.23.0] - 2026-12-12
 

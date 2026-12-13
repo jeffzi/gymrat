@@ -196,6 +196,7 @@ async def _baseline_step(
         )
         _result, record = await measure_baseline(variant, run_options)
         append_record(session_jsonl_path(root), record)
+        progress.finish()
     finally:
         progress.stop()
 

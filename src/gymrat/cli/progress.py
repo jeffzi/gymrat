@@ -237,19 +237,22 @@ class ClockColumn(ProgressColumn):
     """Media-player clock: elapsed over the projected total run time.
 
     The total is the row's elapsed time plus the remaining estimate last handed
-    to :meth:`set_eta`. Until an estimate exists the total reads ``--:--``.
+    to :meth:`set_eta`. Until an estimate exists the total reads ``--:--``. Once
+    the row's last pass finishes, both sides hold the time it finished at.
     """
 
     def __init__(self) -> None:
         super().__init__()
         self._remaining_ms: float | None = None
 
-    def set_eta(self, ms: float) -> None:
-        """Record the milliseconds left, which the total is projected from."""
+    def set_eta(self, ms: float | None) -> None:
+        """Record the milliseconds left to project the total from, ``None`` when unknown."""
         self._remaining_ms = ms
 
     @override
     def render(self, task: Task) -> Text:
+        if task.finished_time is not None:
+            return clock_text(task.finished_time * MS_PER_SECOND, 0.0)
         return clock_text((task.elapsed or 0.0) * MS_PER_SECOND, self._remaining_ms)
 
 
@@ -419,7 +422,8 @@ class RunShape:
 class ProgressReporter(LiveDisplayMixin):
     """Single-use progress reporter for measure/compare commands.
 
-    Call ``stop`` exactly once after the run ends.
+    Call ``finish`` once the run succeeded, and ``stop`` on every exit path: only
+    ``finish`` prints the closing line, and ``stop`` after it does nothing.
 
     Args:
         mode: ``"live"`` for a rich live display or ``"plain"`` for timestamped
@@ -441,6 +445,7 @@ class ProgressReporter(LiveDisplayMixin):
         self._console = console
         self._shape = shape
         self._state = ProgressState()
+        self._succeeded = False
 
         self._clock_column: ClockColumn | None = None
         self._prepare_progress: Progress | None = None
@@ -556,9 +561,16 @@ class ProgressReporter(LiveDisplayMixin):
             completed=state.eta.completed,
         )
 
+    def finish(self) -> None:
+        """Stop the renderer after a run that succeeded, closing a live display with its timing."""
+        self._succeeded = True
+        self.stop()
+
     @override
     def _after_live_stopped(self) -> None:
-        """Print the run's timing; the report right below carries everything else."""
+        """Print a succeeded run's timing; the report right below carries everything else."""
+        if not self._succeeded:
+            return
         state = self._state
         elapsed_ms = (
             0.0

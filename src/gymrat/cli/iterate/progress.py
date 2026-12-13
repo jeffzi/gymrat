@@ -392,6 +392,6 @@ class IterateRenderer(LiveDisplayMixin):
         view = self._confirm_view
         if view.task_id is not None:
             view.bar.remove_task(view.task_id)
-            view.clock_col.set_eta(0)
+            view.clock_col.set_eta(None)
         confirm = self._state.nodes.confirm
         view.task_id = view.bar.add_task(confirm.gerund, total=self._state.total, note=confirm.note)

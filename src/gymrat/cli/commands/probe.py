@@ -57,7 +57,7 @@ async def _probe_body(root: str, flags: SharedFlags, names: list[str]) -> ProbeR
     progress = begin_run(flags, 1, command="probe", label=EXPERIMENT_LABEL)
     try:
         resolved = resolve_config(flags, root)
-        return await probe_session(
+        result = await probe_session(
             root,
             resolved,
             ProbeOptions(
@@ -67,6 +67,8 @@ async def _probe_body(root: str, flags: SharedFlags, names: list[str]) -> ProbeR
                 warn=progress.warn,
             ),
         )
+        progress.finish()
+        return result
     finally:
         progress.stop()
 
