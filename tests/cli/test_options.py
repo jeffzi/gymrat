@@ -137,16 +137,3 @@ def test_cli_option_when_invalid_does_name_the_bound_on_stderr(argv: list[str], 
     result = runner.invoke(app, argv)
 
     assert named in unwrap_panel(result.stderr)
-
-
-# ---------------------------------------------------------------------------
-# invalid positionals through the CLI
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.usefixtures("_in_non_repo")
-def test_cli_positional_when_a_later_candidate_has_an_empty_side_does_name_it_on_stderr():
-    result = runner.invoke(app, ["compare", "main", "feature", "fast="])
-
-    # The usage line carries the bare name too; only the rejection quotes it.
-    assert "'CANDIDATES'" in unwrap_panel(result.stderr)

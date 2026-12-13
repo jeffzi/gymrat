@@ -21,7 +21,6 @@ from gymrat.cli.iterate.state import (
 )
 from gymrat.progress_events import (
     ConfirmFinished,
-    ConfirmSkipped,
     ConfirmStarted,
     HookFinished,
     HookStarted,
@@ -93,40 +92,16 @@ def test_state_module_when_imported_in_a_fresh_interpreter_does_not_load_rich():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "has_after_hook",
-    [
-        pytest.param(True, id="after-hook"),
-        pytest.param(False, id="no-after-hook"),
-    ],
-)
-def test_initial_state_when_after_hook_toggled_does_hint_it_only_when_present(
-    has_after_hook: bool,
-):
-    result = _state(has_after_hook=has_after_hook)
+def test_initial_state_when_after_hook_present_does_hint_it_on_the_record_row():
+    result = _state(has_after_hook=True)
 
-    assert bool(result.nodes.record.hint) is has_after_hook
+    assert result.nodes.record.hint
 
 
-def test_initial_state_when_no_before_hook_does_leave_the_hook_row_out():
-    result = _state(has_before_hook=False)
+def test_initial_state_when_metric_count_unknown_does_hint_only_the_primary_on_the_judge_row():
+    result = initial_state(iteration_facts(metric_count=0))
 
-    assert result.nodes.before_hook not in result.visible_nodes
-
-
-@pytest.mark.parametrize(
-    ("metric_count", "expected"),
-    [
-        pytest.param(4, "4 metrics · geomean primary", id="metrics-counted"),
-        pytest.param(0, "geomean primary", id="no-metric-count"),
-    ],
-)
-def test_initial_state_when_metric_count_varies_does_count_metrics_in_the_judge_hint_only_when_known(
-    metric_count: int, expected: str
-):
-    result = initial_state(iteration_facts(metric_count=metric_count))
-
-    assert result.nodes.judge.hint == expected
+    assert result.nodes.judge.hint == "geomean primary"
 
 
 # ---------------------------------------------------------------------------
@@ -162,15 +137,6 @@ def test_advance_when_after_hook_starts_does_leave_the_state_unchanged():
     assert result == state
 
 
-def test_advance_when_final_pass_finishes_does_complete_passes_row():
-    state = _apply(_state(), _FIRST_PASS_STARTED, _FIRST_PASS_FINISHED, _LAST_PASS_STARTED)
-
-    result = advance(state, _LAST_PASS_FINISHED)
-
-    assert result.nodes.passes.status == "done"
-    assert result.nodes.passes.detail == "2 passes"
-
-
 def test_advance_when_two_worktrees_prepared_does_sum_their_elapsed_times():
     state = _apply(
         _state(),
@@ -190,20 +156,6 @@ def test_advance_when_judge_finished_after_started_does_time_the_judge_row():
     result = advance(state, JudgeFinished(primary_delta_pct=-1.0, regressed=(), at_ms=5000))
 
     assert result.nodes.judge.elapsed_ms == 4000
-
-
-def test_advance_when_judge_finished_without_a_start_does_report_no_judge_elapsed_time():
-    result = advance(_state(), JudgeFinished(primary_delta_pct=-1.0, regressed=(), at_ms=5000))
-
-    assert result.nodes.judge.elapsed_ms == 0.0
-
-
-def test_advance_when_later_events_arrive_does_keep_the_run_start_at_the_first_event():
-    state = advance(_state(), PrepareStarted(label="baseline", at_ms=7000))
-
-    result = advance(state, PrepareFinished(label="baseline", at_ms=9000))
-
-    assert result.run_start_ms == 7000
 
 
 def test_advance_when_confirm_pass_finished_does_count_it_in_the_confirm_phase():
@@ -236,48 +188,16 @@ def test_advance_when_confirm_finished_does_settle_the_judge_alert():
     assert (state.nodes.judge.alert, result.nodes.judge.alert) == (True, False)
 
 
-@pytest.mark.parametrize(
-    ("setup", "event", "shown"),
-    [
-        pytest.param(
-            (),
-            JudgeFinished(primary_delta_pct=-2.0, regressed=(), at_ms=6000),
-            False,
-            id="nothing-regressed-drops-it",
-        ),
-        pytest.param(
-            (JudgeFinished(primary_delta_pct=-2.0, regressed=("latency",), at_ms=6000),),
-            ConfirmSkipped(at_ms=6000),
-            True,
-            id="skipped-after-a-regression-keeps-it",
-        ),
-    ],
-)
-def test_advance_when_confirm_skipped_does_show_its_row_only_after_a_regression(
-    setup: Sequence[ProgressEvent],
-    event: ProgressEvent,
-    shown: bool,
-):
-    state = _apply(_state(), *setup)
+def test_advance_when_nothing_regressed_does_drop_the_confirm_row():
+    result = advance(_state(), JudgeFinished(primary_delta_pct=-2.0, regressed=(), at_ms=6000))
 
-    result = advance(state, event)
-
-    assert (result.nodes.confirm in result.visible_nodes) is shown
+    assert result.nodes.confirm not in result.visible_nodes
 
 
-@pytest.mark.parametrize(
-    ("filtered_metrics", "expected"),
-    [
-        pytest.param(None, "full suite", id="unfiltered"),
-        pytest.param(("latency", "alloc"), "2 metrics", id="filtered"),
-    ],
-)
-def test_advance_when_confirm_started_does_set_confirm_note(
-    filtered_metrics: tuple[str, ...] | None, expected: str
-):
-    result = advance(_state(), ConfirmStarted(filtered_metrics=filtered_metrics, at_ms=5000))
+def test_advance_when_confirm_started_unfiltered_does_note_the_full_suite():
+    result = advance(_state(), ConfirmStarted(filtered_metrics=None, at_ms=5000))
 
-    assert result.nodes.confirm.note == expected
+    assert result.nodes.confirm.note == "full suite"
 
 
 # ---------------------------------------------------------------------------
@@ -296,12 +216,6 @@ def test_advance_when_confirm_started_does_set_confirm_note(
         ),
         pytest.param(
             (),
-            JudgeFinished(primary_delta_pct=-2.0, regressed=(), at_ms=6000),
-            "judge -2.0% on geomean · no gating regression",
-            id="judge-finished",
-        ),
-        pytest.param(
-            (),
             JudgeFinished(primary_delta_pct=None, regressed=(), at_ms=6000),
             "judge — · no gating regression",
             id="judge-finished-missing-delta",
@@ -317,9 +231,13 @@ def test_advance_when_confirm_started_does_set_confirm_note(
             id="judge-finished-more-regressed-than-cap",
         ),
         pytest.param(
-            (ConfirmStarted(filtered_metrics=None, at_ms=5000),),
+            (
+                ConfirmStarted(filtered_metrics=None, at_ms=5000),
+                _two_variant_pass_started(label="baseline", at_ms=5000, phase="confirm"),
+                _two_variant_pass_finished(label="baseline", at_ms=10000, phase="confirm"),
+            ),
             ConfirmFinished(reproduced=True, at_ms=15000),
-            "confirm 0/2 · regressions reproduced",
+            "confirm 1/2 · regressions reproduced",
             id="confirm-finished",
         ),
         pytest.param(

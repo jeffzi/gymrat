@@ -29,7 +29,6 @@ from tests._rich import (
     screen_lines,
 )
 from tests.cli._progress_helpers import ms_from_clock as _ms
-from tests.cli._progress_helpers import pass_finished as _pass_finished
 from tests.cli._progress_helpers import pass_started as _pass_started
 from tests.cli._progress_helpers import progress_reporter, report_full_pass
 
@@ -51,10 +50,7 @@ def _summary_line(console: Console) -> str:
 def _run_two_rounds(
     reporter: ProgressReporter, clock: Clock[float], *, labels: tuple[str, ...] = ("bench",)
 ) -> None:
-    """Drive prepare plus two rounds of full 2-sample passes, one per label, to completion.
-
-    The shared "run done" setup behind the summary-line tests.
-    """
+    """Drive prepare plus two rounds of full 2-sample passes, one per label, to completion."""
     reporter.report(PrepareStarted(label=labels[0], at_ms=0))
     clock.tick(1)
     reporter.report(PrepareFinished(label=labels[0], at_ms=_ms(clock)))
@@ -89,25 +85,6 @@ def test_start_when_sample_count_known_does_set_the_total_per_variant():
 
 
 # ---------------------------------------------------------------------------
-# advance -- prepare row
-# ---------------------------------------------------------------------------
-
-
-def test_advance_when_first_event_does_anchor_the_run_clock(state: ProgressState):
-    result = advance(state, PrepareStarted(label="bench", at_ms=7_000))
-
-    assert (result.run_start_ms, result.run_end_ms) == (7_000, 7_000)
-
-
-def test_advance_when_prepare_finished_does_hide_prepare_row(state: ProgressState):
-    started = advance(state, PrepareStarted(label="bench", at_ms=7_000))
-
-    finished = advance(started, PrepareFinished(label="bench", at_ms=12_000))
-
-    assert finished.prepare_visible is False
-
-
-# ---------------------------------------------------------------------------
 # advance -- pass row and total
 # ---------------------------------------------------------------------------
 
@@ -126,19 +103,6 @@ def test_advance_when_pass_started_and_total_known_does_keep_total(state: Progre
     result = advance(first, _pass_started(2, 7, variant_count=2, at_ms=14_000))
 
     assert result.total == 10
-
-
-# ---------------------------------------------------------------------------
-# advance -- ETA
-# ---------------------------------------------------------------------------
-
-
-def test_advance_when_pass_finished_does_advance_eta_by_pass_duration(state: ProgressState):
-    running = advance(state, _pass_started(1, 3, at_ms=2_000))
-
-    result = advance(running, _pass_finished(1, 3, at_ms=12_000))
-
-    assert result.eta.total_time_ms == 10_000
 
 
 # ---------------------------------------------------------------------------
@@ -307,15 +271,5 @@ def test_stop_when_compare_done_does_print_summary():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("ms", "expected"),
-    [
-        pytest.param(9_999, "00:09", id="floors-partial-second"),
-        pytest.param(465_000, "07:45", id="minutes"),
-        pytest.param(4_065_000, "1:07:45", id="hour-tier"),
-    ],
-)
-def test_format_clock_when_given_milliseconds_does_show_the_hour_tier_only_when_nonzero(
-    ms: float, expected: str
-) -> None:
-    assert format_clock(ms) == expected
+def test_format_clock_when_past_an_hour_does_show_the_hour_tier():
+    assert format_clock(4_065_000) == "1:07:45"

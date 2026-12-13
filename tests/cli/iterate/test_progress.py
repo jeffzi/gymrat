@@ -281,7 +281,8 @@ def test_frame_when_compact_confirm_started_does_restart_progress_for_confirm():
 
 def test_report_when_plain_mode_does_print_only_milestones_stamped_from_the_run_start():
     console, clock, renderer = iterate_renderer("plain", seq=2, sample_count=1)
-    renderer.report(HookFinished(stage="before", at_ms=0))
+    clock.tick(7)
+    renderer.report(HookFinished(stage="before", at_ms=_ms(clock)))
     clock.tick(1)
     renderer.report(PrepareStarted(label="baseline", at_ms=_ms(clock)))
     clock.tick(3)

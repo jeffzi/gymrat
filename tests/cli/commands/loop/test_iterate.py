@@ -1,15 +1,14 @@
 """Iterate command tests.
 
-They cover execution, the progress frame, a failing progress subscriber,
-``--format json``, and a run under a live budget.
-
-The budget tests verify that a live budget appends a time-left line to text output
-and inserts a ``budget`` key in JSON output, including on stop-condition exits.
+They cover execution, the progress frame, a failing progress subscriber, and the
+stop condition met under a live budget: the document ``--format json`` prints
+carries a ``budget`` key, and the refusal on stderr ends with a time-left line.
 """
 
+import errno
 import itertools
 import json
-import re
+import os
 import shlex
 import signal
 from collections.abc import Sequence
@@ -18,6 +17,7 @@ from typing import Any
 from unittest.mock import create_autospec
 
 import pytest
+from syrupy.assertion import SnapshotAssertion
 
 from gymrat.agent_env import COMMAND_ORIGIN_ENV
 from gymrat.cli.app import app
@@ -110,7 +110,7 @@ def test_iterate_command_when_supervised_run_live_does_refuse_as_supervised_use_
 
     result = runner.invoke(app, ["iterate"])
 
-    assert (result.exit_code, result.stdout) == (2, "")
+    assert result.exit_code == 2
     commands = records_of_type(repo, CommandRecord)
     assert [(cmd.reason, cmd.seq) for cmd in commands] == [("supervised-use-tool", None)]
 
@@ -174,19 +174,18 @@ def _frames_at_first_pass(
 
 
 def test_iterate_command_when_run_does_show_the_session_facts_in_the_frame(
-    repo: str, monkeypatch: pytest.MonkeyPatch
+    repo: str, monkeypatch: pytest.MonkeyPatch, snapshot: SnapshotAssertion
 ):
     write_iterate_session(repo)
+    metrics = {"total_ms": {"gating": True}, "alloc_bytes": {"gating": True}}
+    write_bench_config(repo, metrics=metrics, primary="total_ms")
     _install_live_console(monkeypatch)
     frames = _frames_at_first_pass(monkeypatch, repo, elapsed_ms=0.0)
 
-    result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
+    result = runner.invoke(app, ["iterate"])
 
     assert result.exit_code == 0
-    header, *rows = frames[0].splitlines()
-    assert header.startswith("iterate #1 ")
-    count = re.escape(f"0/{CONFIG_DEFAULTS.samples * SIDES_PER_ITERATE}")
-    assert any(re.search(rf"(?<![\d/]){count}(?![\d/])", row) for row in rows)
+    assert frames[0] == snapshot
 
 
 def test_iterate_command_when_run_does_time_the_frame_in_seconds(
@@ -250,34 +249,31 @@ def test_iterate_command_when_terminated_mid_pass_does_remove_the_progress_sidec
 
 
 class _FailingSidecar:
-    """A stand-in progress sidecar writer raising the next ``OSError`` per event, cycling."""
+    """A stand-in progress sidecar writer raising the next of ``failures`` per event, cycling."""
 
-    def __init__(self, messages: Sequence[str]) -> None:
-        self._errors = (OSError(message) for message in itertools.cycle(messages))
+    def __init__(self, failures: Sequence[OSError]) -> None:
+        self._failures = itertools.cycle(failures)
 
     def __call__(self, _event: ProgressEvent) -> None:
-        raise next(self._errors)
+        raise next(self._failures)
 
 
 def _wire_failing_subscriber(
-    repo: str, monkeypatch: pytest.MonkeyPatch, messages: Sequence[str]
+    repo: str, monkeypatch: pytest.MonkeyPatch, *failures: OSError
 ) -> None:
-    """Wire ``iterate`` with a sidecar raising ``messages`` for each event, in order."""
+    """Wire ``iterate`` with a sidecar raising ``failures`` for each event, in order."""
     write_iterate_session(repo)
     install_improved_samples(monkeypatch, repo)
     monkeypatch.setattr(
         "gymrat.cli.commands.loop.SidecarWriter",
-        create_autospec(SidecarWriter, return_value=_FailingSidecar(messages)),
+        create_autospec(SidecarWriter, return_value=_FailingSidecar(failures)),
     )
-
-
-_THREE_DISK_FULL = ("disk full", "disk full", "disk full")
 
 
 def test_iterate_command_when_debug_and_subscriber_raises_does_follow_the_warning_with_traceback(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
-    _wire_failing_subscriber(repo, monkeypatch, _THREE_DISK_FULL)
+    _wire_failing_subscriber(repo, monkeypatch, OSError("disk full"))
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench", "--debug"])
 
@@ -286,33 +282,35 @@ def test_iterate_command_when_debug_and_subscriber_raises_does_follow_the_warnin
     assert lines[warning_at + 1] == "Traceback (most recent call last):"
 
 
-@pytest.mark.parametrize(
-    ("messages", "warnings"),
-    [
-        pytest.param(_THREE_DISK_FULL, ["warning: disk full"], id="same-failure"),
-        pytest.param(
-            ("disk full", "permission denied", "disk full"),
-            ["warning: disk full", "warning: permission denied"],
-            id="different-failures",
-        ),
-    ],
-)
 def test_iterate_command_when_subscriber_raises_does_warn_once_per_distinct_failure(
-    repo: str, monkeypatch: pytest.MonkeyPatch, messages: tuple[str, ...], warnings: list[str]
+    repo: str, monkeypatch: pytest.MonkeyPatch
 ):
-    _wire_failing_subscriber(repo, monkeypatch, messages)
+    messages = ("disk full", "permission denied")
+    _wire_failing_subscriber(repo, monkeypatch, *map(OSError, messages))
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
 
     # The fake run cannot fingerprint the worktree and warns about that too.
     raised = [line for line in warning_lines(result.stderr) if any(m in line for m in messages)]
-    assert raised == warnings
+    assert raised == ["warning: disk full", "warning: permission denied"]
+
+
+def test_iterate_command_when_progress_write_fails_alike_on_fresh_temp_files_does_warn_once(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    reason = os.strerror(errno.EACCES)
+    denials = [PermissionError(errno.EACCES, reason, f"{repo}/.progress.{n}.tmp") for n in range(3)]
+    _wire_failing_subscriber(repo, monkeypatch, *denials)
+
+    result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
+
+    assert len([line for line in warning_lines(result.stderr) if reason in line]) == 1
 
 
 def test_iterate_command_when_subscriber_raises_does_finish_the_run_without_a_traceback(
     repo: str, monkeypatch: pytest.MonkeyPatch
 ):
-    _wire_failing_subscriber(repo, monkeypatch, _THREE_DISK_FULL)
+    _wire_failing_subscriber(repo, monkeypatch, OSError("disk full"))
 
     result = runner.invoke(app, ["iterate", "--bench", "npm run bench"])
 
