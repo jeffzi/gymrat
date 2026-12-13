@@ -271,6 +271,7 @@ In both forms, gymrat compares variants. A variant is a target plus its env, if 
 
 - The bench command must read the variables. An env only sets them, on top of the environment
   gymrat inherits.
+- An env's name cannot be blank or hold `=` or a line break.
 - Values are literal. gymrat expands no `$NAME` inside them, so an env cannot prepend to `PATH`.
 - `prepare` runs with the env's variables.
 - The sample count must balance the number of variants, as
@@ -281,6 +282,7 @@ gymrat refuses these comparisons before it runs any command:
 - Several targets with several envs. Run the comparison once per env instead.
 - One target with one env, which leaves nothing to compare.
 - Several envs on a target written as `label=target`, because each env's name is already the label.
+- An env that `gymrat.toml` does not define.
 - The same env named twice, or two envs that would run with equal environments.
 - Several envs on a directory when `prepare` is set, because one env's setup could overwrite
   another's. Name a ref instead, such as `HEAD`, and gymrat gives each env its own worktree. `HEAD`
