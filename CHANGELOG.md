@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
   a bench that a shell builtin or a Windows file extension resolves, and from suggesting
   `gymrat init` for a config it would not reach.
+- Say in the progress of `iterate` that a regressed metric was not measured on the confirmation
+  rerun, instead of that its regression was not reproduced.
 
 ## [0.23.0] - 2026-12-12
 

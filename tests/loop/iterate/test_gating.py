@@ -117,7 +117,7 @@ async def test_iterate_session_when_gating_regression_does_confirm_it_on_a_rerun
     assert [e.filtered_metrics for e in events if isinstance(e, ConfirmStarted)] == [
         filtered_metrics
     ]
-    assert [e.reproduced for e in events if isinstance(e, ConfirmFinished)] == [True]
+    assert [e.answer for e in events if isinstance(e, ConfirmFinished)] == ["confirmed"]
     assert [type(e) for e in events].count(JudgeStarted) == 1
     assert [
         type(e)
@@ -159,6 +159,45 @@ async def test_iterate_session_when_rerun_disagrees_does_demote_to_no_signal(
     )
     assert result.record.primary.delta_pct == pytest.approx(10, abs=1e-6)
     assert result.record.outcome == "no-signal"
+
+
+@pytest.mark.parametrize(
+    ("rerun", "answer"),
+    [
+        pytest.param(
+            PairedRun(
+                _filtered_rounds("total_ms", scaled(BASELINE_MS, 1.2)),
+                _filtered_rounds("total_ms", BASELINE_MS),
+            ),
+            "confirmed",
+            id="one-confirmed-one-absent",
+        ),
+        pytest.param(
+            PairedRun(
+                _filtered_rounds("total_ms", scaled(BASELINE_MS, 0.9)),
+                _filtered_rounds("total_ms", BASELINE_MS),
+            ),
+            "absent",
+            id="one-disagreed-one-absent",
+        ),
+        pytest.param(
+            PairedRun(improved_rounds(), baseline_rounds()), "disagreed", id="all-disagreed"
+        ),
+    ],
+)
+async def test_iterate_session_when_rerun_finishes_does_report_its_overall_answer(
+    open_repo: str, fake_bench: FakeBench, rerun: PairedRun, answer: str
+):
+    stub_runs(fake_bench, open_repo, [regressed_run(), rerun])
+    events: list[ProgressEvent] = []
+
+    await iterate_session(
+        open_repo,
+        resolved_config(filter=FILTER),
+        options=IterateOptions(on_progress=events.append),
+    )
+
+    assert [e.answer for e in events if isinstance(e, ConfirmFinished)] == [answer]
 
 
 # ---------------------------------------------------------------------------

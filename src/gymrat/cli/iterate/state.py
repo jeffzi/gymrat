@@ -10,7 +10,7 @@ reproducible and testable without a console.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Literal, assert_never
+from typing import TYPE_CHECKING, Literal, assert_never
 
 from gymrat.cli.milestone_lines import prepare_milestone
 from gymrat.cli.missing_delta import MISSING_DELTA
@@ -32,6 +32,9 @@ from gymrat.progress_events import (
 from gymrat.report.format import format_percent_delta
 from gymrat.session.budget import SIDES_PER_ITERATE
 from gymrat.utils import SamplingEta, StyledSegment, format_duration, pluralize
+
+if TYPE_CHECKING:
+    from gymrat.report.loop import RerunAnswer
 
 REGRESSED_NAME_CAP = 3
 """How many regressed metric names the judge's lines spell out."""
@@ -435,7 +438,7 @@ def _confirm_finished(state: IterateState, event: ConfirmFinished) -> IterateSta
         status="done",
         note="",
         elapsed_ms=event.at_ms - confirm.start_ms,
-        detail=_confirm_detail(state, reproduced=event.reproduced),
+        detail=_confirm_detail(state, event.answer),
     )
     settled = replace(state.nodes.judge, alert=False)
     return replace(state, nodes=replace(state.nodes, judge=settled, confirm=done))
@@ -451,8 +454,15 @@ def _iteration_recorded(state: IterateState, event: IterationRecorded) -> Iterat
     return replace(state, nodes=replace(state.nodes, record=done))
 
 
-def _confirm_detail(state: IterateState, *, reproduced: bool) -> str:
-    outcome = "regressions reproduced" if reproduced else "regressions not reproduced"
+_CONFIRM_OUTCOMES: dict[RerunAnswer, str] = {
+    "confirmed": "regressions reproduced",
+    "absent": "not measured on rerun",
+    "disagreed": "regressions not reproduced",
+}
+
+
+def _confirm_detail(state: IterateState, answer: RerunAnswer) -> str:
+    outcome = _CONFIRM_OUTCOMES[answer]
     return f"{state.confirm_phase.eta.completed}/{state.total} · {outcome}"
 
 
@@ -490,7 +500,7 @@ def plain_line(before: IterateState, after: IterateState, event: ProgressEvent) 
             words = "".join(segment.text for segment in segments)
             return f"judge {words}"
         case ConfirmFinished():
-            return f"confirm {_confirm_detail(after, reproduced=event.reproduced)}"
+            return f"confirm {_confirm_detail(after, event.answer)}"
         case IterationRecorded():
             return f"recorded {_record_detail(after, event.outcome)}"
         case _:

@@ -175,7 +175,7 @@ def test_advance_when_confirm_pass_finished_does_count_it_in_the_confirm_phase()
 def test_advance_when_confirm_finished_does_time_the_confirm_row():
     state = advance(_state(), ConfirmStarted(filtered_metrics=None, at_ms=5000))
 
-    result = advance(state, ConfirmFinished(reproduced=True, at_ms=20000))
+    result = advance(state, ConfirmFinished(answer="confirmed", at_ms=20000))
 
     assert result.nodes.confirm.elapsed_ms == 15000
 
@@ -183,7 +183,7 @@ def test_advance_when_confirm_finished_does_time_the_confirm_row():
 def test_advance_when_confirm_finished_does_settle_the_judge_alert():
     state = advance(_state(), ConfirmStarted(filtered_metrics=None, at_ms=5000))
 
-    result = advance(state, ConfirmFinished(reproduced=True, at_ms=20000))
+    result = advance(state, ConfirmFinished(answer="confirmed", at_ms=20000))
 
     assert (state.nodes.judge.alert, result.nodes.judge.alert) == (True, False)
 
@@ -236,13 +236,19 @@ def test_advance_when_confirm_started_unfiltered_does_note_the_full_suite():
                 _two_variant_pass_started(label="baseline", at_ms=5000, phase="confirm"),
                 _two_variant_pass_finished(label="baseline", at_ms=10000, phase="confirm"),
             ),
-            ConfirmFinished(reproduced=True, at_ms=15000),
+            ConfirmFinished(answer="confirmed", at_ms=15000),
             "confirm 1/2 · regressions reproduced",
             id="confirm-finished",
         ),
         pytest.param(
             (ConfirmStarted(filtered_metrics=None, at_ms=5000),),
-            ConfirmFinished(reproduced=False, at_ms=15000),
+            ConfirmFinished(answer="absent", at_ms=15000),
+            "confirm 0/2 · not measured on rerun",
+            id="confirm-finished-not-measured",
+        ),
+        pytest.param(
+            (ConfirmStarted(filtered_metrics=None, at_ms=5000),),
+            ConfirmFinished(answer="disagreed", at_ms=15000),
             "confirm 0/2 · regressions not reproduced",
             id="confirm-finished-not-reproduced",
         ),

@@ -431,9 +431,16 @@ async def confirm_regressions(
     answers = {name: answer(name) for name in filtered}
     emit_progress(
         ctx.options.on_progress,
-        ConfirmFinished(reproduced="confirmed" in answers.values(), at_ms=utils.monotonic_ms()),
+        ConfirmFinished(answer=_overall_answer(answers), at_ms=utils.monotonic_ms()),
     )
     return Confirmation(answers=answers, samples=rerun.samples)
+
+
+def _overall_answer(answers: dict[str, RerunAnswer]) -> RerunAnswer:
+    settled = answers.values()
+    if "confirmed" in settled:
+        return "confirmed"
+    return "absent" if "absent" in settled else "disagreed"
 
 
 def apply_confirmation(
