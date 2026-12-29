@@ -8,7 +8,7 @@
     '    line two',
     '    line three',
     '',
-    'Note: prepare scripts were not run; only the Claude skill file location was checked (presence ≠ loaded).',
+    'Note: prepare scripts were not run; only the location and content of the skill files were checked (presence ≠ loaded).',
     '',
     '1 ok',
   ])
@@ -26,7 +26,7 @@
     '  ✗ bench not set',
     '    set bench in gymrat.toml',
     '',
-    'Note: prepare scripts were not run; only the Claude skill file location was checked (presence ≠ loaded).',
+    'Note: prepare scripts were not run; only the location and content of the skill files were checked (presence ≠ loaded).',
     '',
     '1 ok · 1 warning · 1 failure',
   ])
@@ -43,7 +43,7 @@
     '  ✗',
     '  ✗',
     '',
-    'Note: prepare scripts were not run; only the Claude skill file location was checked (presence ≠ loaded).',
+    'Note: prepare scripts were not run; only the location and content of the skill files were checked (presence ≠ loaded).',
     '',
     '1 ok · 2 warnings · 3 failures',
   ])
@@ -55,7 +55,7 @@
     'Workflow',
     '  ✓ Skipped — fix config errors first',
     '',
-    'Note: prepare scripts were not run; workflow checks (including the Claude skill file check) were skipped because config errors block them.',
+    'Note: prepare scripts were not run; workflow checks (including the skill file checks) were skipped because config errors block them.',
     '',
     '1 ok',
   ])

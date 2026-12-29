@@ -789,6 +789,25 @@ def os_error_reason(error: Exception) -> str:
     return (isinstance(error, OSError) and error.strerror) or str(error)
 
 
+def is_regular_file(path: Path) -> bool | OSError:
+    """Whether ``path`` leads to a regular file, without raising.
+
+    Args:
+        path: The path to check; symlinks are followed.
+
+    Returns:
+        ``False`` when nothing is there or something else is, and the error
+        when the path could not be checked.
+    """
+    try:
+        return stat.S_ISREG(path.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError, ValueError):
+        # A ValueError is a path no file can have, such as one holding a NUL.
+        return False
+    except OSError as error:
+        return error
+
+
 def error_message(error: BaseException) -> str:
     """The message of ``error``, with any path it names written as given.
 

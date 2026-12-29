@@ -344,12 +344,14 @@ def blocked_skill_paths(base_dir: Path) -> list[str]:
     Returns:
         Relative to ``base_dir``, each copy's path that holds something other
         than a regular file, a symlink included, or the non-directory standing
-        where one of its directories belongs. Empty when nothing is in the way.
-
-    Raises:
-        GymratError: When a copy's path cannot be checked.
+        where one of its directories belongs. A copy whose path cannot be
+        checked adds nothing and does not hide what blocks the other one.
     """
-    return _blocked_paths(base_dir, SKILL_RELATIVE_PATHS)
+    blocked: list[str] = []
+    for relative in SKILL_RELATIVE_PATHS:
+        with contextlib.suppress(GymratError):
+            blocked.extend(_blocked_paths(base_dir, [relative]))
+    return blocked
 
 
 def _roll_back(

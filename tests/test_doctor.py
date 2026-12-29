@@ -9,9 +9,10 @@ patches ``shutil.which`` to control executable availability.
 The report assembly (``build_doctor_report``) coordinates the section builders,
 config inspection, and git environment probe to produce a ``DoctorReport``;
 those tests run it against a real directory and verify that config problems
-and adapter flags reach the bench section, and that ``detect_git_environment``
-maps git-missing, outside-repo, and unresolvable root to distinct
-``GitEnvironment`` outcomes without raising.
+and adapter flags reach the bench section, that each installed copy of the skill
+file gets its own status and hint, and that ``detect_git_environment`` maps
+git-missing, outside-repo, and unresolvable root to distinct ``GitEnvironment``
+outcomes without raising.
 
 The text renderer is pinned by one golden per named scenario (glyphs, hint
 and multi-line indentation, caveat note, summary counts).
@@ -21,6 +22,7 @@ import errno
 import os
 import re
 import shutil
+import stat
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -29,12 +31,14 @@ from unittest.mock import create_autospec
 import pytest
 from syrupy.assertion import SnapshotAssertion
 
+from gymrat.bundled_skill import read_bundled_skill
 from gymrat.config import BenchlessConfig, CliFlags, ConfigInspection, StopConfig
 from gymrat.doctor import (
     Check,
     CheckSection,
     DoctorReport,
     GitEnvironment,
+    SkillFiles,
     build_bench_section,
     build_config_section,
     build_doctor_report,
@@ -44,7 +48,12 @@ from gymrat.doctor import (
     detect_git_environment,
     render_doctor_report,
 )
-from gymrat.scaffold import CLAUDE_SKILL_PATH, DEFAULT_RUNBOOK_PATH
+from gymrat.errors import GymratError
+from gymrat.scaffold import (
+    CLAUDE_SKILL_PATH,
+    DEFAULT_RUNBOOK_PATH,
+    SKILL_RELATIVE_PATHS,
+)
 from gymrat.session.paths import repository_lookup_error
 from tests._ansi import strip_ansi
 from tests._config import benchless_config as _config
@@ -56,6 +65,12 @@ from tests.adapters._inputs import unknown_adapter_error
 from tests.config._toml import write_raw
 
 _DEFAULT_CONFIG = _config()
+
+_AGENTS_SKILL_PATH = next(path for path in SKILL_RELATIVE_PATHS if path != CLAUDE_SKILL_PATH)
+
+_CURRENT_SKILL_FILES = SkillFiles(
+    copies=dict.fromkeys(SKILL_RELATIVE_PATHS, "current"), blocked_paths=[], config_at_root=True
+)
 
 
 def _inspection(
@@ -179,7 +194,7 @@ def test_build_config_section_when_problems_present_does_produce_one_fail_per_pr
 
 
 def test_build_workflow_section_when_problems_present_does_return_single_ok_skip_check():
-    section = build_workflow_section(None, skill_file_exists=True)
+    section = build_workflow_section(None, skill_files=_CURRENT_SKILL_FILES)
 
     assert [(check.name, check.status) for check in section.checks] == [("workflow", "ok")]
 
@@ -187,7 +202,7 @@ def test_build_workflow_section_when_problems_present_does_return_single_ok_skip
 def test_build_workflow_section_when_runbook_unset_without_a_config_file_does_not_hint_the_default_runbook_key():
     section = build_workflow_section(
         _config(),
-        skill_file_exists=True,
+        skill_files=_CURRENT_SKILL_FILES,
     )
 
     assert DEFAULT_RUNBOOK_PATH not in (_find(section, "runbook").hint or "")
@@ -196,10 +211,15 @@ def test_build_workflow_section_when_runbook_unset_without_a_config_file_does_no
 def test_build_workflow_section_when_config_unset_does_warn_for_each_missing_piece():
     section = build_workflow_section(
         _config(),
-        skill_file_exists=False,
+        skill_files=SkillFiles(
+            copies=dict.fromkeys(SKILL_RELATIVE_PATHS, "missing"),
+            blocked_paths=[],
+            config_at_root=True,
+        ),
     )
 
     assert [(check.name, check.status) for check in section.checks] == [
+        ("skill file", "warn"),
         ("skill file", "warn"),
         ("checks", "warn"),
         ("stop", "warn"),
@@ -238,7 +258,7 @@ def test_build_workflow_section_when_field_configured_does_report_its_check(
 ):
     section = build_workflow_section(
         config,
-        skill_file_exists=True,
+        skill_files=_CURRENT_SKILL_FILES,
     )
 
     check = _find(section, name)
@@ -258,7 +278,7 @@ def test_build_workflow_section_when_samples_even_does_list_the_variant_counts_i
 ):
     section = build_workflow_section(
         _config(samples=samples),
-        skill_file_exists=True,
+        skill_files=_CURRENT_SKILL_FILES,
     )
 
     check = _find(section, "samples")
@@ -268,7 +288,7 @@ def test_build_workflow_section_when_samples_even_does_list_the_variant_counts_i
 def test_build_workflow_section_when_stop_has_no_keys_does_warn():
     section = build_workflow_section(
         _config(stop=StopConfig()),
-        skill_file_exists=True,
+        skill_files=_CURRENT_SKILL_FILES,
     )
 
     assert _find(section, "stop").status == "warn"
@@ -277,7 +297,7 @@ def test_build_workflow_section_when_stop_has_no_keys_does_warn():
 def test_build_workflow_section_when_samples_odd_does_fail_naming_the_nearest_balanced_counts():
     section = build_workflow_section(
         _config(samples=11),
-        skill_file_exists=True,
+        skill_files=_CURRENT_SKILL_FILES,
     )
 
     samples = _find(section, "samples")
@@ -538,54 +558,258 @@ def test_build_doctor_report_when_adapter_flag_given_does_check_it_in_the_bench_
     )
 
 
-def _skill_directory(path: Path) -> None:
-    """Put a directory where the skill file belongs."""
-    path.mkdir(parents=True, exist_ok=True)
+def _plant(base: Path, relative: str, text: str = "banana") -> None:
+    """Write ``text`` to the file ``relative`` under ``base``, creating its directories.
 
-
-def _skill_file(path: Path) -> None:
-    """Put a regular skill file at its path."""
+    Args:
+        base: The project root.
+        relative: The file's path under ``base``.
+        text: The file's content; by default, one that differs from the packaged skill.
+    """
+    path = base / relative
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("skill", encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
+
+
+def _skill_checks(report: DoctorReport) -> dict[str, Check]:
+    """Every "skill file" check of ``report``, keyed by the copy its detail names."""
+    checks = [
+        check
+        for section in report.sections
+        for check in section.checks
+        if check.name == "skill file"
+    ]
+    return {
+        path: check for path in SKILL_RELATIVE_PATHS for check in checks if path in check.detail
+    }
+
+
+def _skill_statuses(report: DoctorReport) -> dict[str, str]:
+    return {path: check.status for path, check in _skill_checks(report).items()}
+
+
+@pytest.mark.parametrize("differing", SKILL_RELATIVE_PATHS)
+def test_build_doctor_report_when_one_skill_copy_differs_does_fail_that_copy_alone(
+    tmp_path: Path, differing: str
+):
+    for path in SKILL_RELATIVE_PATHS:
+        _plant(tmp_path, path, read_bundled_skill())
+    _plant(tmp_path, differing)
+
+    report = build_doctor_report(CliFlags(bench="cd ."), str(tmp_path))
+
+    assert _skill_statuses(report) == dict.fromkeys(SKILL_RELATIVE_PATHS, "ok") | {
+        differing: "fail"
+    }
+    assert report.fail_count == 1
 
 
 @pytest.mark.parametrize(
-    ("make_entry", "status"),
+    ("config_names", "flags", "bench_needed"),
     [
-        pytest.param(_skill_directory, "warn", id="directory"),
-        pytest.param(_skill_file, "ok", id="file"),
+        pytest.param([], CliFlags(), True, id="no-config"),
+        pytest.param(["gymrat.toml"], CliFlags(), False, id="config-at-the-root"),
+        pytest.param(["custom.toml"], CliFlags(config="custom.toml"), True, id="only-another-file"),
+        pytest.param(
+            ["gymrat.toml", "custom.toml"],
+            CliFlags(config="custom.toml"),
+            False,
+            id="another-file-beside-the-one-at-the-root",
+        ),
     ],
 )
-def test_build_doctor_report_when_skill_path_checked_does_report_installed_only_for_a_file(
+def test_build_doctor_report_when_skill_copy_differs_does_hint_a_command_init_accepts(
     tmp_path: Path,
-    make_entry: Callable[[Path], None],
-    status: str,
+    monkeypatch: pytest.MonkeyPatch,
+    config_names: list[str],
+    flags: CliFlags,
+    *,
+    bench_needed: bool,
 ):
-    make_entry(tmp_path / CLAUDE_SKILL_PATH)
+    monkeypatch.chdir(tmp_path)
+    for name in config_names:
+        write_raw(tmp_path, "samples = 6\n", name=name)
+    _plant(tmp_path, CLAUDE_SKILL_PATH)
+
+    report = build_doctor_report(flags, str(tmp_path))
+
+    hint = _skill_checks(report)[CLAUDE_SKILL_PATH].hint or ""
+    assert "gymrat init --no-runbook" in hint
+    assert ("--no-runbook --bench" in hint) is bench_needed
+
+
+@pytest.mark.parametrize(
+    ("missing", "installed", "claude_code_affected"),
+    [
+        pytest.param(CLAUDE_SKILL_PATH, _AGENTS_SKILL_PATH, True, id="claude-copy"),
+        pytest.param(_AGENTS_SKILL_PATH, CLAUDE_SKILL_PATH, False, id="agents-copy"),
+    ],
+)
+def test_build_doctor_report_when_only_one_skill_copy_is_missing_does_warn_with_the_refresh_command(
+    tmp_path: Path, missing: str, installed: str, *, claude_code_affected: bool
+):
+    _plant(tmp_path, installed, read_bundled_skill())
 
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
-    assert _check(report, "Workflow", "skill file").status == status
+    check = _skill_checks(report)[missing]
+    assert check.status == "warn"
+    assert ("Claude Code" in check.detail) is claude_code_affected
+    assert "gymrat init --no-runbook" in (check.hint or "")
 
 
-@pytest.fixture
-def unsearchable_skill_directory(tmp_path: Path) -> Iterator[Path]:
-    """The skill file's directory with its search bit stripped, restored at teardown."""
-    directory = (tmp_path / CLAUDE_SKILL_PATH).parent
-    directory.mkdir(parents=True)
-    directory.chmod(0o000)
-    yield directory
-    directory.chmod(0o755)
+def test_build_doctor_report_when_no_skill_copy_is_installed_does_hint_a_plain_init(tmp_path: Path):
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    hints = [check.hint or "" for check in _skill_checks(report).values()]
+    assert [("gymrat init" in hint, "--no-runbook" in hint) for hint in hints] == [
+        (True, False)
+    ] * 2
+
+
+def _link_claude_copy(base: Path, text: str = "banana") -> None:
+    """Install the ``.claude`` copy as a link to a file holding ``text``."""
+    _plant(base, "target.md", text)
+    (base / CLAUDE_SKILL_PATH).parent.mkdir(parents=True)
+    (base / CLAUDE_SKILL_PATH).symlink_to(base / "target.md")
+
+
+def _link_beside_a_directory(base: Path) -> None:
+    """Link the ``.claude`` copy to a differing file and put a directory at the other's path."""
+    _link_claude_copy(base)
+    (base / _AGENTS_SKILL_PATH).mkdir(parents=True)
+
+
+def _directory_beside_a_differing_copy(base: Path) -> None:
+    """Put a directory at the ``.claude`` copy's path, beside another copy that differs."""
+    _plant(base, _AGENTS_SKILL_PATH)
+    (base / CLAUDE_SKILL_PATH).mkdir(parents=True)
+
+
+def _file_in_place_of_a_folder(base: Path) -> None:
+    """Put a file where the ``.claude`` folder belongs, with no copy installed."""
+    _plant(base, ".claude")
+
+
+@pytest.mark.parametrize(
+    ("plant", "statuses", "entries"),
+    [
+        pytest.param(
+            _link_beside_a_directory,
+            {_AGENTS_SKILL_PATH: "warn", CLAUDE_SKILL_PATH: "fail"},
+            [_AGENTS_SKILL_PATH, CLAUDE_SKILL_PATH],
+            id="symlink-and-directory",
+            marks=needs_symlinks,
+        ),
+        pytest.param(
+            _directory_beside_a_differing_copy,
+            {_AGENTS_SKILL_PATH: "fail", CLAUDE_SKILL_PATH: "warn"},
+            [CLAUDE_SKILL_PATH],
+            id="directory-beside-a-differing-copy",
+        ),
+        pytest.param(
+            _file_in_place_of_a_folder,
+            {_AGENTS_SKILL_PATH: "warn", CLAUDE_SKILL_PATH: "warn"},
+            [".claude"],
+            id="file-in-place-of-a-folder",
+        ),
+    ],
+)
+def test_build_doctor_report_when_init_would_refuse_a_skill_path_does_hint_removing_the_entry_first(
+    tmp_path: Path,
+    plant: Callable[[Path], None],
+    statuses: dict[str, str],
+    entries: list[str],
+):
+    plant(tmp_path)
+
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    assert _skill_statuses(report) == statuses
+    before_the_command = [
+        (check.hint or "").partition("gymrat init")[0] for check in _skill_checks(report).values()
+    ]
+    assert [[entry in text for entry in entries] for text in before_the_command] == [
+        [True] * len(entries)
+    ] * 2
+
+
+@needs_symlinks
+def test_build_doctor_report_when_skill_copy_links_to_the_packaged_text_does_report_it_ok(
+    tmp_path: Path,
+):
+    _link_claude_copy(tmp_path, read_bundled_skill())
+
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    assert _skill_statuses(report)[CLAUDE_SKILL_PATH] == "ok"
+
+
+def test_build_doctor_report_when_one_skill_path_cannot_be_checked_does_still_name_the_entry_blocking_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _plant(tmp_path, ".claude")
+    # Python 3.12 raises here under a directory without search permission; 3.14 returns False.
+    unsearchable = tmp_path / _AGENTS_SKILL_PATH
+    real_is_symlink = Path.is_symlink
+
+    def is_symlink(path: Path) -> bool:
+        if path == unsearchable:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return real_is_symlink(path)
+
+    monkeypatch.setattr(
+        Path, "is_symlink", create_autospec(real_is_symlink, side_effect=is_symlink)
+    )
+
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    hint = _skill_checks(report)[CLAUDE_SKILL_PATH].hint or ""
+    assert ".claude" in hint.partition("gymrat init")[0]
+
+
+def test_build_doctor_report_when_packaged_skill_unreadable_does_warn_for_each_installed_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _plant(tmp_path, CLAUDE_SKILL_PATH)
+    error = GymratError("the packaged skill is gone", hint="reinstall it")
+    monkeypatch.setattr(
+        "gymrat.doctor.read_bundled_skill", create_autospec(read_bundled_skill, side_effect=error)
+    )
+
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    checks = _skill_checks(report)
+    installed = checks[CLAUDE_SKILL_PATH]
+    assert (installed.status, installed.hint) == ("warn", error.hint)
+    assert str(error) in installed.detail
+    assert str(error) not in checks[_AGENTS_SKILL_PATH].detail
+
+
+@pytest.fixture(
+    params=[
+        pytest.param(CLAUDE_SKILL_PATH, id="copy"),
+        pytest.param(str(Path(CLAUDE_SKILL_PATH).parent), id="folder-of-the-copy"),
+    ]
+)
+def unreadable_skill_copy(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[None]:
+    """An installed copy no one may read, its own or its folder's mode bits restored at teardown."""
+    _plant(tmp_path, CLAUDE_SKILL_PATH)
+    locked = tmp_path / request.param
+    mode = stat.S_IMODE(locked.stat().st_mode)
+    locked.chmod(0o000)
+    yield
+    locked.chmod(mode)
 
 
 @needs_mode_bits
-@pytest.mark.usefixtures("unsearchable_skill_directory")
-def test_build_doctor_report_when_skill_path_unreadable_does_warn_naming_the_reason(
+@pytest.mark.usefixtures("unreadable_skill_copy")
+def test_build_doctor_report_when_skill_copy_unreadable_does_warn_naming_the_reason(
     tmp_path: Path,
 ):
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
-    check = _check(report, "Workflow", "skill file")
+    check = _skill_checks(report)[CLAUDE_SKILL_PATH]
     assert check.status == "warn"
     assert os.strerror(errno.EACCES) in check.detail
 

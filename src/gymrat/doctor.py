@@ -1,20 +1,19 @@
 """The ``doctor`` diagnostic: report model, section builders, assembly, and renderers.
 
-A :class:`DoctorReport` is a titled list of :class:`CheckSection`s over a shared
+A :class:`DoctorReport` is a list of titled :class:`CheckSection`s over a shared
 :class:`EnvironmentInfo`, with ok/warn/fail counts derived from every check. The
 environment, config and workflow section builders are pure functions of their
-inputs — the environment probe, the config inspection, and the resolved workflow
-config.
+inputs — the environment probe, the config inspection, the resolved workflow
+config, and the state of each installed copy of the skill file.
 
 :func:`build_doctor_report` is the single entry point that coordinates the git
-probe, config inspection, and section builders into an assembled report. The CLI
-command layer calls it with an explicit working directory rather than reading
-``Path.cwd()`` itself. Its bench section, built by :func:`build_bench_section`,
-validates bench configuration without executing the bench command: the adapter
-name resolves, a bench command is set, and the command's executable is on PATH
-or, when given as a path, present under the repository root. That section looks
-the executable up on ``PATH`` or on disk, so it is the one builder that is not
-pure.
+probe, config inspection, and section builders into an assembled report. It takes
+the working directory as ``cwd``; do not read ``Path.cwd()`` inside it. Its bench
+section, built by :func:`build_bench_section`, validates bench configuration
+without executing the bench command: the adapter name resolves, a bench command
+is set, and the command's executable is on PATH or, when given as a path, present
+on disk. That section looks the executable up on ``PATH`` or on disk, so it is
+the one builder that is not pure.
 
 The text renderer styles each check with a status glyph, indents continuation
 lines and hints under it, and closes with a caveat note and a status summary.
@@ -28,19 +27,16 @@ is two-space-indented and carries no ANSI whatever the color settings.
 from __future__ import annotations
 
 import importlib.metadata
-import os
 import platform
-import re
-import shlex
-import shutil
-import stat
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Literal
 
 from gymrat.adapters.registry import get_adapter
+from gymrat.bench_executable import probe_bench_executable
+from gymrat.bundled_skill import read_bundled_skill
 from gymrat.config import (
     CONFIG_FILENAME,
     BenchlessConfig,
@@ -58,9 +54,15 @@ from gymrat.report.style import (
     markup,
     render_lines,
 )
-from gymrat.scaffold import CLAUDE_SKILL_PATH, DEFAULT_RUNBOOK_PATH
+from gymrat.scaffold import (
+    CLAUDE_SKILL_PATH,
+    DEFAULT_RUNBOOK_PATH,
+    SKILL_RELATIVE_PATHS,
+    blocked_skill_paths,
+    skill_copy_matches,
+)
 from gymrat.session.paths import NotAGitRepositoryError, repo_root
-from gymrat.utils import balanced_counts_around, is_balanced, os_error_reason
+from gymrat.utils import balanced_counts_around, is_balanced, is_regular_file, os_error_reason
 
 # ---------------------------------------------------------------------------
 # report model and pure section builders
@@ -140,6 +142,32 @@ class GitEnvironment:
     inside_git_repo: bool
     repo_root_dir: str | None = None
     git_error: str | None = None
+
+
+type SkillCopyState = Literal["current", "differs", "missing"] | OSError | GymratError
+"""How an installed copy of the skill file compares with the packaged one.
+
+An ``OSError`` is why the copy could not be read, and a ``GymratError`` why the
+packaged skill, which an installed copy is compared with, could not be.
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class SkillFiles:
+    """What doctor read about the installed copies of the skill file.
+
+    Attributes:
+        copies: The state of each copy, keyed by its path relative to the
+            project root, in report order.
+        blocked_paths: The entries ``gymrat init`` refuses to write over, which
+            have to be removed before it can install a copy.
+        config_at_root: Whether the project root has a ``gymrat.toml``; without
+            one, ``gymrat init`` requires ``--bench``.
+    """
+
+    copies: dict[str, SkillCopyState]
+    blocked_paths: list[str]
+    config_at_root: bool
 
 
 def create_doctor_report(
@@ -229,37 +257,58 @@ def _skipped_section(title: str, check_name: str) -> CheckSection:
     )
 
 
-def _skill_file_check(*, present: bool | OSError) -> Check:
-    """WARN naming the error when the skill file could not be checked, else its presence check."""
-    if isinstance(present, OSError):
-        return Check(
-            name="skill file",
-            status="warn",
-            detail=f"Could not check the skill file: {os_error_reason(present)}",
-        )
-    return _presence_check(
-        Check(
-            name="skill file",
-            status="warn",
-            detail="No skill file — Claude Code agents won't have gymrat's workflow instructions",
-            hint="Run `gymrat init` to scaffold the project.",
-        ),
-        present=present,
-        ok_detail="Skill file is installed",
+def _skill_file_check(
+    path: str, state: SkillCopyState, *, install_hint: str, replace_hint: str
+) -> Check:
+    name = "skill file"
+    if isinstance(state, GymratError):
+        detail = f"Could not compare {path} with the packaged skill file: {state}"
+        return Check(name=name, status="warn", detail=detail, hint=state.hint)
+    if isinstance(state, OSError):
+        detail = f"Could not check the skill file {path}: {os_error_reason(state)}"
+        return Check(name=name, status="warn", detail=detail)
+    if state == "missing":
+        agents = "Claude Code" if path == CLAUDE_SKILL_PATH else "agents that read .agents/skills"
+        detail = f"No skill file at {path} — {agents} won't have gymrat's workflow instructions"
+        return Check(name=name, status="warn", detail=detail, hint=install_hint)
+    if state == "differs":
+        detail = f"{path} differs from the skill file shipped with the installed gymrat"
+        return Check(name=name, status="fail", detail=detail, hint=replace_hint)
+    return Check(name=name, status="ok", detail=f"Skill file is installed: {path}")
+
+
+def _skill_file_checks(skill_files: SkillFiles) -> list[Check]:
+    """One check per copy, each init command preceded by the entries to remove for it to run."""
+    run = "Run"
+    if skill_files.blocked_paths:
+        run = f"Remove {' and '.join(skill_files.blocked_paths)}, then run"
+    bench = "" if skill_files.config_at_root else ' --bench "<command>"'
+    refresh = f"{run} `gymrat init --no-runbook{bench}`"
+    none_installed = all(state == "missing" for state in skill_files.copies.values())
+    install_hint = (
+        f"{run} `gymrat init` to scaffold the project."
+        if none_installed
+        else f"{refresh} to install it."
     )
+    replace_hint = f"{refresh}. It replaces the file, edits included."
+    return [
+        _skill_file_check(path, state, install_hint=install_hint, replace_hint=replace_hint)
+        for path, state in skill_files.copies.items()
+    ]
 
 
 def build_workflow_section(
     config: BenchlessConfig | None,
     *,
-    skill_file_exists: bool | OSError,
+    skill_files: SkillFiles,
     config_path: str | None = None,
     init_reaches_config: bool = True,
 ) -> CheckSection:
-    """WARN for each missing workflow piece (skill file, checks, stop, runbook) with a fix hint.
+    """WARN for each missing workflow piece (skill files, checks, stop, runbook) with a fix hint.
 
-    The section also checks the sample count: it FAILS on an odd count, which
-    no run of two or more variants can balance.
+    The section FAILS on a copy of the skill file that differs from the
+    packaged one, and on an odd sample count, which no run of two or more
+    variants can balance.
 
     Without a settled config the individual checks are meaningless, so the
     section collapses to a single skip placeholder.
@@ -267,10 +316,8 @@ def build_workflow_section(
     Args:
         config: The settled benchless configuration to check against, or
             ``None`` when config inspection found problems.
-        skill_file_exists: Whether the project's skill file is installed, or
-            the error that kept its path from being checked; the skill file
-            check then warns naming that error instead of reporting the file
-            missing.
+        skill_files: The installed copies of the skill file, each reported in a
+            check of its own.
         config_path: The config file doctor read, or ``None`` when none was
             found. It picks the runbook fix: ``gymrat init`` leaves an existing
             config file as it is, so the stub comes from ``gymrat init`` and the
@@ -299,7 +346,7 @@ def build_workflow_section(
             f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to it.'
         )
     checks = [
-        _skill_file_check(present=skill_file_exists),
+        *_skill_file_checks(skill_files),
         _presence_check(
             Check(
                 name="checks",
@@ -390,20 +437,20 @@ _STATUS_STYLES: dict[CheckStatus, str] = {"ok": "green", "warn": "yellow", "fail
 _DETAIL_INDENT = "    "
 
 _NOTE_WORKFLOW_RAN = (
-    "Note: prepare scripts were not run; only the Claude skill file location "
-    "was checked (presence ≠ loaded)."
+    "Note: prepare scripts were not run; only the location and content of the "
+    "skill files were checked (presence ≠ loaded)."
 )
 _NOTE_WORKFLOW_SKIPPED = (
-    "Note: prepare scripts were not run; workflow checks (including the Claude "
-    "skill file check) were skipped because config errors block them."
+    "Note: prepare scripts were not run; workflow checks (including the "
+    "skill file checks) were skipped because config errors block them."
 )
 
 
 def _workflow_was_skipped(report: DoctorReport) -> bool:
     """Whether config problems made the workflow section collapse to the skip placeholder.
 
-    When that happened the skill file was never looked at, so the caveat note
-    drops the skill-file claim.
+    When that happened the report says nothing about the skill files, so the
+    caveat note drops the claim that they were checked.
 
     Args:
         report: The doctor report whose workflow section is checked.
@@ -498,25 +545,6 @@ def render_doctor_json(report: DoctorReport) -> str:
 
 
 _BENCH_TITLE = "Bench"
-_SHELL_OPERATOR_RE = re.compile(r"[;&|(){}<>\n]")
-_ASSIGNMENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-
-# Builtins that can start a bench: the shell runs them itself, so whether a file of
-# the same name exists says nothing about the bench.
-_POSIX_BUILTIN_RE = re.compile(
-    r"[.:\[]|alias|bg|break|builtin|cd|command|continue|echo|eval|exec|exit|export|false|fc|fg"
-    r"|hash|jobs|kill|printf|pwd|read|readonly|return|set|shift|source|test|times|trap|true|type"
-    r"|ulimit|umask|unset|wait"
-)
-_CMD_BUILTIN_RE = re.compile(
-    r"assoc|break|call|cd|chdir|cls|color|copy|date|del|dir|echo|erase|exit|for|goto|if|md|mkdir"
-    r"|mklink|move|path|pause|prompt|rd|rem|ren|rename|rmdir|set|shift|start|time|title|type|ver"
-    r"|verify|vol",
-    re.IGNORECASE,
-)
-
-# The extensions cmd.exe tries when PATHEXT is unset.
-_DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD"
 
 
 def detect_git_environment(cwd: str) -> GitEnvironment:
@@ -533,86 +561,6 @@ def detect_git_environment(cwd: str) -> GitEnvironment:
         return GitEnvironment(git_available=True, inside_git_repo=False)
     except GymratError as error:
         return GitEnvironment(git_available=True, inside_git_repo=True, git_error=str(error))
-
-
-def _only_shell_resolves(word: str) -> bool:
-    """Whether ``word`` is a builtin of the platform's shell, or holds text the shell expands."""
-    if word.startswith("~") or "$" in word or "`" in word:
-        return True
-    if sys.platform == "win32":
-        return "%" in word or _CMD_BUILTIN_RE.fullmatch(word) is not None
-    return _POSIX_BUILTIN_RE.fullmatch(word) is not None
-
-
-def _first_command_word(bench: str) -> str | None:
-    """Extract the first real executable from a shell command string.
-
-    Skips the leading env-var assignments (``VAR=val``). The executable check
-    is meaningless for compound shell expressions (operators or several lines)
-    and for a word only the shell can resolve (``~``, a variable, a command
-    substitution, a builtin), so those yield no word. On win32 a backslash is a
-    path separator, not an escape, so the bench is split without POSIX escaping.
-
-    Args:
-        bench: The shell command string to extract the first token from.
-
-    Returns:
-        The first token that is not an assignment, or ``None`` when no
-        executable can be checked statically.
-    """
-    if _SHELL_OPERATOR_RE.search(bench):
-        return None
-
-    posix = sys.platform != "win32"
-    try:
-        tokens = shlex.split(bench, posix=posix)
-    except ValueError:
-        return None
-
-    word = next((token for token in tokens if not _ASSIGNMENT_RE.match(token)), None)
-    if word is None or _only_shell_resolves(word):
-        return None
-    # Non-POSIX splitting keeps a token's quotes; the executable is what they enclose.
-    return word if posix else word.strip('"')
-
-
-def _files_run_for(executable: str, base_dir: str) -> list[Path]:
-    """The files the shell tries, in order, for an ``executable`` given as a path."""
-    target = Path(base_dir, executable)
-    if sys.platform != "win32":
-        return [target]
-
-    extensions = (os.environ.get("PATHEXT") or _DEFAULT_PATHEXT).split(os.pathsep)
-    with_extension = [Path(f"{target}{extension}") for extension in extensions if extension]
-    # cmd.exe never runs a file that has no extension.
-    has_extension = PureWindowsPath(executable).suffix != ""
-    return [target, *with_extension] if has_extension else with_extension
-
-
-def _executable_check(executable: str, base_dir: str) -> Check:
-    """A bare name is looked up on PATH; a path is resolved against ``base_dir``."""
-    if not any(sep and sep in executable for sep in (os.sep, os.altsep)):
-        found = shutil.which(executable) is not None
-        return Check(
-            name="executable",
-            status="ok" if found else "warn",
-            detail=f"{executable} {'is available' if found else 'was not found'} on PATH",
-        )
-
-    for candidate in _files_run_for(executable, base_dir):
-        is_file = _is_regular_file(candidate)
-        if isinstance(is_file, OSError):
-            return Check(
-                name="executable",
-                status="warn",
-                detail=f"Could not check {executable}: {os_error_reason(is_file)}",
-            )
-        if not is_file:
-            continue
-        if os.access(candidate, os.X_OK):
-            return Check(name="executable", status="ok", detail=f"{executable} is executable")
-        return Check(name="executable", status="warn", detail=f"{executable} is not executable")
-    return Check(name="executable", status="warn", detail=f"{executable} was not found")
 
 
 def build_bench_section(*, bench: str | None, adapter: str | None, base_dir: str) -> CheckSection:
@@ -656,9 +604,10 @@ def build_bench_section(*, bench: str | None, adapter: str | None, base_dir: str
 
     checks.append(Check(name="bench", status="ok", detail=f"bench: {bench}"))
 
-    executable = _first_command_word(bench)
-    if executable is not None:
-        checks.append(_executable_check(executable, base_dir))
+    probe = probe_bench_executable(bench, base_dir)
+    if probe is not None:
+        status: CheckStatus = "ok" if probe.can_run else "warn"
+        checks.append(Check(name="executable", status=status, detail=probe.detail))
 
     return CheckSection(title=_BENCH_TITLE, checks=checks)
 
@@ -671,17 +620,6 @@ def _environment_info() -> EnvironmentInfo:
     )
 
 
-def _is_regular_file(path: Path) -> bool | OSError:
-    """Whether ``path`` is a regular file, or the error that kept it from being checked."""
-    try:
-        return stat.S_ISREG(path.stat().st_mode)
-    except (FileNotFoundError, NotADirectoryError, ValueError):
-        # A ValueError is a path no file can have, such as one holding a NUL.
-        return False
-    except OSError as error:
-        return error
-
-
 def _init_reaches_config(config_path: str, base_dir: str) -> bool:
     """Whether ``config_path`` is ``base_dir``'s ``gymrat.toml``, named from ``base_dir`` itself."""
     config = Path(config_path)
@@ -692,6 +630,36 @@ def _init_reaches_config(config_path: str, base_dir: str) -> bool:
     except OSError:
         # A missing file or a symlink loop is no config init could reach.
         return False
+
+
+def _skill_copy_state(copy: Path, packaged: str | GymratError) -> SkillCopyState:
+    """Compare ``copy`` with ``packaged``, the packaged text or the error that kept it unread."""
+    installed = is_regular_file(copy)
+    if isinstance(installed, OSError):
+        return installed
+    if not installed:
+        return "missing"
+    if isinstance(packaged, GymratError):
+        return packaged
+    try:
+        return "current" if skill_copy_matches(copy, packaged) else "differs"
+    except OSError as error:
+        return error
+
+
+def _read_skill_files(base_dir: Path) -> SkillFiles:
+    """Read every copy of the skill file under ``base_dir``, recording failures, never raising."""
+    try:
+        packaged: str | GymratError = read_bundled_skill()
+    except GymratError as error:
+        packaged = error
+    return SkillFiles(
+        copies={
+            path: _skill_copy_state(base_dir / path, packaged) for path in SKILL_RELATIVE_PATHS
+        },
+        blocked_paths=blocked_skill_paths(base_dir),
+        config_at_root=is_regular_file(base_dir / CONFIG_FILENAME) is True,
+    )
 
 
 def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
@@ -715,7 +683,7 @@ def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
     settled = inspection.config
     workflow_section = build_workflow_section(
         settled,
-        skill_file_exists=_is_regular_file(Path(base_dir) / CLAUDE_SKILL_PATH),
+        skill_files=_read_skill_files(Path(base_dir)),
         config_path=inspection.config_path,
         # init writes its stub into base_dir, beside the implicit gymrat.toml only.
         init_reaches_config=inspection.config_path is None
