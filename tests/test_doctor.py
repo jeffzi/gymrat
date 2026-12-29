@@ -44,7 +44,7 @@ from gymrat.doctor import (
     detect_git_environment,
     render_doctor_report,
 )
-from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
+from gymrat.scaffold import CLAUDE_SKILL_PATH, DEFAULT_RUNBOOK_PATH
 from gymrat.session.paths import repository_lookup_error
 from tests._ansi import strip_ansi
 from tests._config import benchless_config as _config
@@ -561,7 +561,7 @@ def test_build_doctor_report_when_skill_path_checked_does_report_installed_only_
     make_entry: Callable[[Path], None],
     status: str,
 ):
-    make_entry(tmp_path / SKILL_RELATIVE_PATH)
+    make_entry(tmp_path / CLAUDE_SKILL_PATH)
 
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
@@ -571,7 +571,7 @@ def test_build_doctor_report_when_skill_path_checked_does_report_installed_only_
 @pytest.fixture
 def unsearchable_skill_directory(tmp_path: Path) -> Iterator[Path]:
     """The skill file's directory with its search bit stripped, restored at teardown."""
-    directory = (tmp_path / SKILL_RELATIVE_PATH).parent
+    directory = (tmp_path / CLAUDE_SKILL_PATH).parent
     directory.mkdir(parents=True)
     directory.chmod(0o000)
     yield directory

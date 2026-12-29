@@ -1,12 +1,13 @@
-"""The ``init`` command: scaffold a gymrat.toml, skill file, and runbook.
+"""The ``init`` command: scaffold a gymrat.toml, runbook, and both copies of the skill file.
 
 Resolves the base directory to the repository root when inside one (so a run from
 a subdirectory still scaffolds at the root) and the process cwd otherwise; git is
-not required. Re-running over an existing ``gymrat.toml`` leaves that file alone
-and fills in whatever else is missing, so ``--bench`` is only required when
-there is no config yet. ``--no-runbook`` and ``--no-skill`` suppress those
-artifacts. The artifact summary is written to stdout. While a supervised run is
-live, the command is refused: scaffolding is not part of the loop.
+not required. Re-running over an existing ``gymrat.toml`` or runbook leaves that
+file alone, fills in whatever else is missing, and replaces a copy of the skill
+file that differs from the packaged one, so ``--bench`` is only required when
+there is no config yet. The artifact summary, with one line per copy of the skill
+file, is written to stdout. While a supervised run is live, the command is
+refused: scaffolding is not part of the loop.
 """
 
 from __future__ import annotations
@@ -40,21 +41,31 @@ _NoRunbookOption = Annotated[bool, typer.Option("--no-runbook", help="skip the r
 _NoSkillOption = Annotated[bool, typer.Option("--no-skill", help="skip the skill file")]
 
 
+_STATUS_VERBS = {
+    "created": "created at",
+    "updated": "updated at",
+    "exists": "already exists at",
+}
+
+
 def _format_artifact(label: str, artifact: ScaffoldArtifact, base_dir: str) -> str:
     if artifact.status == "declined":
         return f"  {label} declined"
     # Navigable from the user's cwd, not from the project root.
     display = (Path(base_dir) / artifact.path).absolute().relative_to(Path.cwd(), walk_up=True)
-    verb = "created at" if artifact.status == "created" else "already exists at"
-    return f"  {label} {verb} {display}"
+    return f"  {label} {_STATUS_VERBS[artifact.status]} {display}"
 
 
 def _format_summary(result: ScaffoldResult, base_dir: str, *, color: bool | None = None) -> str:
+    # A declined line names no path, so declined copies collapse into one line.
+    skill_lines = dict.fromkeys(
+        _format_artifact("Skill:", copy, base_dir) for copy in result.skills
+    )
     doc = "\n".join(
         [
             escape(_format_artifact("Config:", result.config, base_dir)),
             escape(_format_artifact("Runbook:", result.runbook, base_dir)),
-            escape(_format_artifact("Skill:", result.skill, base_dir)),
+            *(escape(line) for line in skill_lines),
             format_hint("Run `gymrat doctor` to verify the setup."),
         ]
     )

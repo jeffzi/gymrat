@@ -58,7 +58,7 @@ from gymrat.report.style import (
     markup,
     render_lines,
 )
-from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
+from gymrat.scaffold import CLAUDE_SKILL_PATH, DEFAULT_RUNBOOK_PATH
 from gymrat.session.paths import NotAGitRepositoryError, repo_root
 from gymrat.utils import balanced_counts_around, is_balanced, os_error_reason
 
@@ -715,7 +715,7 @@ def build_doctor_report(flags: CliFlags, cwd: str) -> DoctorReport:
     settled = inspection.config
     workflow_section = build_workflow_section(
         settled,
-        skill_file_exists=_is_regular_file(Path(base_dir) / SKILL_RELATIVE_PATH),
+        skill_file_exists=_is_regular_file(Path(base_dir) / CLAUDE_SKILL_PATH),
         config_path=inspection.config_path,
         # init writes its stub into base_dir, beside the implicit gymrat.toml only.
         init_reaches_config=inspection.config_path is None

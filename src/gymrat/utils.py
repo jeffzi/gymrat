@@ -846,10 +846,28 @@ def fan_out[E](
     return dispatch
 
 
-def write_text_atomic(path: Path, text: str) -> None:
-    """Replace *path* with *text*, encoded as UTF-8, in one atomic step.
+# Requested for a file that did not exist; the umask filters it, as for a plain write.
+_NEW_FILE_MODE = 0o666
 
-    The text goes to a temporary sibling that is flushed and fsynced before it
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Replace *path* with *text*, encoded as UTF-8, as :func:`write_bytes_atomic` does.
+
+    Args:
+        path: The file to write. Its directory must already exist.
+        text: The content to write.
+
+    Raises:
+        OSError: When the temporary file cannot be created, written, synced,
+            or renamed over *path*.
+    """
+    write_bytes_atomic(path, text.encode("utf-8"))
+
+
+def write_bytes_atomic(path: Path, data: bytes) -> None:
+    """Replace *path* with *data* in one atomic step.
+
+    The data goes to a temporary sibling that is flushed and fsynced before it
     is renamed over *path*, so a reader sees either the previous content or the
     full new content. On failure *path* is left untouched and the temporary
     file is removed.
@@ -861,7 +879,7 @@ def write_text_atomic(path: Path, text: str) -> None:
 
     Args:
         path: The file to write. Its directory must already exist.
-        text: The content to write.
+        data: The content to write.
 
     Raises:
         OSError: When the temporary file cannot be created, written, synced,
@@ -871,7 +889,9 @@ def write_text_atomic(path: Path, text: str) -> None:
         target_mode = stat.S_IMODE(path.stat().st_mode)
     except FileNotFoundError:
         target_mode = None
-    tmp_path = _synced_temp_sibling(path, text, 0o666 if target_mode is None else target_mode)
+    tmp_path = _synced_temp_sibling(
+        path, data, _NEW_FILE_MODE if target_mode is None else target_mode
+    )
     try:
         if target_mode is not None:
             # Restores the bits the umask removed from the requested mode.
@@ -925,7 +945,8 @@ def create_text_atomic(path: Path, text: str) -> None:
         OSError: When the temporary file cannot be created, written, synced,
             or linked to *path*, or when the direct write fails.
     """
-    tmp_path = _synced_temp_sibling(path, text, 0o666)
+    data = text.encode("utf-8")
+    tmp_path = _synced_temp_sibling(path, data, _NEW_FILE_MODE)
     try:
         os.link(tmp_path, path)
     except OSError as error:
@@ -938,16 +959,16 @@ def create_text_atomic(path: Path, text: str) -> None:
         # file is a lesser harm than reporting a write that happened as failed.
         with contextlib.suppress(OSError):
             tmp_path.unlink()
-    _create_synced(path, text, 0o666)
+    _create_synced(path, data, _NEW_FILE_MODE)
 
 
-def _synced_temp_sibling(path: Path, text: str, mode: int) -> Path:
+def _synced_temp_sibling(path: Path, data: bytes, mode: int) -> Path:
     tmp_path = path.with_name(f"{path.name}.{secrets.token_hex(8)}.tmp")
-    _create_synced(tmp_path, text, mode)
+    _create_synced(tmp_path, data, mode)
     return tmp_path
 
 
-def _create_synced(path: Path, text: str, mode: int) -> None:
+def _create_synced(path: Path, data: bytes, mode: int) -> None:
     # Opened directly rather than through tempfile, which forces 0o600: here the
     # kernel applies the umask to the requested mode, and reading the umask any
     # other way means changing it for the whole process. Requesting the target's
@@ -963,7 +984,7 @@ def _create_synced(path: Path, text: str, mode: int) -> None:
     try:
         with open(path, "xb", opener=lambda name, flags: os.open(name, flags, mode)) as file:
             created = True
-            file.write(text.encode("utf-8"))
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
     except BaseException:
