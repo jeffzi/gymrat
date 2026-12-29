@@ -540,10 +540,8 @@ def test_scaffold_when_directory_cannot_be_created_does_raise_with_the_os_reason
     with pytest.raises(GymratError) as exc_info:
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
 
-    assert (_AGENTS_SKILL in str(exc_info.value), exc_info.value.hint) == (
-        True,
-        "Read-only file system",
-    )
+    assert str(tmp_path / _AGENTS_SKILL) in str(exc_info.value)
+    assert exc_info.value.hint == "Read-only file system"
 
 
 def test_scaffold_when_base_directory_missing_does_raise_without_creating_it(tmp_path: Path):
