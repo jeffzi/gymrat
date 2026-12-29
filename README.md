@@ -83,6 +83,30 @@ uv tool install git+https://github.com/jeffzi/gymrat
 From the first PyPI release, `uv tool install gymrat`, `pipx install gymrat`, or
 `pip install gymrat` work too. Requires Python 3.12+ and git on your `PATH`.
 
+`gymrat init` sets up a project. Among other files, it installs a skill file that teaches AI agents
+the gymrat workflow, in two folders:
+
+- `.claude/skills/gymrat/` for Claude Code
+- `.agents/skills/gymrat/` for the agents that read that folder
+
+### Upgrading
+
+After you upgrade gymrat, refresh the skill files in each project:
+
+```console
+gymrat init --no-runbook
+```
+
+If the project root has no `gymrat.toml`, add `--bench "<command>"`. Then commit the changed files,
+because `gymrat supervise` refuses to launch on uncommitted changes.
+
+While an installed skill file differs from the one gymrat ships, `gymrat doctor` exits 1 and
+`gymrat supervise` refuses to launch.
+
+The refresh discards any edits you made to the skill files. `gymrat init --no-skill` leaves the files
+alone, but `gymrat doctor` and `gymrat supervise` keep refusing an edited one. Put project-specific
+instructions in the runbook instead.
+
 ## Feeding it metrics
 
 gymrat parses your bench command's stdout through an adapter:
@@ -134,7 +158,7 @@ than parse output it cut short. Keep logging out of the code you measure.
 
 | Command                                              | What it does                                                                               |
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `gymrat init`                                        | Scaffold a `gymrat.toml`, an agent skill file, and a runbook                               |
+| `gymrat init`                                        | Scaffold a `gymrat.toml` and a runbook, and install or refresh the agent skill files       |
 | `gymrat compare <baseline> <cand>… [--env <name>]`   | Judge one or more candidates against a baseline, all under one [env](#envs) if you name it |
 | `gymrat compare [target] --env <name> --env <name>…` | Judge the same target under two or more [envs](#envs)                                      |
 | `gymrat measure [target]`                            | Measure a single revision or directory on its own                                          |

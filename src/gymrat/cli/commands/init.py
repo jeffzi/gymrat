@@ -38,7 +38,7 @@ from gymrat.scaffold import (
 )
 
 _NoRunbookOption = Annotated[bool, typer.Option("--no-runbook", help="skip the runbook")]
-_NoSkillOption = Annotated[bool, typer.Option("--no-skill", help="skip the skill file")]
+_NoSkillOption = Annotated[bool, typer.Option("--no-skill", help="skip the skill files")]
 
 
 _STATUS_VERBS = {
@@ -80,7 +80,7 @@ def init_command(
     color: ColorOption = None,
     debug: DebugOption = False,
 ) -> None:
-    """Scaffold a gymrat.toml, skill file, and runbook."""
+    """Scaffold a gymrat.toml and runbook, and install or refresh the skill files."""
     apply_command_flags(debug=debug, color=color)
 
     resolved_color = resolve_stream_color(None, sys.stdout)

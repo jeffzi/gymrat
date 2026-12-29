@@ -16,9 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   when the adapter reports them, as `repset` does.
 - List each hook that ran, with its exit code and whether it timed out, in the
   `iterate --format json` document.
+- Install the skill file in `.agents/skills` too with `gymrat init`, for the agents that read that
+  folder instead of `.claude/skills`.
 
 ### Changed
 
+- **Breaking:** Replace an installed skill file that differs from the shipped one when `gymrat init`
+  runs; pass `--no-skill` to keep yours, and move your own instructions to the runbook.
+- **Breaking:** Exit `gymrat doctor` with 1, and refuse to launch `gymrat supervise`, while an
+  installed skill file differs from the shipped one; after an upgrade, run
+  `gymrat init --no-runbook` in each project, with `--bench "<command>"` if it has no `gymrat.toml`,
+  and commit the result.
 - **Breaking:** Make `baseline` and each entry of `candidates` in the `compare --format json` document
   an object with `label`, `env` and `versions`; read `label` where you read the string.
 - **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
