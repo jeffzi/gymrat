@@ -389,11 +389,11 @@ async def _terminate_and_reap(
     the stdio pipes then releases the reader tasks still waiting on EOF, so the
     run can be snapshotted without awaiting a natural end of stream.
 
-    A group that refused a signal because its members were all still exiting is
-    signaled once more after the reap, which stays silent when the group is gone
-    and warns only when the refusal is genuine. When the reap does not land
-    within ``reap_timeout``, the group is signaled again anyway, so a refusal
-    that outlasts the wait still warns.
+    A group that refused either signal with ``EPERM``, as one whose members are
+    all still exiting does, is killed again after the reap, which stays silent
+    when the group is gone and warns only when the refusal is genuine. When the
+    reap does not land within ``reap_timeout``, the group is killed again anyway,
+    so a refusal that never ends still warns.
 
     Args:
         proc: The child whose process tree to stop and reap.
