@@ -7,10 +7,12 @@ that only it can reach. Teardown is therefore two steps:
 grace to act on that (:data:`TERMINATE_GRACE_S`, less in a nested run), and
 :func:`kill_process_group` takes down whatever is still standing. Neither
 raises into the caller: a tree that is already gone is silent, and any other
-failure surfaces as a
-:class:`RuntimeWarning` — unless the caller opts into ``defer_refusal``, in
-which case a POSIX ``EPERM`` refusal is returned silently instead, and the
-caller must signal again after reaping the leader.
+failure surfaces as a :class:`RuntimeWarning`. macOS also refuses a signal with
+``EPERM`` for a moment while a group finishes on its own, so a refusal there is
+signalled again for up to :data:`KILL_SETTLE_S` and warns only when it outlasts
+that. A caller that opts into ``defer_refusal`` gets a POSIX ``EPERM`` refusal
+returned at once and silently instead, and must signal again after reaping the
+leader.
 
 POSIX children are spawned into their own session, so signaling the group
 reaches every descendant. Windows has neither sessions nor a graceful group
@@ -61,9 +63,10 @@ a wait in no real time.
 """
 
 sleep: Callable[[float], None] = time.sleep
-"""The blocking pause between polls of the group waits and the POSIX kill's settle loop.
+"""The blocking pause between polls of the group waits and between repeated POSIX group signals.
 
-The group waits are the signal path's group wait and the win32 job wait.
+The group waits are the signal path's group wait and the win32 job wait. A group
+signal is repeated while a kill settles and while macOS refuses it.
 """
 
 async_sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
@@ -73,13 +76,20 @@ _TASKKILL_GONE = 128
 """``taskkill`` exit status meaning the process was already gone."""
 
 EXIT_POLL_S = 0.01
-"""Seconds between liveness polls while a grace is waited out or a kill settles."""
+"""Seconds between liveness polls of a wait, and between repeated signals to a POSIX group."""
 
 KILL_SETTLE_S = 0.1
-"""Seconds a POSIX group kill keeps re-killing members that survived its first ``SIGKILL``.
+"""Seconds a POSIX group is signalled again before its state is taken as final.
 
-macOS can leave a child that a member forked at the instant of the kill alive
-in the group, and every caller drops the group once the kill returns.
+It bounds two repeats, each counted on its own:
+
+- A kill re-kills members that survived it, counted from the first ``SIGKILL``
+  delivered. macOS can leave a child that a member forked at the instant of the
+  kill alive in the group, and every caller drops the group once the kill
+  returns.
+- Any signal macOS refuses with ``EPERM`` is sent again, counted from the first
+  refusal. A group whose last member is being reaped, or whose newest member was
+  only just forked, refuses for a few milliseconds.
 """
 
 _DARWIN_PROC_PGRP_MIB = (1, 14, 2)
@@ -412,11 +422,16 @@ def terminate_process_group(pid: int, *, defer_refusal: bool = False) -> bool:
     started in a session of its own. Windows has no graceful equivalent: the
     child's job is terminated outright, which already takes the whole tree.
 
+    A group already gone is silent. An ``EPERM`` refusal on macOS is handled as
+    :func:`kill_process_group` handles it, with ``SIGTERM`` sent again; any other
+    failure warns at once.
+
     Args:
         pid: The process ID leading the tree to stop.
-        defer_refusal: Return instead of warning when the POSIX group refuses
-            the signal with ``EPERM``. The caller must then reap the leader and
-            signal again without this flag so a genuine failure still warns.
+        defer_refusal: Return at once instead of signalling again or warning
+            when the POSIX group refuses the signal with ``EPERM``. The caller
+            must then reap the leader and signal again without this flag so a
+            genuine failure still warns.
 
     Returns:
         ``True`` when ``defer_refusal`` held back an ``EPERM`` refusal,
@@ -433,25 +448,29 @@ def kill_process_group(pid: int, *, defer_refusal: bool = False) -> bool:
     terminates the child's job, or delegates to ``taskkill /T /F`` when the
     child never made it into one.
 
-    A POSIX kill then settles the group: while a member still runs it polls
-    every :data:`EXIT_POLL_S` and kills the group again, for at most
+    A delivered POSIX kill then settles the group: while a member still runs it
+    polls every :data:`EXIT_POLL_S` and kills the group again, for at most
     :data:`KILL_SETTLE_S`. A child a member forked at the instant of the first
     kill can survive it on macOS, and nothing else would stop it once this
-    returns. The settle ends as soon as no member runs, at the bound, or at a
-    refusal, which is handled like a refusal of the first kill.
+    returns. A refusal during the settle is handled like a refusal of the first kill.
 
     macOS refuses the signal with ``EPERM`` while every member of the group is
     still exiting or is a zombie not yet reaped. That refusal is silent: the
     group's members are listed, and a group holding nothing but zombies and
     exiting processes has nothing left to stop, whether the zombie is the
-    leader or an orphaned descendant waiting for init to reap it. Only a
-    refusal while some member is still running warns.
+    leader or an orphaned descendant waiting for init to reap it. A refusal from
+    a group that cannot be shown to be in that state may still pass, so the kill
+    is sent again every :data:`EXIT_POLL_S` until it is delivered or the group
+    is gone or settled. It warns once the refusal has lasted
+    :data:`KILL_SETTLE_S`. Linux refuses only for a live member, so a refusal
+    there warns at once.
 
     Args:
         pid: The process ID leading the tree to kill.
-        defer_refusal: Return instead of warning when the POSIX group refuses
-            the signal with ``EPERM``. The caller must then reap the leader and
-            call again without this flag so a genuine failure still warns.
+        defer_refusal: Return at once instead of signalling again or warning
+            when the POSIX group refuses the signal with ``EPERM``. The caller
+            must then reap the leader and call again without this flag so a
+            genuine failure still warns.
 
     Returns:
         ``True`` when ``defer_refusal`` held back an ``EPERM`` refusal,
@@ -624,68 +643,93 @@ def _has_exited(pid: int) -> bool:
 
 
 def _signal_group(pid: int, signal_number: int, *, defer_refusal: bool, settle_s: float) -> bool:
-    """Signal the POSIX process group led by ``pid``, warning only when a live member refuses.
+    """Signal the POSIX process group led by ``pid``, warning only when a failure is final.
 
     macOS skips zombies and exiting processes when it signals a group, and
     answers ``EPERM`` when that leaves nothing to signal. Such a group has no
     member left to stop, so its refusal is silent whoever the zombie is — the
     leader not yet reaped, or an orphaned descendant waiting for init to reap it.
 
+    A macOS refusal that cannot be put down to that state is signalled again
+    every :data:`EXIT_POLL_S`, rather than only looked at again: a member forked
+    too recently to be signalled would otherwise outlive the call. A delivered
+    signal ends the refusal, so a later one gets the whole bound again.
+
     Args:
         pid: The process ID leading the group.
         signal_number: The signal to send.
-        defer_refusal: Return instead of warning on an ``EPERM`` refusal.
-        settle_s: Seconds to keep signalling again, every :data:`EXIT_POLL_S`,
-            while a member still runs; ``0`` signals once.
+        defer_refusal: Return at once on an ``EPERM`` refusal instead of
+            signalling again or warning.
+        settle_s: Seconds from the first delivered signal to keep signalling
+            again, every :data:`EXIT_POLL_S`, while a member still runs; ``0``
+            stops at the first delivered signal.
 
     Returns:
         ``True`` when ``defer_refusal`` held back an ``EPERM`` refusal,
         ``False`` otherwise.
     """
-    deadline = monotonic() + settle_s
+    settle_deadline: float | None = None
+    refusal_deadline: float | None = None
     while True:
         try:
             os.killpg(pid, signal_number)
         except OSError as error:
-            return _handle_refusal(pid, error, defer_refusal=defer_refusal)
-        if monotonic() >= deadline or not _group_running(pid):
-            return False
+            if defer_refusal and error.errno == errno.EPERM:
+                return True
+            now = monotonic()
+            if refusal_deadline is None:
+                refusal_deadline = now + KILL_SETTLE_S
+            if not _handle_refusal(pid, error, may_retry=now < refusal_deadline):
+                return False
+        else:
+            refusal_deadline = None
+            now = monotonic()
+            if settle_deadline is None:
+                settle_deadline = now + settle_s
+            if now >= settle_deadline or not _group_running(pid):
+                return False
         sleep(EXIT_POLL_S)
 
 
-def _handle_refusal(pid: int, error: OSError, *, defer_refusal: bool) -> bool:
-    """Stay silent on a gone or settled group, defer or warn on any other ``killpg`` failure.
+def _handle_refusal(pid: int, error: OSError, *, may_retry: bool) -> bool:
+    """Decide whether a failed ``killpg`` is worth another signal, warning when it is final.
+
+    A group that is gone or settled is silent. An ``EPERM`` refusal from any
+    other macOS group can still pass; every other failure is final.
 
     Args:
         pid: The process ID leading the group that refused.
         error: The failure ``killpg`` raised.
-        defer_refusal: Return instead of warning on an ``EPERM`` refusal.
+        may_retry: Whether the refusal still has time to pass; without it, an
+            unsettled group's refusal is final too.
 
     Returns:
-        ``True`` when ``defer_refusal`` held back an ``EPERM`` refusal,
-        ``False`` otherwise.
+        ``True`` when the group should be signalled again, ``False`` when the
+        failure has been dealt with.
     """
     if isinstance(error, ProcessLookupError):
         return False
-    if error.errno == errno.EPERM:
-        if defer_refusal:
-            return True
-        # Only macOS refuses a group holding nothing but zombies. Linux delivers
-        # a group signal to zombies, so a refusal there always comes from a live
-        # member and its member listing has nothing to rule out.
-        if sys.platform == "darwin" and _darwin_group_settled(pid):
+    # Only macOS refuses a group holding nothing but zombies. Linux delivers a
+    # group signal to zombies, so a refusal there always comes from a live
+    # member: its member listing has nothing to rule out, and waiting nothing to
+    # wait for.
+    if error.errno == errno.EPERM and sys.platform == "darwin":
+        if _darwin_group_settled(pid):
             return False
+        if may_retry:
+            return True
     _warn(f"killpg failed for pid {pid}: {error}")
     return False
 
 
 def _darwin_group_settled(group_id: int) -> bool:
-    """Whether macOS lists the group ``group_id`` as holding only zombies, or as gone.
+    """Whether macOS lists ``group_id`` as holding only zombies and exiting members, or as gone.
 
-    An empty listing means every member vanished since the refusal — a zombie
-    reaped in the meantime — or that the refusal did not come from the kernel
-    at all. A probe tells them apart: the kernel answers ``ESRCH`` for a group
-    that is really gone.
+    An empty listing means every member vanished since the refusal, or that the
+    last one is being reaped: it has left the listing while the kernel still
+    knows the group. A probe tells them apart: the kernel answers ``ESRCH`` for a
+    group that is really gone. The other state passes within milliseconds, so the
+    caller asks again after its next signal while its refusal bound lasts.
 
     Kept apart from its caller's platform check so type checkers running for
     another platform still analyze this body instead of treating it as unreachable.

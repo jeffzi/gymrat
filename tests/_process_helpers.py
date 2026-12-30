@@ -9,6 +9,8 @@ import importlib.util
 import os
 import pathlib
 import re
+import signal
+import struct
 import subprocess
 import sys
 import time
@@ -684,6 +686,180 @@ class InterruptedTerminal(StringIO):
         handler()
         self.at_exit = self.getvalue()
         raise ProcessExit
+
+
+# ---------------------------------------------------------------------------
+# POSIX process groups, faked at the kernel boundary
+# ---------------------------------------------------------------------------
+
+# The C signature of ``sysctl``, so a stand-in receives real pointers to write through.
+_SysctlFunction = ctypes.CFUNCTYPE(
+    ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.c_uint,
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_size_t),
+    ctypes.c_void_p,
+    ctypes.c_size_t,
+)
+
+# The macOS ``kinfo_proc`` layout, spelled out from <sys/sysctl.h> and
+# <sys/proc.h> rather than read from the module under test, so a wrong value
+# there cannot also shape the records these tests feed it.
+_DARWIN_KINFO_PROC_SIZE = 648
+_DARWIN_FLAG_AND_STATE = struct.Struct("=iB")  # p_flag, then p_stat right after it
+_DARWIN_FLAG_AND_STATE_OFFSET = 32
+_DARWIN_P_WEXIT = 0x2000
+_DARWIN_SZOMB = 5
+_DARWIN_RUNNING = 2
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ProbedLeader:
+    """Stand-in ``os`` whose probes find every process present, and exited when ``exited`` is set.
+
+    ``kill`` and ``killpg`` with signal 0 succeed, as they do on Linux for a
+    zombie as much as for a running process; ``waitid`` reports an exit, and
+    ``getpgid`` fails the lookup, only when ``exited`` is set. Every other
+    attribute forwards to the real ``os`` module.
+    """
+
+    exited: bool
+
+    P_PID: int = getattr(os, "P_PID", 0)
+    WEXITED: int = getattr(os, "WEXITED", 0)
+    WNOHANG: int = getattr(os, "WNOHANG", 0)
+    WNOWAIT: int = getattr(os, "WNOWAIT", 0)
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(os, name)
+
+    def kill(self, pid: int, signal_number: int, /) -> None:
+        pass
+
+    def killpg(self, group_id: int, signal_number: int, /) -> None:
+        pass
+
+    def getpgid(self, pid: int, /) -> int:
+        # macOS before Python 3.13 has no waitid, so an exit shows as a lookup failure.
+        if self.exited:
+            raise ProcessLookupError(pid)
+        return pid
+
+    def waitid(self, id_type: int, id_val: int, options: int, /) -> object:
+        if not self.exited:
+            return None
+        return types.SimpleNamespace(si_pid=id_val, si_status=0, si_code=1)
+
+
+@dataclasses.dataclass
+class StubCLibrary:
+    """Stand-in C library whose ``sysctl`` fails with ``failure_errno``, or lists ``listing`` when it is ``None``.
+
+    A query without a buffer is told the byte length of ``listing``; a query
+    with one gets as much of ``listing`` as fits, and is told its full length.
+    """
+
+    failure_errno: int | None
+    listing: bytes = b""
+    sysctl: object = dataclasses.field(init=False)
+
+    def __post_init__(self) -> None:
+        self.sysctl = _SysctlFunction(self._sysctl)
+
+    def _sysctl(
+        self,
+        _name: object,
+        _name_length: int,
+        old: ctypes.Array[ctypes.c_char] | None,
+        old_length: "ctypes._Pointer[ctypes.c_size_t]",
+        _new: object,
+        _new_length: int,
+    ) -> int:
+        if self.failure_errno is not None:
+            ctypes.set_errno(self.failure_errno)
+            return -1
+        if old is not None:
+            ctypes.memmove(old, self.listing, min(old_length[0], len(self.listing)))
+        old_length[0] = len(self.listing)
+        return 0
+
+
+def _darwin_record(flag: int, state: int) -> bytes:
+    """One macOS ``kinfo_proc`` record with only its flag and state fields set.
+
+    Args:
+        flag: Value stored as ``p_flag``.
+        state: Value stored as ``p_stat``.
+
+    Returns:
+        A ``_DARWIN_KINFO_PROC_SIZE``-byte record, zero everywhere else.
+    """
+    record = bytearray(_DARWIN_KINFO_PROC_SIZE)
+    _DARWIN_FLAG_AND_STATE.pack_into(record, _DARWIN_FLAG_AND_STATE_OFFSET, flag, state)
+    return bytes(record)
+
+
+RUNNING_RECORD = _darwin_record(0, _DARWIN_RUNNING)
+EXITING_RECORD = _darwin_record(_DARWIN_P_WEXIT, _DARWIN_RUNNING)
+ZOMBIE_RECORD = _darwin_record(0, _DARWIN_SZOMB)
+
+
+@dataclasses.dataclass
+class FakeGroup:
+    """Stand-in ``os`` and macOS C library for a group of one member, running until it is killed.
+
+    The member runs until the group has been delivered more than
+    ``kills_survived`` SIGKILLs, then lists as exiting. The kernel fails every
+    ``killpg`` signal with ``signal_errno``, and every ``killpg`` probe with
+    signal 0 with ``probe_errno``; ``None`` lets them through. Probes aside,
+    every signal sent to the group lands in ``attempts``, and those let through land in
+    ``delivered`` too. The leader has exited, as :class:`ProbedLeader` shows it;
+    every other attribute forwards there.
+    """
+
+    kills_survived: int = 0
+    signal_errno: int | None = None
+    probe_errno: int | None = None
+    attempts: list[int] = dataclasses.field(default_factory=list)
+    delivered: list[int] = dataclasses.field(default_factory=list)
+    library: StubCLibrary = dataclasses.field(
+        default_factory=lambda: StubCLibrary(failure_errno=None, listing=RUNNING_RECORD)
+    )
+    _leader: ProbedLeader = dataclasses.field(default_factory=lambda: ProbedLeader(exited=True))
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._leader, name)
+
+    def killpg(self, _group_id: int, signal_number: int, /) -> None:
+        if signal_number == 0:
+            _fail_with(self.probe_errno)
+            return
+        self.attempts.append(signal_number)
+        _fail_with(self.signal_errno)
+        self.delivered.append(signal_number)
+        if self.delivered.count(signal.SIGKILL) > self.kills_survived:
+            self.library.listing = EXITING_RECORD
+
+    def refuse(self) -> None:
+        """Answer every ``killpg`` signal and probe with ``EPERM`` from now on."""
+        self.signal_errno = self.probe_errno = errno.EPERM
+
+    def accept(self) -> None:
+        """Let every ``killpg`` signal and probe through from now on."""
+        self.signal_errno = self.probe_errno = None
+
+    def vanish(self) -> None:
+        """Answer every ``killpg`` signal and probe with ``ESRCH`` from now on.
+
+        The group is gone.
+        """
+        self.signal_errno = self.probe_errno = errno.ESRCH
+
+
+def _fail_with(error_number: int | None) -> None:
+    if error_number is not None:
+        raise OSError(error_number, os.strerror(error_number))
 
 
 # ---------------------------------------------------------------------------

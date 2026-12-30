@@ -144,8 +144,10 @@ def kill_live_process_groups() -> None:
     benches before the run above kills the nested run. The caller is a signal
     handler with no event loop left to await on, so the wait blocks.
 
-    Groups are signaled without deferring a refusal: the signal path has no
-    event loop to reap a leader on, so there is no later signal to defer to.
+    A group that refuses a signal never delays the others: its refused stop
+    request is left to the kill, and a refused kill is sent again once every
+    group has had its own. Only that last kill waits for the refusal to pass,
+    and warns when it does not.
     """
     _sweep_live_process_groups(_terminate_grace_s())
 
@@ -174,9 +176,22 @@ def _sweep_live_process_groups(grace_s: float) -> None:
     # moves on, so one failing step never skips the steps and groups after it.
     leaders = list(_live_process_groups)
     for pid in leaders:
-        _run_sweep_step("terminate", pid, lambda pid=pid: terminate_process_group(pid))
+        _run_sweep_step(
+            "terminate", pid, lambda pid=pid: terminate_process_group(pid, defer_refusal=True)
+        )
     _run_sweep_step("wait", None, lambda: wait_for_process_group_exit(leaders, grace_s))
+    # Waiting for a refusal to pass holds up every group after it, and a nested
+    # run held up that way is killed by the run above before it has killed its
+    # own benches. So only the last kill waits, once every group has been sent one.
+    refused: list[int] = []
+
+    def kill(pid: int) -> None:
+        if kill_process_group(pid, defer_refusal=True):
+            refused.append(pid)
+
     for pid in leaders:
+        _run_sweep_step("kill", pid, lambda pid=pid: kill(pid))
+    for pid in refused:
         _run_sweep_step("kill", pid, lambda pid=pid: kill_process_group(pid))
 
 
@@ -389,11 +404,11 @@ async def _terminate_and_reap(
     the stdio pipes then releases the reader tasks still waiting on EOF, so the
     run can be snapshotted without awaiting a natural end of stream.
 
-    A group that refused a signal because its members were all still exiting is
-    signaled once more after the reap, which stays silent when the group is gone
-    and warns only when the refusal is genuine. When the reap does not land
-    within ``reap_timeout``, the group is signaled again anyway, so a refusal
-    that outlasts the wait still warns.
+    A group that refused either signal with ``EPERM``, as one whose members are
+    all still exiting does, is killed again after the reap, which stays silent
+    when the group is gone and warns only when the refusal is genuine. When the
+    reap does not land within ``reap_timeout``, the group is killed again anyway,
+    so a refusal that never ends still warns.
 
     Args:
         proc: The child whose process tree to stop and reap.

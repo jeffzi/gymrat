@@ -1,15 +1,12 @@
 """Behavioral tests for probing and signalling POSIX process groups."""
 
 import asyncio
-import ctypes
 import dataclasses
 import errno
 import os
 import signal
-import struct
 import subprocess
 import sys
-import types
 import warnings
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
@@ -26,12 +23,18 @@ from gymrat.process_group import (
 from tests._clock import WaitClock, install_wait_clock, within_hang_guard
 from tests._platform import needs_posix_process_groups
 from tests._process_helpers import (
+    EXITING_RECORD,
     FAKE_WIN_ERROR,
     JOB_HANDLE,
     PROCESS_HANDLE,
+    RUNNING_RECORD,
     SLEEPER_ARGV,
     ZOMBIE_ONLY_GROUP_SCRIPT,
+    ZOMBIE_RECORD,
+    FakeGroup,
     FakeJobs,
+    ProbedLeader,
+    StubCLibrary,
     dead_pid,
     killpg_warnings,
     record_subprocess_runs,
@@ -43,17 +46,6 @@ from tests._process_helpers import (
 
 # The taskkill-fallback test and the win32 Job Object tests at the end fake the
 # platform and run everywhere; every other test needs real POSIX process groups.
-
-# The C signature of ``sysctl``, so a stand-in receives real pointers to write through.
-_SysctlFunction = ctypes.CFUNCTYPE(
-    ctypes.c_int,
-    ctypes.POINTER(ctypes.c_int),
-    ctypes.c_uint,
-    ctypes.c_void_p,
-    ctypes.POINTER(ctypes.c_size_t),
-    ctypes.c_void_p,
-    ctypes.c_size_t,
-)
 
 # Grace a wait on the fake clock is given. It costs no real time, so it is sized
 # to sit far above the real time a fake-clock wait takes.
@@ -71,16 +63,6 @@ _HANG_GUARD_S = _WAIT_S / 2
 # until the clock reached its grace, give or take one poll.
 _NO_SLEEP = 0.0
 _TIMED_OUT = pytest.approx(_WAIT_S, abs=_ONE_POLL_S)
-
-# The macOS ``kinfo_proc`` layout, spelled out from <sys/sysctl.h> and
-# <sys/proc.h> rather than read from the module under test, so a wrong value
-# there cannot also shape the records these tests feed it.
-_DARWIN_KINFO_PROC_SIZE = 648
-_DARWIN_FLAG_AND_STATE = struct.Struct("=iB")  # p_flag, then p_stat right after it
-_DARWIN_FLAG_AND_STATE_OFFSET = 32
-_DARWIN_P_WEXIT = 0x2000
-_DARWIN_SZOMB = 5
-_DARWIN_RUNNING = 2
 
 # Group id and member pid listed in a fake ``/proc``. Every probe of them goes
 # through a stand-in ``os``, so they never reach a real process.
@@ -134,44 +116,6 @@ _RUNS_AS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
 _ZOMBIE_LEADER = FakeProcess(_FAKE_GROUP, state="Z")
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class ProbedLeader:
-    """Stand-in ``os`` whose probes find every process present, and exited when ``exited`` is set.
-
-    ``kill`` and ``killpg`` with signal 0 succeed, as they do on Linux for a
-    zombie as much as for a running process; ``waitid`` reports an exit, and
-    ``getpgid`` fails the lookup, only when ``exited`` is set. Every other
-    attribute forwards to the real ``os`` module.
-    """
-
-    exited: bool
-
-    P_PID: int = getattr(os, "P_PID", 0)
-    WEXITED: int = getattr(os, "WEXITED", 0)
-    WNOHANG: int = getattr(os, "WNOHANG", 0)
-    WNOWAIT: int = getattr(os, "WNOWAIT", 0)
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(os, name)
-
-    def kill(self, pid: int, signal_number: int, /) -> None:
-        pass
-
-    def killpg(self, group_id: int, signal_number: int, /) -> None:
-        pass
-
-    def getpgid(self, pid: int, /) -> int:
-        # macOS before Python 3.13 has no waitid, so an exit shows as a lookup failure.
-        if self.exited:
-            raise ProcessLookupError(pid)
-        return pid
-
-    def waitid(self, id_type: int, id_val: int, options: int, /) -> object:
-        if not self.exited:
-            return None
-        return types.SimpleNamespace(si_pid=id_val, si_status=0, si_code=1)
-
-
 @dataclasses.dataclass
 class ReapedMidProbe:
     """Stand-in ``os`` whose child is reaped by another thread during the zombie probe.
@@ -203,89 +147,6 @@ class ReapedMidProbe:
 
 def _refuses_all_but_probe(signal_number: int) -> bool:
     return signal_number != 0
-
-
-@dataclasses.dataclass
-class StubCLibrary:
-    """Stand-in C library whose ``sysctl`` fails with ``failure_errno``, or lists ``listing`` when it is ``None``.
-
-    A query without a buffer is told the byte length of ``listing``; a query
-    with one gets as much of ``listing`` as fits, and is told its full length.
-    """
-
-    failure_errno: int | None
-    listing: bytes = b""
-    sysctl: object = dataclasses.field(init=False)
-
-    def __post_init__(self) -> None:
-        self.sysctl = _SysctlFunction(self._sysctl)
-
-    def _sysctl(
-        self,
-        _name: object,
-        _name_length: int,
-        old: ctypes.Array[ctypes.c_char] | None,
-        old_length: "ctypes._Pointer[ctypes.c_size_t]",
-        _new: object,
-        _new_length: int,
-    ) -> int:
-        if self.failure_errno is not None:
-            ctypes.set_errno(self.failure_errno)
-            return -1
-        if old is not None:
-            ctypes.memmove(old, self.listing, min(old_length[0], len(self.listing)))
-        old_length[0] = len(self.listing)
-        return 0
-
-
-def darwin_record(flag: int, state: int) -> bytes:
-    """One macOS ``kinfo_proc`` record with only its flag and state fields set.
-
-    Args:
-        flag: Value stored as ``p_flag``.
-        state: Value stored as ``p_stat``.
-
-    Returns:
-        A ``_DARWIN_KINFO_PROC_SIZE``-byte record, zero everywhere else.
-    """
-    record = bytearray(_DARWIN_KINFO_PROC_SIZE)
-    _DARWIN_FLAG_AND_STATE.pack_into(record, _DARWIN_FLAG_AND_STATE_OFFSET, flag, state)
-    return bytes(record)
-
-
-@dataclasses.dataclass
-class SurvivingMember:
-    """Stand-in ``os`` and macOS C library for a group whose one member survives early SIGKILLs.
-
-    The member runs until the group has been sent more than ``kills_survived``
-    SIGKILLs, then lists as exiting. Every signal delivered to the group, probes
-    with signal 0 aside, lands in ``signals``. The leader has exited, as
-    :class:`ProbedLeader` shows it; every other attribute forwards there.
-    """
-
-    kills_survived: int
-    signals: list[int] = dataclasses.field(default_factory=list)
-    library: StubCLibrary = dataclasses.field(
-        default_factory=lambda: StubCLibrary(failure_errno=None)
-    )
-    _leader: ProbedLeader = dataclasses.field(default_factory=lambda: ProbedLeader(exited=True))
-
-    def __post_init__(self) -> None:
-        self._list_member()
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._leader, name)
-
-    def killpg(self, _group_id: int, signal_number: int, /) -> None:
-        if signal_number == 0:
-            return
-        self.signals.append(signal_number)
-        self._list_member()
-
-    def _list_member(self) -> None:
-        running = self.signals.count(signal.SIGKILL) <= self.kills_survived
-        flag = 0 if running else _DARWIN_P_WEXIT
-        self.library.listing = darwin_record(flag, _DARWIN_RUNNING)
 
 
 @pytest.fixture
@@ -528,11 +389,6 @@ def _failing_sysctl(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def _empty_sysctl(_tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(process_group, "c_library", lambda: StubCLibrary(failure_errno=None))
-
-
 # Each way the member listing can be unavailable, with the leader exited: the
 # wait falls back to the leader alone and returns at once. A running leader
 # never reaches the listing, so one case covers it; it runs the async wait, the
@@ -579,14 +435,12 @@ _PARTIAL_RECORD = bytes(16)
     [
         pytest.param(_PARTIAL_RECORD, _NO_SLEEP, id="shorter-than-a-record"),
         pytest.param(
-            darwin_record(0, _DARWIN_RUNNING) + _PARTIAL_RECORD,
+            RUNNING_RECORD + _PARTIAL_RECORD,
             _TIMED_OUT,
             id="running-record-then-partial",
         ),
-        pytest.param(darwin_record(0, _DARWIN_SZOMB), _NO_SLEEP, id="whole-zombie-record"),
-        pytest.param(
-            darwin_record(_DARWIN_P_WEXIT, _DARWIN_RUNNING), _NO_SLEEP, id="whole-exiting-record"
-        ),
+        pytest.param(ZOMBIE_RECORD, _NO_SLEEP, id="whole-zombie-record"),
+        pytest.param(EXITING_RECORD, _NO_SLEEP, id="whole-exiting-record"),
     ],
 )
 def test_wait_for_process_group_exit_when_darwin_leader_exited_does_wait_only_for_whole_running_records(
@@ -613,6 +467,7 @@ def test_wait_for_process_group_exit_when_darwin_leader_exited_does_wait_only_fo
 
 
 @needs_posix_process_groups
+@pytest.mark.usefixtures("wait_clock")
 def test_kill_process_group_when_live_member_refuses_does_warn(
     sleeping_group_leader: subprocess.Popen[bytes],
     monkeypatch: pytest.MonkeyPatch,
@@ -624,20 +479,6 @@ def test_kill_process_group_when_live_member_refuses_does_warn(
 
 
 @needs_posix_process_groups
-def test_terminate_process_group_when_refusal_deferred_does_report_it_without_warning(
-    sleeping_group_leader: subprocess.Popen[bytes],
-    monkeypatch: pytest.MonkeyPatch,
-    recwarn: pytest.WarningsRecorder,
-) -> None:
-    refuse_killpg(monkeypatch)
-
-    deferred = terminate_process_group(sleeping_group_leader.pid, defer_refusal=True)
-
-    assert deferred is True
-    assert killpg_warnings(recwarn, sleeping_group_leader.pid) == []
-
-
-@needs_posix_process_groups
 async def test_kill_process_group_when_only_a_zombie_member_is_left_does_not_warn(
     orphaned_zombie_group: int,
     recwarn: pytest.WarningsRecorder,
@@ -645,27 +486,6 @@ async def test_kill_process_group_when_only_a_zombie_member_is_left_does_not_war
     kill_process_group(orphaned_zombie_group)
 
     assert killpg_warnings(recwarn, orphaned_zombie_group) == []
-
-
-@needs_posix_process_groups
-@pytest.mark.parametrize(
-    "hide_members",
-    [
-        pytest.param(_failing_sysctl, id="listing-fails"),
-        pytest.param(_empty_sysctl, id="listing-empty-but-group-exists"),
-    ],
-)
-def test_kill_process_group_when_refusing_group_cannot_be_shown_settled_does_warn(
-    sleeping_group_leader: subprocess.Popen[bytes],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    hide_members: Callable[[Path, pytest.MonkeyPatch], None],
-) -> None:
-    refuse_killpg(monkeypatch, _refuses_all_but_probe)
-    hide_members(tmp_path, monkeypatch)
-
-    with pytest.warns(RuntimeWarning, match=rf"\b{sleeping_group_leader.pid}\b"):
-        kill_process_group(sleeping_group_leader.pid)
 
 
 @needs_posix_process_groups
@@ -685,17 +505,13 @@ def test_kill_process_group_when_refusing_group_is_gone_by_the_listing_does_not_
 
 
 @pytest.fixture
-def surviving_member(monkeypatch: pytest.MonkeyPatch) -> Callable[[int], SurvivingMember]:
-    """Install, under a faked macOS, a group whose member survives a given number of SIGKILLs."""
-
-    def install(kills_survived: int) -> SurvivingMember:
-        group = SurvivingMember(kills_survived)
-        monkeypatch.setattr(sys, "platform", "darwin")
-        monkeypatch.setattr(process_group, "os", group)
-        monkeypatch.setattr(process_group, "c_library", lambda: group.library)
-        return group
-
-    return install
+def darwin_group(monkeypatch: pytest.MonkeyPatch) -> FakeGroup:
+    """A running group that accepts every signal, installed under a faked macOS."""
+    group = FakeGroup()
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(process_group, "os", group)
+    monkeypatch.setattr(process_group, "c_library", lambda: group.library)
+    return group
 
 
 # A member that no SIGKILL ends within the settle bound.
@@ -704,29 +520,287 @@ _NEVER_GOES = sys.maxsize
 
 @needs_posix_process_groups
 def test_kill_process_group_when_member_survives_the_kill_does_kill_again_until_none_runs(
-    surviving_member: Callable[[int], SurvivingMember],
+    darwin_group: FakeGroup,
     wait_clock: WaitClock,
 ) -> None:
-    group = surviving_member(1)
+    darwin_group.kills_survived = 1
 
     with within_hang_guard(_HANG_GUARD_S):
         kill_process_group(_FAKE_GROUP)
 
-    assert group.signals == [signal.SIGKILL, signal.SIGKILL]
+    assert darwin_group.delivered == [signal.SIGKILL, signal.SIGKILL]
     assert wait_clock.sleeps == [process_group.EXIT_POLL_S]
 
 
 @needs_posix_process_groups
 def test_kill_process_group_when_member_never_goes_does_stop_at_the_settle_bound(
-    surviving_member: Callable[[int], SurvivingMember],
+    darwin_group: FakeGroup,
     wait_clock: WaitClock,
 ) -> None:
-    surviving_member(_NEVER_GOES)
+    darwin_group.kills_survived = _NEVER_GOES
 
     with within_hang_guard(_HANG_GUARD_S):
         kill_process_group(_FAKE_GROUP)
 
     assert wait_clock.now == pytest.approx(process_group.KILL_SETTLE_S, abs=_ONE_POLL_S)
+
+
+# ---------------------------------------------------------------------------
+# kill_process_group and terminate_process_group, refused by the kernel
+# ---------------------------------------------------------------------------
+
+# Every warning is an error under this suite's pytest configuration, so a test
+# that expects silence fails on a stray one without asserting it.
+
+# Each entry point with the name of the signal it sends: Windows, which skips
+# these tests but still imports this module, has no ``signal.SIGKILL``.
+_KILL_AND_TERMINATE = pytest.mark.parametrize(
+    ("send", "signal_name"),
+    [
+        pytest.param(kill_process_group, "SIGKILL", id="kill"),
+        pytest.param(terminate_process_group, "SIGTERM", id="terminate"),
+    ],
+)
+
+# How many polls a refusing group is slept through before it changes state.
+_REFUSED_POLLS = 3
+
+
+def _after_refused_polls(clock: WaitClock, change: Callable[[], None]) -> None:
+    def change_during_last_sleep() -> None:
+        if len(clock.sleeps) == _REFUSED_POLLS:
+            change()
+
+    clock.on_sleep = change_during_last_sleep
+
+
+@needs_posix_process_groups
+@_KILL_AND_TERMINATE
+def test_kill_or_terminate_process_group_when_unlisted_refusing_group_goes_away_does_stay_silent(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+    send: Callable[[int], object],
+    signal_name: str,
+) -> None:
+    darwin_group.library.listing = b""
+    darwin_group.refuse()
+    _after_refused_polls(wait_clock, darwin_group.vanish)
+
+    with within_hang_guard(_HANG_GUARD_S):
+        send(_FAKE_GROUP)
+
+    assert darwin_group.attempts == [signal.Signals[signal_name]] * (_REFUSED_POLLS + 1)
+    assert wait_clock.sleeps == [process_group.EXIT_POLL_S] * _REFUSED_POLLS
+
+
+@needs_posix_process_groups
+@_KILL_AND_TERMINATE
+def test_kill_or_terminate_process_group_when_running_member_accepts_later_does_deliver_silently(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+    send: Callable[[int], object],
+    signal_name: str,
+) -> None:
+    darwin_group.refuse()
+    _after_refused_polls(wait_clock, darwin_group.accept)
+
+    with within_hang_guard(_HANG_GUARD_S):
+        send(_FAKE_GROUP)
+
+    assert darwin_group.delivered == [signal.Signals[signal_name]]
+    assert wait_clock.sleeps == [process_group.EXIT_POLL_S] * _REFUSED_POLLS
+
+
+@needs_posix_process_groups
+def test_kill_process_group_when_member_survives_a_kill_refused_at_first_does_kill_again(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+) -> None:
+    darwin_group.kills_survived = 1
+    darwin_group.refuse()
+    _after_refused_polls(wait_clock, darwin_group.accept)
+
+    with within_hang_guard(_HANG_GUARD_S):
+        kill_process_group(_FAKE_GROUP)
+
+    assert darwin_group.delivered == [signal.SIGKILL, signal.SIGKILL]
+
+
+@needs_posix_process_groups
+@pytest.mark.parametrize(
+    "settled_listing",
+    [
+        pytest.param(ZOMBIE_RECORD, id="zombie"),
+        pytest.param(EXITING_RECORD, id="exiting"),
+    ],
+)
+def test_kill_process_group_when_refusing_member_ends_later_does_stop_silently(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+    settled_listing: bytes,
+) -> None:
+    def end_member() -> None:
+        darwin_group.library.listing = settled_listing
+
+    darwin_group.refuse()
+    _after_refused_polls(wait_clock, end_member)
+
+    with within_hang_guard(_HANG_GUARD_S):
+        kill_process_group(_FAKE_GROUP)
+
+    assert darwin_group.attempts == [signal.SIGKILL] * (_REFUSED_POLLS + 1)
+    assert wait_clock.sleeps == [process_group.EXIT_POLL_S] * _REFUSED_POLLS
+
+
+@needs_posix_process_groups
+def test_kill_process_group_when_refusing_member_ends_by_the_last_attempt_does_stop_silently(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+) -> None:
+    def end_member_at_the_bound() -> None:
+        if wait_clock.now >= process_group.KILL_SETTLE_S:
+            darwin_group.library.listing = ZOMBIE_RECORD
+
+    darwin_group.refuse()
+    wait_clock.on_sleep = end_member_at_the_bound
+
+    with within_hang_guard(_HANG_GUARD_S):
+        kill_process_group(_FAKE_GROUP)
+
+    assert wait_clock.now >= process_group.KILL_SETTLE_S
+
+
+@needs_posix_process_groups
+@_KILL_AND_TERMINATE
+@pytest.mark.parametrize(
+    ("library", "probe_errno"),
+    [
+        pytest.param(StubCLibrary(errno.EINVAL), errno.EPERM, id="listing-fails"),
+        pytest.param(StubCLibrary(None), errno.EPERM, id="listing-empty-but-probe-refused"),
+        pytest.param(StubCLibrary(None), None, id="listing-empty-but-probe-accepted"),
+        pytest.param(StubCLibrary(None, RUNNING_RECORD), errno.EPERM, id="member-keeps-running"),
+        pytest.param(
+            StubCLibrary(None, ZOMBIE_RECORD + RUNNING_RECORD),
+            errno.EPERM,
+            id="member-keeps-running-beside-a-zombie",
+        ),
+    ],
+)
+def test_kill_or_terminate_process_group_when_refusing_group_never_settles_does_warn_once_at_the_bound(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+    send: Callable[[int], object],
+    *,
+    signal_name: str,
+    library: StubCLibrary,
+    probe_errno: int | None,
+) -> None:
+    darwin_group.library = library
+    darwin_group.refuse()
+    darwin_group.probe_errno = probe_errno
+    warned_by_each_sleep: list[int] = []
+    wait_clock.on_sleep = lambda: warned_by_each_sleep.append(len(caught))
+
+    with (
+        pytest.warns(RuntimeWarning, match=rf"\b{_FAKE_GROUP}\b") as caught,
+        within_hang_guard(_HANG_GUARD_S),
+    ):
+        send(_FAKE_GROUP)
+
+    bound = process_group.KILL_SETTLE_S
+    assert len(caught) == 1
+    assert not any(warned_by_each_sleep), "the warning came before the bound had passed"
+    assert bound <= wait_clock.now <= bound + _ONE_POLL_S
+    assert set(wait_clock.sleeps) == {process_group.EXIT_POLL_S}
+    assert darwin_group.attempts == [signal.Signals[signal_name]] * (len(wait_clock.sleeps) + 1)
+
+
+@needs_posix_process_groups
+def test_kill_process_group_when_a_repeated_kill_is_refused_does_count_the_bound_from_that_refusal(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+) -> None:
+    darwin_group.kills_survived = _NEVER_GOES
+    _after_refused_polls(wait_clock, darwin_group.refuse)
+    first_refusal = _REFUSED_POLLS * process_group.EXIT_POLL_S
+
+    with (
+        pytest.warns(RuntimeWarning, match=rf"\b{_FAKE_GROUP}\b") as caught,
+        within_hang_guard(_HANG_GUARD_S),
+    ):
+        kill_process_group(_FAKE_GROUP)
+
+    assert len(caught) == 1
+    assert wait_clock.now == pytest.approx(
+        first_refusal + process_group.KILL_SETTLE_S, abs=_ONE_POLL_S
+    )
+
+
+@needs_posix_process_groups
+@pytest.mark.parametrize(
+    ("listing", "probe_errno"),
+    [
+        pytest.param(ZOMBIE_RECORD, errno.EPERM, id="only-zombies"),
+        pytest.param(EXITING_RECORD, errno.EPERM, id="only-exiting-members"),
+        pytest.param(b"", errno.ESRCH, id="listing-empty-and-group-gone"),
+    ],
+)
+def test_kill_process_group_when_refusing_group_already_settled_does_return_at_once_silently(
+    darwin_group: FakeGroup,
+    wait_clock: WaitClock,
+    listing: bytes,
+    probe_errno: int,
+) -> None:
+    darwin_group.library.listing = listing
+    darwin_group.refuse()
+    darwin_group.probe_errno = probe_errno
+
+    kill_process_group(_FAKE_GROUP)
+
+    assert darwin_group.attempts == [signal.SIGKILL]
+    assert wait_clock.sleeps == []
+
+
+@needs_posix_process_groups
+@pytest.mark.usefixtures("linux_proc_root")
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_terminate_process_group_when_refusal_deferred_does_report_it_at_once_silently(
+    darwin_group: FakeGroup,
+    monkeypatch: pytest.MonkeyPatch,
+    wait_clock: WaitClock,
+    platform: str,
+) -> None:
+    monkeypatch.setattr(sys, "platform", platform)
+    darwin_group.refuse()
+
+    deferred = terminate_process_group(_FAKE_GROUP, defer_refusal=True)
+
+    assert deferred is True
+    assert darwin_group.attempts == [signal.SIGTERM]
+    assert wait_clock.sleeps == []
+
+
+@needs_posix_process_groups
+@_KILL_AND_TERMINATE
+def test_kill_or_terminate_process_group_when_linux_refuses_does_warn_at_the_first_refusal(
+    linux_proc_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait_clock: WaitClock,
+    send: Callable[[int], object],
+    signal_name: str,
+) -> None:
+    _ZOMBIE_LEADER.write(linux_proc_root)
+    FakeProcess(_FAKE_MEMBER, state="S").write(linux_proc_root)
+    group = FakeGroup()
+    group.refuse()
+    monkeypatch.setattr(process_group, "os", group)
+
+    with pytest.warns(RuntimeWarning, match=rf"\b{_FAKE_GROUP}\b") as caught:
+        send(_FAKE_GROUP)
+
+    assert len(caught) == 1
+    assert group.attempts == [signal.Signals[signal_name]]
+    assert wait_clock.sleeps == []
 
 
 # ---------------------------------------------------------------------------
