@@ -62,6 +62,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warn when a failed run could not remove a file it had created.
 - Refuse to launch `gymrat supervise` without a usable runbook before it opens a session and measures
   the baseline, instead of after.
+- Stop warning `killpg failed for pid N` on macOS about a benchmark that ran fine.
 
 ### Removed
 
