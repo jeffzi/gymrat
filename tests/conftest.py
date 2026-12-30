@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -182,6 +183,16 @@ def color_env(monkeypatch: pytest.MonkeyPatch) -> Callable[[str | None, str | No
 
 
 @pytest.fixture
+def faked_win32(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows' platform name, path separators and executable extensions, on any host."""
+    monkeypatch.setattr(sys, "platform", "win32")
+    # A POSIX host knows only `/` as a separator; win32 also splits paths on `\`.
+    monkeypatch.setattr(os, "altsep", "\\")
+    monkeypatch.setattr(os, "pathsep", ";")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
+
+
+@pytest.fixture
 def recorded_exits(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, float]]:
     """Stub the process exit to record each code and its ``time.monotonic`` moment, then return."""
     exits: list[tuple[int, float]] = []
@@ -290,6 +301,20 @@ def _reset_debug() -> Iterator[None]:
     set_debug_mode(enabled=False)
     yield
     set_debug_mode(enabled=False)
+
+
+@pytest.fixture
+def restrict_mode() -> Iterator[Callable[[Path, int], None]]:
+    """Set a path's mode bits for the test; the previous ones are restored on teardown."""
+    previous: list[tuple[Path, int]] = []
+
+    def restrict(path: Path, mode: int) -> None:
+        previous.append((path, stat.S_IMODE(path.stat().st_mode)))
+        path.chmod(mode)
+
+    yield restrict
+    for path, mode in reversed(previous):
+        path.chmod(mode)
 
 
 @pytest.fixture

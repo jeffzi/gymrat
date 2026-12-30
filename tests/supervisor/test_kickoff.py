@@ -1,8 +1,8 @@
 """Tests for the supervisor kickoff composition.
 
-``compose_kickoff`` reads the bundled skill, validates the configured runbook,
-and returns the system-prompt append and the kickoff message the supervisor
-hands to the driven session.
+``compose_system_prompt`` reads the bundled skill and the configured runbook into
+the system-prompt append, and ``compose_kickoff`` settles the kickoff message.
+The supervisor hands both to the driven session.
 """
 
 from pathlib import Path
@@ -12,12 +12,14 @@ import pytest
 
 from gymrat.bundled_skill import read_bundled_skill
 from gymrat.errors import GymratError
-from gymrat.supervisor.kickoff import DEFAULT_KICKOFF, KickoffResult, compose_kickoff
+from gymrat.supervisor.kickoff import (
+    DEFAULT_KICKOFF,
+    compose_kickoff,
+    compose_system_prompt,
+)
 from tests._config import benchless_config
 
 RUNBOOK_CONTENT = "# My Runbook\n\nStep 1: run benchmarks.\n"
-
-_EXPERIMENT_WORKTREE = "/tmp/experiment"
 
 
 # ---------------------------------------------------------------------------
@@ -35,72 +37,69 @@ def _compose_with_skill_text(
     skill_text: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    *,
-    experiment_worktree: str = _EXPERIMENT_WORKTREE,
-) -> KickoffResult:
+) -> str:
     monkeypatch.setattr(
         "gymrat.supervisor.kickoff.read_bundled_skill",
         create_autospec(read_bundled_skill, return_value=skill_text),
     )
     config = benchless_config(runbook=_write_runbook(tmp_path))
-    return compose_kickoff(config, experiment_worktree=experiment_worktree)
+    return compose_system_prompt(config)
 
 
 # ---------------------------------------------------------------------------
-# compose_kickoff — runbook validation
+# compose_system_prompt — runbook validation
 # ---------------------------------------------------------------------------
 
 
-def test_compose_kickoff_when_no_runbook_configured_does_raise():
+def test_compose_system_prompt_when_no_runbook_configured_does_raise():
     config = benchless_config(runbook=None)
 
     with pytest.raises(GymratError):
-        compose_kickoff(config, experiment_worktree=_EXPERIMENT_WORKTREE)
+        compose_system_prompt(config)
 
 
-def test_compose_kickoff_when_runbook_path_missing_does_raise_naming_path_with_cause(
+def test_compose_system_prompt_when_runbook_path_missing_does_raise_naming_path_with_cause(
     tmp_path: Path,
 ):
     missing = str(tmp_path / "absent-runbook.md")
     config = benchless_config(runbook=missing)
 
     with pytest.raises(GymratError) as excinfo:
-        compose_kickoff(config, experiment_worktree=_EXPERIMENT_WORKTREE)
+        compose_system_prompt(config)
 
     assert missing in str(excinfo.value)
     assert excinfo.value.__cause__ is not None
 
 
 # ---------------------------------------------------------------------------
-# compose_kickoff — skill and runbook in the system-prompt append
+# compose_system_prompt — skill and runbook in the append
 # ---------------------------------------------------------------------------
 
 
-def test_compose_kickoff_when_runbook_configured_does_append_the_runbook_section(
+def test_compose_system_prompt_when_runbook_configured_does_append_the_runbook_section(
     tmp_path: Path,
 ):
     runbook = _write_runbook(tmp_path)
     config = benchless_config(runbook=runbook)
 
-    result = compose_kickoff(config, experiment_worktree=_EXPERIMENT_WORKTREE)
+    append = compose_system_prompt(config)
 
-    append = result.system_prompt_append
     assert RUNBOOK_CONTENT in append
     assert runbook in append
 
 
-def test_compose_kickoff_when_skill_has_no_frontmatter_does_keep_text_unchanged(
+def test_compose_system_prompt_when_skill_has_no_frontmatter_does_keep_text_unchanged(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
     skill_text = "# Plain skill\n\nGuidance.\n\n---\n\nMore after a horizontal rule.\n"
 
-    result = _compose_with_skill_text(skill_text, tmp_path, monkeypatch)
+    append = _compose_with_skill_text(skill_text, tmp_path, monkeypatch)
 
-    assert skill_text in result.system_prompt_append
+    assert skill_text in append
 
 
-def test_compose_kickoff_when_frontmatter_values_span_lines_does_drop_whole_block(
+def test_compose_system_prompt_when_frontmatter_values_span_lines_does_drop_whole_block(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -117,10 +116,10 @@ def test_compose_kickoff_when_frontmatter_values_span_lines_does_drop_whole_bloc
         "\n" + body
     )
 
-    result = _compose_with_skill_text(skill_text, tmp_path, monkeypatch)
+    append = _compose_with_skill_text(skill_text, tmp_path, monkeypatch)
 
-    prelude = result.system_prompt_append.partition("# Folded skill")[0]
-    assert body in result.system_prompt_append
+    prelude = append.partition("# Folded skill")[0]
+    assert body in append
     assert "---" not in prelude
     assert "folded line" not in prelude
 
@@ -143,12 +142,11 @@ def test_compose_kickoff_when_prompt_is_default_or_given_does_lead_the_kickoff_a
     opening: str,
 ):
     experiment_path = str(tmp_path / "experiment-worktree")
-    config = benchless_config(runbook=_write_runbook(tmp_path))
 
-    result = compose_kickoff(config, prompt, experiment_worktree=experiment_path)
+    kickoff = compose_kickoff(prompt, experiment_worktree=experiment_path)
 
-    trailing = result.kickoff.split("\n\n")[-1]
-    assert result.kickoff.startswith(opening)
+    trailing = kickoff.split("\n\n")[-1]
+    assert kickoff.startswith(opening)
     assert experiment_path in trailing
 
 
@@ -157,7 +155,7 @@ def test_compose_kickoff_when_prompt_is_default_or_given_does_lead_the_kickoff_a
 # ---------------------------------------------------------------------------
 
 
-def test_compose_kickoff_when_runbook_not_utf8_does_raise_gymrat_error_naming_path(
+def test_compose_system_prompt_when_runbook_not_utf8_does_raise_gymrat_error_naming_path(
     tmp_path: Path,
 ):
     runbook_path = tmp_path / "runbook.md"
@@ -165,6 +163,6 @@ def test_compose_kickoff_when_runbook_not_utf8_does_raise_gymrat_error_naming_pa
     config = benchless_config(runbook=str(runbook_path))
 
     with pytest.raises(GymratError) as excinfo:
-        compose_kickoff(config, experiment_worktree=_EXPERIMENT_WORKTREE)
+        compose_system_prompt(config)
 
     assert str(runbook_path) in str(excinfo.value)

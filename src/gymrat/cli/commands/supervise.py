@@ -1,10 +1,10 @@
 """The ``gymrat supervise`` command: a supervised agent session under caps.
 
-Takes the supervise lock, runs the pre-flight (which guards against a dirty
-working tree), resolves the JSONL event log, and hands a driver, reporter, and
-kickoff to the supervisor. Every run the supervisor returns from then passes
-through the exit sequence, which settles
-and (unless ``--no-finalize``) finalizes the session before the summary prints.
+Takes the supervise lock, reads the runbook, runs the pre-flight (which guards
+against a dirty working tree), resolves the JSONL event log, and hands a driver,
+reporter, and kickoff to the supervisor. Every run the supervisor returns from
+then passes through the exit sequence, which settles and (unless
+``--no-finalize``) finalizes the session before the summary prints.
 The agent SDK is imported lazily inside the driver so ``gymrat --help`` stays fast.
 """
 
@@ -81,7 +81,7 @@ from gymrat.supervisor.events import (
 )
 from gymrat.supervisor.exit_sequence import ExitReport, run_exit_sequence
 from gymrat.supervisor.hooks import supervise_hooks_factory
-from gymrat.supervisor.kickoff import KickoffResult, compose_kickoff
+from gymrat.supervisor.kickoff import compose_kickoff, compose_system_prompt
 from gymrat.supervisor.supervise import SupervisedSession, supervise
 from gymrat.supervisor.tools import gymrat_tools_factory
 from gymrat.utils import (
@@ -235,7 +235,8 @@ class _SessionContext:
     root: str
     log_path: str
     launch: LaunchEvent
-    kickoff: KickoffResult
+    system_prompt_append: str
+    kickoff: str
     config: ResolvedConfig
     max_iterations: int | None
     color: bool | None
@@ -245,9 +246,9 @@ class _SessionContext:
 
     def session_prompt(self) -> SessionPrompt:
         return SessionPrompt(
-            kickoff=self.kickoff.kickoff,
+            kickoff=self.kickoff,
             cwd=self.root,
-            system_prompt_append=self.kickoff.system_prompt_append,
+            system_prompt_append=self.system_prompt_append,
             model=self.launch.model,
             effort=self.launch.effort,
             command_timeout_ms=minutes_to_ms(self.launch.max_minutes),
@@ -526,10 +527,10 @@ def _preflight(root: str, config: ResolvedConfig, options: Options) -> StartResu
 def _execute(options: Options) -> None:
     """Run the full supervised-session pipeline.
 
-    Step order: doctor gate, supervise lock, pre-flight (under the repository
-    lock: working-tree guard, experiment-worktree guard, session, stop
-    condition, baseline, feasibility), then log-path resolution, kickoff,
-    launch event, and the session run.
+    Step order: doctor gate, supervise lock, system prompt (which reads the
+    runbook), pre-flight (under the repository lock: working-tree guard,
+    experiment-worktree guard, session, stop condition, baseline, feasibility),
+    then log-path resolution, kickoff, launch event, and the session run.
 
     Args:
         options: The parsed ``supervise`` flags.
@@ -540,8 +541,8 @@ def _execute(options: Options) -> None:
             run's own exit code once the session has run.
         LockContentionError: When another supervise run already holds the
             supervise lock.
-        GymratError: When the lock file cannot be opened, the config or
-            pre-flight refuses the run, or the event log path is not writable.
+        GymratError: When the lock file cannot be opened, the config, runbook
+            or pre-flight refuses the run, or the event log path is not writable.
     """
     root = repo_root()
     doctor_gate(root)
@@ -549,15 +550,14 @@ def _execute(options: Options) -> None:
     release = acquire_lock(supervise_lockfile_path(root), "supervise")
     try:
         resolved = resolve_config(CliFlags(), root)
+        system_prompt_append = compose_system_prompt(resolved)
         preflight = _preflight(root, resolved, options)
         dirty_count = dirty_file_count(root)
 
         log_path = _resolve_log_path(root, options.log)
         probe_event_log_path(log_path)
         kickoff = compose_kickoff(
-            resolved,
-            options.prompt,
-            experiment_worktree=preflight.session.worktrees.experiment,
+            options.prompt, experiment_worktree=preflight.session.worktrees.experiment
         )
         head_sha = worktree_head(root)
 
@@ -577,7 +577,7 @@ def _execute(options: Options) -> None:
             model=model,
             effort=effort,
             runbook_path=resolved.runbook or "",
-            kickoff_summary=summarize(kickoff.kickoff),
+            kickoff_summary=summarize(kickoff),
         )
 
         _run_session(
@@ -585,6 +585,7 @@ def _execute(options: Options) -> None:
                 root=root,
                 log_path=log_path,
                 launch=launch,
+                system_prompt_append=system_prompt_append,
                 kickoff=kickoff,
                 config=resolved,
                 max_iterations=max_iterations,

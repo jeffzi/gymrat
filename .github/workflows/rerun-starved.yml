@@ -1,0 +1,66 @@
+name: Re-run starved jobs
+
+# GitHub cancels a job that gets no machine within 15 minutes, and one cancelled
+# job fails its whole run. macOS on Apple Silicon is short of machines:
+# https://github.com/actions/runner-images/issues/15291
+#
+# This workflow starts such a run's failed jobs again. It acts only from the
+# default branch, on runs that finish after it lands there.
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] — re-runs by run ID; no checkout, no artifact
+    # Runs of a workflow that calls pytest.yml carry the caller's name.
+    workflows: [Tests, Update tools, Publish]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    name: Re-run jobs that got no machine
+    # A run cancelled by hand or by a newer commit concludes `cancelled`, not `failure`.
+    # Attempt 1 is the original run, so this allows five re-runs.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # re-run the jobs
+    steps:
+      - name: Re-run the failed jobs if any was starved
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+        run: |
+          # A job that never got a machine is cancelled with no steps.
+          starved="$(gh api --paginate \
+            "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .name')"
+          if [[ -z "$starved" ]]; then
+            echo "Every job got a machine; the failure is real."
+            exit 0
+          fi
+          printf 'Got no machine on attempt %s:\n%s\n' "$ATTEMPT" "$starved"
+
+          # A pull request's runs share a concurrency group, so re-running an old
+          # one would cancel the run of a newer commit. Forks can share a branch name,
+          # so the newest run has to come from the same repository too.
+          if [[ "$EVENT" == pull_request ]]; then
+            newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" \
+              -f branch="$BRANCH" -f event=pull_request -f per_page=100 \
+              --jq "[.workflow_runs[] | select(.head_repository.id == $HEAD_REPO_ID)][0].id")"
+            if [[ "$newest" != "$RUN_ID" ]]; then
+              echo "Run $newest is newer; leaving this one alone."
+              exit 0
+            fi
+          fi
+
+          gh run rerun "$RUN_ID" --failed

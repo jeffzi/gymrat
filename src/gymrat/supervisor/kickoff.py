@@ -2,11 +2,12 @@
 
 Unlike the shell command, a supervised session has no human to answer the
 skill's interactive fallback, so it reads the bundled skill and requires a
-runbook. ``compose_kickoff`` stitches the skill text and the runbook body into
-the system-prompt append and settles the opening kickoff message.
+runbook. ``compose_system_prompt`` stitches the skill text and the runbook body
+into the system-prompt append, which needs no session, so a runbook that cannot
+be used is refused before one opens. ``compose_kickoff`` settles the opening
+kickoff message, which names the session's worktree.
 """
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from gymrat.bundled_skill import read_bundled_skill
@@ -90,21 +91,8 @@ def _read_runbook(path: str) -> str:
         raise GymratError(message, hint=hint) from err
 
 
-@dataclass(frozen=True, slots=True)
-class KickoffResult:
-    """The prompt additions a supervised session starts from."""
-
-    system_prompt_append: str
-    kickoff: str
-
-
-def compose_kickoff(
-    config: BenchlessConfig,
-    prompt: str | None = None,
-    *,
-    experiment_worktree: str,
-) -> KickoffResult:
-    """Build the supervised session's system-prompt append and kickoff message.
+def compose_system_prompt(config: BenchlessConfig) -> str:
+    """Build the text appended to the supervised session's system prompt.
 
     The bundled skill is read first: a broken installation is surfaced before
     any runbook validation. Its frontmatter is activation metadata, not
@@ -115,11 +103,9 @@ def compose_kickoff(
     Args:
         config: The settled benchless configuration; its ``runbook`` must name a
             readable file.
-        prompt: An explicit kickoff message; when omitted, a default is used.
-        experiment_worktree: Absolute path to the experiment worktree directory.
 
     Returns:
-        The system-prompt append and kickoff message for the agent session.
+        The system-prompt append for the agent session.
 
     Raises:
         GymratError: When the bundled skill cannot be read, when no runbook is
@@ -137,7 +123,7 @@ def compose_kickoff(
 
     runbook_content = _read_runbook(config.runbook)
 
-    system_prompt_append = (
+    return (
         f"{skill_content}\n\n"
         "**The gymrat skill is already loaded above. Do not call `Skill(gymrat)`.**\n\n"
         f"{_CONTRACT}\n\n"
@@ -146,15 +132,21 @@ def compose_kickoff(
         f"## Runbook: {config.runbook}\n\n{runbook_content}"
     )
 
+
+def compose_kickoff(prompt: str | None, *, experiment_worktree: str) -> str:
+    """Build the message that opens the supervised session.
+
+    Args:
+        prompt: An explicit kickoff message, or ``None`` for the default one.
+        experiment_worktree: Absolute path to the experiment worktree directory.
+
+    Returns:
+        The prompt, followed by what the pre-flight has already done.
+    """
     preflight_done = (
         f"The session is open and the baseline is recorded. "
         f"The experiment worktree is at {experiment_worktree}. "
         f"Skip steps 1 and 2 of the skill and begin with the runbook."
     )
     base_message = prompt if prompt is not None else DEFAULT_KICKOFF
-    kickoff = f"{base_message}\n\n{preflight_done}"
-
-    return KickoffResult(
-        system_prompt_append=system_prompt_append,
-        kickoff=kickoff,
-    )
+    return f"{base_message}\n\n{preflight_done}"

@@ -9,22 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Compare the same target, a git ref or a directory, under several envs, or several targets under one
-  env, with `gymrat compare --env`; an env is a named set of environment variables declared as an
-  `[env.<name>]` table in `gymrat.toml`.
+- Compare one target, a git ref or a directory, under several named sets of environment variables, or
+  several targets under one set, with `gymrat compare --env`.
 - Show the versions each variant of a comparison ran on, in the text report and the JSON document,
   when the adapter reports them, as `repset` does.
 - List each hook that ran, with its exit code and whether it timed out, in the
   `iterate --format json` document.
+- Install the skill file in `.agents/skills` too with `gymrat init`, for the agents that read that
+  folder instead of `.claude/skills`.
 
 ### Changed
 
+- **Breaking:** Replace an installed skill file that differs from the shipped one when `gymrat init`
+  runs; move your own instructions to the runbook first.
+- **Breaking:** Exit `gymrat doctor` with 1, and refuse to launch `gymrat supervise`, while an
+  installed skill file differs from the shipped one; after an upgrade, run
+  `gymrat init --no-runbook` in each project, with `--bench "<command>"` if it has no `gymrat.toml`,
+  and commit the result.
 - **Breaking:** Make `baseline` and each entry of `candidates` in the `compare --format json` document
   an object with `label`, `env` and `versions`; read `label` where you read the string.
 - **Breaking:** Exit `compare --fail-on` with 2 instead of 0 when a candidate shares no gating metric
   with the baseline; update any script that reads 0 as a pass for such a run.
-- **Breaking:** Remove `band_pct` from each candidate of a metric in the `compare --format json`
-  document; read `noise_pct` where `method` is `band`.
 - **Breaking:** Publish the AsyncAPI description of the logs as `schemas/asyncapi.json` instead of
   `schemas/asyncapi.yaml`; point any tool that reads it at the new file.
 
@@ -45,16 +50,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Round the smallest detectable change up in the text table, so it never promises to detect a
   smaller change than the run could.
 - Accept a `:/` commit-message search as a target, and on Windows a revision that holds a character
-  file names forbid, and refuse a `^` negated revision up front instead of failing later with an
-  error from git.
+  file names forbid, and refuse a `^` negated revision up front.
 - Accept a bench command or config path that holds a byte that is not UTF-8 in `measure`, `compare`
   and `doctor`, instead of refusing it as blank or crashing when a report names it.
+- Keep an event in the supervisor log when a key of the agent's tool input is not valid UTF-8, instead
+  of dropping it.
 - Take the median of very large whole-number readings instead of failing.
-- Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
-  a bench that a shell builtin or a Windows file extension resolves, and from suggesting
-  `gymrat init` for a config it would not reach.
-- Say in the progress of `iterate` that a regressed metric was not measured on the confirmation
-  rerun, instead of that its regression was not reproduced.
+- Stop `gymrat doctor` from crashing on a bench directory it cannot search, misreporting whether the
+  shell can find the bench, and suggesting a `gymrat init` command that would not work.
+- Keep a runbook that is a symlink to a file when `gymrat init` runs, instead of refusing it, and
+  warn when a failed run could not remove a file it had created.
+- Refuse to launch `gymrat supervise` without a usable runbook before it opens a session and measures
+  the baseline, instead of after.
+
+### Removed
+
+- **Breaking:** Remove `band_pct` from each candidate of a metric in the `compare --format json`
+  document; read `noise_pct` where `method` is `band`.
 
 ## [0.23.0] - 2026-12-12
 
@@ -159,9 +171,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Kill a run's child process groups at once on a second termination signal, and ignore a third.
 - Record and trace the session setup and baseline measurement that `supervise` runs before launching
   the agent, like any other command.
-- Use the Wilcoxon signed-rank sum of the paired differences as the permutation test's statistic,
-  instead of the percentage change between medians, so gymrat now reports a shift that every pair
-  shows and may no longer report a change that one outlying pair carries.
+- Report a shift that every pair of samples shows, and stop reporting some changes that one outlying
+  pair carries.
 
 ### Fixed
 

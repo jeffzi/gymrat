@@ -34,7 +34,6 @@ cross-field checks share.
 import dataclasses
 import json
 import os
-import stat
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -63,6 +62,7 @@ from gymrat.utils import (
     expected_got,
     first_set,
     is_blank,
+    is_regular_file,
     os_error_reason,
     parse_bounded_positive_int,
     phrase_for_error,
@@ -848,15 +848,12 @@ def _resolve_runbook(
         # named would land beside the link there.
         base = base.resolve()
     resolved = _absolute_as_opened(base / config.runbook)
-    try:
-        info = Path(resolved).stat()
-    except FileNotFoundError:
-        info = None
-    except (OSError, ValueError) as exc:
+    is_file = is_regular_file(Path(resolved))
+    if isinstance(is_file, OSError):
         shown = json.dumps(config.runbook)
-        problems.append(f"Cannot read runbook path {shown}: {os_error_reason(exc)}")
+        problems.append(f"Cannot read runbook path {shown}: {os_error_reason(is_file)}")
         return config
-    if info is None or not stat.S_ISREG(info.st_mode):
+    if not is_file:
         problems.append(
             invalid_value_message("runbook", "a path to an existing file", config.runbook)
         )

@@ -1,9 +1,11 @@
-"""Shared report inputs for ``gymrat.doctor`` tests.
+"""Shared report inputs and lookups for ``gymrat.doctor`` tests.
 
 This is test-support code, not a test module: it carries no test functions of
 its own. :func:`environment_info` builds the version and platform context a
 doctor report opens with, and :func:`doctor_report` and
-:func:`single_check_report` build whole reports on it.
+:func:`single_check_report` build whole reports on it. :func:`find_check`,
+:func:`report_check` and :func:`names_and_statuses` read checks back out of a
+section or report.
 """
 
 from __future__ import annotations
@@ -45,3 +47,22 @@ def single_check_report(check: Check, title: str = "Environment") -> DoctorRepor
         The assembled report.
     """
     return doctor_report([CheckSection(title=title, checks=[check])])
+
+
+def find_check(section: CheckSection, name: str) -> Check:
+    """The first check of ``section`` named ``name``, failing the test when there is none."""
+    match = next((check for check in section.checks if check.name == name), None)
+    assert match is not None, f"no check named {name!r}"
+    return match
+
+
+def report_check(report: DoctorReport, title: str, name: str) -> Check:
+    """The check named ``name`` in ``report``'s section titled ``title``, failing without one."""
+    section = next((section for section in report.sections if section.title == title), None)
+    assert section is not None, f"no section named {title!r}"
+    return find_check(section, name)
+
+
+def names_and_statuses(section: CheckSection) -> list[tuple[str, str]]:
+    """Each check of ``section`` as its name and status, in order."""
+    return [(check.name, check.status) for check in section.checks]

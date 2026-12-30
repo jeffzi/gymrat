@@ -1,22 +1,18 @@
-"""Command-level tests for ``gymrat init``.
-
-Each case drives the assembled app through :class:`typer.testing.CliRunner`. The
-non-interactive command takes ``--bench`` and optional ``--no-runbook`` /
-``--no-skill`` flags, builds a :class:`ScaffoldRequest`, and delegates to
-:func:`scaffold`. Usage errors and the base-directory resolution are
-exercised the way a shell would invoke them.
-"""
+"""Command-level tests for ``gymrat init``."""
 
 from collections.abc import Callable
+from itertools import takewhile
 from pathlib import Path
 
 import pytest
 
 from gymrat.agent_env import COMMAND_ORIGIN_ENV
+from gymrat.bundled_skill import read_bundled_skill
 from gymrat.cli.app import app
 from gymrat.config import CONFIG_FILENAME
-from gymrat.scaffold import DEFAULT_RUNBOOK_PATH, SKILL_RELATIVE_PATH
+from gymrat.scaffold import DEFAULT_RUNBOOK_PATH
 from tests._ansi import strip_ansi
+from tests._skill_files import AGENTS_SKILL, CLAUDE_SKILL, plant_file
 from tests.cli._runner import (
     runner,
 )
@@ -37,32 +33,38 @@ def live_repo(repo: str, monkeypatch: pytest.MonkeyPatch) -> str:
 
 _CONFIG_CREATED = f"created at {CONFIG_FILENAME}"
 _RUNBOOK_CREATED = f"created at {DEFAULT_RUNBOOK_PATH}"
-_SKILL_CREATED = f"created at {Path(SKILL_RELATIVE_PATH)}"
+_SKILLS_CREATED = [f"created at {Path(AGENTS_SKILL)}", f"created at {Path(CLAUDE_SKILL)}"]
 
 
 def _leave_base_empty(_base: Path) -> None:
     """Start from a base directory holding no init artifact."""
 
 
-def _plant_runbook(base: Path) -> None:
-    """Leave a runbook at ``base`` from an earlier run."""
-    (base / DEFAULT_RUNBOOK_PATH).write_text("# Existing\n", encoding="utf-8")
+def _plant_outdated_and_current_skill_copies(base: Path) -> None:
+    """Leave an outdated ``.agents`` copy and an up-to-date ``.claude`` one at ``base``."""
+    for copy, text in ((AGENTS_SKILL, "# Outdated\n"), (CLAUDE_SKILL, read_bundled_skill())):
+        plant_file(base / copy, text.encode())
 
 
 @pytest.mark.parametrize(
     ("arrange", "flags", "summary"),
     [
         pytest.param(
-            _plant_runbook,
-            [],
-            [_CONFIG_CREATED, f"already exists at {DEFAULT_RUNBOOK_PATH}", _SKILL_CREATED],
-            id="runbook-already-existed",
-        ),
-        pytest.param(
             _leave_base_empty,
             ["--no-runbook"],
-            [_CONFIG_CREATED, "declined", _SKILL_CREATED],
+            [_CONFIG_CREATED, "declined", *_SKILLS_CREATED],
             id="runbook-declined",
+        ),
+        pytest.param(
+            _plant_outdated_and_current_skill_copies,
+            [],
+            [
+                _CONFIG_CREATED,
+                _RUNBOOK_CREATED,
+                f"updated at {Path(AGENTS_SKILL)}",
+                f"already exists at {Path(CLAUDE_SKILL)}",
+            ],
+            id="skill-copy-updated",
         ),
         pytest.param(
             _leave_base_empty,
@@ -80,9 +82,11 @@ def test_init_when_scaffolding_succeeds_does_list_each_artifact_with_its_status(
 
     result = runner.invoke(app, ["init", "--bench", "npm run bench", *flags])
 
-    artifact_lines = strip_ansi(result.stdout).splitlines()[:3]
+    # Artifact lines read "<label>: <status>" and come first; the next steps follow.
+    lines = takewhile(lambda line: ": " in line, strip_ansi(result.stdout).splitlines())
+    artifact_lines = (line.partition(": ") for line in lines)
     assert result.exit_code == 0
-    assert [line.split(": ", 1)[1] for line in artifact_lines] == summary
+    assert [status for _label, _separator, status in artifact_lines] == summary
 
 
 # ---------------------------------------------------------------------------
