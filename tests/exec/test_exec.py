@@ -27,8 +27,10 @@ from typing import Any
 import pytest
 
 from gymrat import exec as exec_mod
+from gymrat import process_group
 from gymrat.exec import ExecOptions, ExecResult, exec_argv
 from gymrat.exec import exec as run_exec
+from tests._clock import install_wait_clock
 from tests._exec_fixtures import (
     OVERRUN_KEPT_BYTES,
     SMALL_CAP,
@@ -44,6 +46,7 @@ from tests._exec_fixtures import (
 )
 from tests._process_helpers import (
     REAL_KILLPG,
+    StubCLibrary,
     killpg_warnings,
     wait_for_pid_file,
     wait_until_dead,
@@ -420,7 +423,7 @@ async def test_kill_live_process_groups_when_group_leader_exited_does_still_sign
 
 
 # ---------------------------------------------------------------------------
-# a sweep step that raises
+# a sweep step that raises or is refused
 # ---------------------------------------------------------------------------
 
 # A group that ignores the stop request, so only the kill step ends it.
@@ -543,3 +546,42 @@ async def test_kill_live_process_groups_when_warnings_are_errors_and_a_step_rais
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         exec_mod.kill_live_process_groups()
+
+
+# How far past its grace the sweep's wait may run on the fake clock: one poll.
+_GROUP_POLL_S = 0.01
+
+
+async def test_kill_live_process_groups_when_groups_refuse_every_signal_does_signal_each_without_delaying_the_others(
+    spawned_processes: list[asyncio.subprocess.Process],
+    make_opts: Callable[..., ExecOptions],
+    monkeypatch: pytest.MonkeyPatch,
+    recwarn: pytest.WarningsRecorder,
+    background_runs: list[ExecTask],
+) -> None:
+    await _start_term_ignoring_runs(spawned_processes, make_opts, background_runs)
+    groups = [proc.pid for proc in spawned_processes]
+    first_sent: dict[int, dict[int, float]] = {signal.SIGTERM: {}, signal.SIGKILL: {}}
+
+    def refuse(group_pid: int, signal_number: int) -> None:
+        if signal_number:
+            first_sent[signal_number].setdefault(group_pid, clock.now)
+        raise PermissionError(errno.EPERM, os.strerror(errno.EPERM))
+
+    # Only macOS signals a refusing group again, and a listing that fails never
+    # shows the group settled, so each refusal lasts as long as it is allowed to.
+    # The patches end with the sweep: the runs settle after it on the real system.
+    with monkeypatch.context() as patched:
+        clock = install_wait_clock(patched, process_group)
+        patched.setattr(exec_mod, "TERMINATE_GRACE_S", _SWEEP_GRACE_S)
+        patched.setattr(exec_mod, "NESTING_DEPTH", 0)
+        patched.setattr(process_group, "c_library", lambda: StubCLibrary(errno.EINVAL))
+        patched.setattr(sys, "platform", "darwin")
+        patched.setattr(os, "killpg", refuse)
+
+        exec_mod.kill_live_process_groups()
+
+    grace_end = pytest.approx(_SWEEP_GRACE_S, abs=_GROUP_POLL_S)
+    assert first_sent[signal.SIGTERM] == dict.fromkeys(groups, 0.0)
+    assert first_sent[signal.SIGKILL] == dict.fromkeys(groups, grace_end)
+    assert [len(killpg_warnings(recwarn, group)) for group in groups] == [1, 1]
