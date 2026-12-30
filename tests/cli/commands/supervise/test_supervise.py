@@ -33,7 +33,7 @@ from gymrat.cli.supervise.reducer import loop_plain_text
 from gymrat.config import CliFlags, resolve_config
 from gymrat.errors import GymratError
 from gymrat.loop.stop_condition import stop_condition
-from gymrat.session.paths import SESSION_DIR_NAME, budget_path
+from gymrat.session.paths import SESSION_DIR_NAME, budget_path, session_jsonl_path
 from gymrat.session.records import SessionLogRecord
 from gymrat.session.store import ReadSessionResult, fold_session, read_session_records
 from gymrat.signals import install_termination_cleanup
@@ -52,6 +52,7 @@ from tests.cli.commands.supervise._seams import (
     default_log_path,
     finishing_script,
     install_driver,
+    ready_config,
     ready_session,
     run,
 )
@@ -255,6 +256,20 @@ def test_supervise_when_preflight_meets_a_stop_condition_does_not_show_the_agent
     assert error.hint is not None
     assert str(error) in shown
     assert _one_line(error.hint) not in shown
+
+
+def test_supervise_when_runbook_cannot_be_used_does_refuse_before_opening_a_session(
+    repo: str, monkeypatch: pytest.MonkeyPatch
+):
+    ready_config(repo)
+    (Path(repo) / "runbook.md").write_bytes(b"\x80 not UTF-8")
+    install_driver(monkeypatch, finishing_script(repo))
+
+    result = run("--allow-dirty")
+
+    assert result.exit_code == 2
+    assert "runbook.md" in stderr_text(result)
+    assert not Path(session_jsonl_path(repo)).exists()
 
 
 def test_supervise_when_preflight_raises_another_error_does_exit_two(ready_repo: str):
