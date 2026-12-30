@@ -10,18 +10,7 @@ import pytest
 
 from gymrat.bundled_skill import read_bundled_skill
 from gymrat.errors import GymratError
-
-
-def _install_package_root(monkeypatch: pytest.MonkeyPatch, root: Traversable) -> None:
-    """Make the package-data lookup answer with ``root`` as the package root."""
-
-    def package_root(_package: str) -> Traversable:
-        return root
-
-    monkeypatch.setattr(
-        resources, "files", create_autospec(resources.files, side_effect=package_root)
-    )
-
+from tests._skill_files import install_package_root
 
 # ---------------------------------------------------------------------------
 # read_bundled_skill failures
@@ -92,7 +81,7 @@ def test_read_bundled_skill_when_read_fails_does_raise_naming_the_resolved_locat
     tmp_path: Path,
 ):
     root, resource = build_package(tmp_path)
-    _install_package_root(monkeypatch, root)
+    install_package_root(monkeypatch, root)
 
     with pytest.raises(GymratError) as caught:
         read_bundled_skill()

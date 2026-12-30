@@ -6,8 +6,9 @@ not required. Re-running over an existing ``gymrat.toml`` or runbook leaves that
 file alone, fills in whatever else is missing, and replaces a copy of the skill
 file that differs from the packaged one, so ``--bench`` is only required when
 there is no config yet. The artifact summary, with one line per copy of the skill
-file, is written to stdout. While a supervised run is live, the command is
-refused: scaffolding is not part of the loop.
+file (a single line when they are declined), is written to stdout. While a
+supervised run is live, the command is refused: scaffolding is not part of the
+loop.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from gymrat.config import find_implicit_base
 from gymrat.errors import GymratError
 from gymrat.report.style import format_hint, render_lines
 from gymrat.scaffold import (
+    ArtifactStatus,
     ScaffoldArtifact,
     ScaffoldRequest,
     ScaffoldResult,
@@ -41,7 +43,7 @@ _NoRunbookOption = Annotated[bool, typer.Option("--no-runbook", help="skip the r
 _NoSkillOption = Annotated[bool, typer.Option("--no-skill", help="skip the skill files")]
 
 
-_STATUS_VERBS = {
+_STATUS_VERBS: dict[ArtifactStatus, str] = {
     "created": "created at",
     "updated": "updated at",
     "exists": "already exists at",
@@ -53,7 +55,7 @@ def _format_artifact(label: str, artifact: ScaffoldArtifact, base_dir: str) -> s
         return f"  {label} declined"
     # Navigable from the user's cwd, not from the project root.
     display = (Path(base_dir) / artifact.path).absolute().relative_to(Path.cwd(), walk_up=True)
-    return f"  {label} {_STATUS_VERBS[artifact.status]} {display}"
+    return escape(f"  {label} {_STATUS_VERBS[artifact.status]} {display}")
 
 
 def _format_summary(result: ScaffoldResult, base_dir: str, *, color: bool | None = None) -> str:
@@ -63,9 +65,9 @@ def _format_summary(result: ScaffoldResult, base_dir: str, *, color: bool | None
     )
     doc = "\n".join(
         [
-            escape(_format_artifact("Config:", result.config, base_dir)),
-            escape(_format_artifact("Runbook:", result.runbook, base_dir)),
-            *(escape(line) for line in skill_lines),
+            _format_artifact("Config:", result.config, base_dir),
+            _format_artifact("Runbook:", result.runbook, base_dir),
+            *skill_lines,
             format_hint("Run `gymrat doctor` to verify the setup."),
         ]
     )

@@ -12,9 +12,9 @@ one that differs from the packaged text is replaced and reported as ``updated``.
 Every artifact is written atomically, and a config or runbook that appears
 mid-run is kept. If a write fails, each artifact this run created is removed and
 each skill copy it replaced gets its previous bytes back, so no partial scaffold
-is left. The directories this run created go too, unless something else has put
-a file in one since: a directory that is no longer empty is left, along with its
-ancestors.
+is left; a file that could not be removed or restored is named in a warning. The
+directories this run created go too, unless something else has put a file in one
+since: a directory that is no longer empty is left, along with its ancestors.
 """
 
 import contextlib
@@ -28,7 +28,10 @@ from gymrat.config import CONFIG_FILENAME, validate_config_dict
 from gymrat.errors import GymratError
 from gymrat.utils import (
     create_text_atomic,
+    is_regular_file,
+    os_error_reason,
     toml_basic_string,
+    warn_to_stderr,
     write_bytes_atomic,
     write_text_atomic,
 )
@@ -186,7 +189,7 @@ def _write_artifact(
             return ScaffoldArtifact(path=relative, status="exists")
     except OSError as exc:
         msg = f"Cannot write {full_path}"
-        raise GymratError(msg, hint=str(exc)) from exc
+        raise GymratError(msg, hint=os_error_reason(exc)) from exc
     return ScaffoldArtifact(path=relative, status="created")
 
 
@@ -247,10 +250,14 @@ def _install_skill_copy(
             return artifact
         # Recorded ahead of the write, so an interrupt right after it still restores the copy.
         replaced[full_path] = full_path.read_bytes()
+    except OSError as exc:
+        msg = f"Cannot read {full_path}"
+        raise GymratError(msg, hint=os_error_reason(exc)) from exc
+    try:
         write_text_atomic(full_path, packaged)
     except OSError as exc:
         msg = f"Cannot write {full_path}"
-        raise GymratError(msg, hint=str(exc)) from exc
+        raise GymratError(msg, hint=os_error_reason(exc)) from exc
     return ScaffoldArtifact(path=relative, status="updated")
 
 
@@ -282,7 +289,7 @@ def _prepare_config(request: ScaffoldRequest) -> str:
 
 def _blocking_path(base_dir: Path, relative: str, *, follow_symlink: bool) -> str | None:
     full = base_dir / relative
-    if full.is_symlink() and not (follow_symlink and full.is_file()):
+    if full.is_symlink() and not (follow_symlink and is_regular_file(full) is True):
         return relative
     if full.exists() and not full.is_file():
         return relative
@@ -301,9 +308,9 @@ def _blocked_paths(base_dir: Path, relatives: Iterable[str]) -> list[str]:
     """The entries that occupy or cut off one of the artifact paths ``relatives``.
 
     Symlinks (including dangling ones) are blocked — writing through a symlink
-    would place the content at a location the user did not choose. The one
-    exception is a config symlink that leads to a regular file: an existing
-    config is never written, so following the link only reads it.
+    would place the content at a location the user did not choose. The
+    exception is a config or runbook symlink that leads to a regular file: an
+    existing config or runbook is never written, so nothing goes through the link.
     Directories are blocked because they cannot be opened as regular files. A
     path is also blocked when one of its directories below ``base_dir`` is a
     file or a symlink that does not lead to a directory.
@@ -325,33 +332,43 @@ def _blocked_paths(base_dir: Path, relatives: Iterable[str]) -> list[str]:
     for relative in relatives:
         try:
             blocking = _blocking_path(
-                base_dir, relative, follow_symlink=relative == CONFIG_FILENAME
+                base_dir,
+                relative,
+                follow_symlink=relative in (CONFIG_FILENAME, DEFAULT_RUNBOOK_PATH),
             )
         except OSError as error:
-            msg = f"Cannot access {base_dir / relative}: {error}"
+            msg = f"Cannot access {base_dir / relative}: {os_error_reason(error)}"
             raise GymratError(msg, hint="Check directory permissions.") from error
         if blocking is not None:
             blocked.append(blocking)
     return blocked
 
 
-def blocked_skill_paths(base_dir: Path) -> list[str]:
-    """The entries that make init refuse to install the copies of the skill file.
+def blocked_init_paths(base_dir: Path) -> list[str]:
+    """The entries that make init refuse to write the config, runbook, or skill copies.
 
     Args:
-        base_dir: The project root the copies belong to.
+        base_dir: The project root the artifacts belong to.
 
     Returns:
-        Relative to ``base_dir``, each copy's path that holds something other
-        than a regular file, a symlink included, or the non-directory standing
-        where one of its directories belongs. A copy whose path cannot be
-        checked adds nothing and does not hide what blocks the other one.
+        Relative to ``base_dir``, each artifact path that holds something other
+        than a regular file, or the non-directory standing where one of its
+        directories belongs. A symlink counts too, except a ``gymrat.toml`` or
+        runbook that leads to a regular file. A path that cannot be checked
+        adds nothing and does not hide what blocks the others.
     """
     blocked: list[str] = []
-    for relative in SKILL_RELATIVE_PATHS:
+    for relative in (CONFIG_FILENAME, DEFAULT_RUNBOOK_PATH, *SKILL_RELATIVE_PATHS):
         with contextlib.suppress(GymratError):
             blocked.extend(_blocked_paths(base_dir, [relative]))
     return blocked
+
+
+def _holds(path: Path, content: bytes) -> bool:
+    try:
+        return path.read_bytes() == content
+    except OSError:
+        return False
 
 
 def _roll_back(
@@ -362,9 +379,10 @@ def _roll_back(
 ) -> None:
     """Undo what this run wrote, and nothing else.
 
-    A step that fails is skipped, so the error that triggered the rollback is
-    the one that propagates. That is also what keeps a directory someone else
-    has since put a file in: removing a non-empty directory fails.
+    A step that fails never raises, so the error that triggered the rollback is
+    the one that propagates. A file left in the wrong state is named in a
+    warning on stderr. A directory that cannot be removed is left without one:
+    that is what keeps a directory someone else has since put a file in.
 
     Args:
         base_dir: The project root the artifact paths are relative to.
@@ -376,12 +394,22 @@ def _roll_back(
             its full path.
     """
     for path, previous in replaced.items():
-        with contextlib.suppress(OSError):
+        try:
             write_bytes_atomic(path, previous)
+        except OSError as error:
+            # A copy whose replacement never landed still holds its previous bytes.
+            if not _holds(path, previous):
+                warn_to_stderr(
+                    f"warning: could not restore the previous content of {path}: "
+                    f"{os_error_reason(error)}"
+                )
     for artifact in artifacts:
         if artifact.status == "created":
-            with contextlib.suppress(OSError):
-                (base_dir / artifact.path).unlink(missing_ok=True)
+            path = base_dir / artifact.path
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                warn_to_stderr(f"warning: could not remove {path}: {os_error_reason(error)}")
     for directory in reversed(created_directories):
         with contextlib.suppress(OSError):
             directory.rmdir()
@@ -397,7 +425,8 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
     text is replaced and reported as ``updated``. A failure leaves no partial
     scaffold behind: the files and the directories this run created are removed,
     except a directory that is no longer empty, and a replaced copy gets its
-    previous bytes back.
+    previous bytes back. A file this could not be done for is named in a
+    warning on stderr.
 
     Args:
         base_dir: The project root to scaffold into.
@@ -410,17 +439,18 @@ def scaffold(base_dir: str | Path, request: ScaffoldRequest) -> ScaffoldResult:
     Raises:
         GymratError: When no config exists and ``request.bench`` is None, the
             config fails validation, the bundled skill cannot be read, a
-            non-regular file (directory, symlink) occupies an artifact path, a
-            file or dangling symlink stands where one of its directories
-            belongs, an artifact path cannot be checked, or a filesystem error
-            prevents reading a skill copy or writing an artifact.
+            directory or a symlink occupies an artifact path (a config or
+            runbook symlink that leads to a regular file is accepted), a file
+            or dangling symlink stands where one of its directories belongs, an
+            artifact path cannot be checked, or a filesystem error prevents
+            reading a skill copy or writing an artifact.
     """
     base_dir = Path(base_dir)
     config_path = base_dir / CONFIG_FILENAME
     try:
         config_exists = config_path.exists()
     except OSError as error:
-        msg = f"Cannot access {config_path}: {error}"
+        msg = f"Cannot access {config_path}: {os_error_reason(error)}"
         raise GymratError(msg, hint="Check directory permissions.") from error
 
     requested = [CONFIG_FILENAME]

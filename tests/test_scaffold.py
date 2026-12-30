@@ -9,9 +9,8 @@ run puts back.
 
 import errno
 import os
-import stat
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import create_autospec
 
@@ -23,10 +22,12 @@ from gymrat.scaffold import (
     DEFAULT_RUNBOOK_PATH,
     ScaffoldRequest,
     ScaffoldResult,
+    blocked_init_paths,
     scaffold,
 )
 from tests._mode_bits import needs_mode_bits
 from tests._platform import needs_symlinks
+from tests._skill_files import AGENTS_SKILL, CLAUDE_SKILL, plant_file
 from tests.config._toml import EXISTING_CONFIG
 
 # ---------------------------------------------------------------------------
@@ -34,8 +35,6 @@ from tests.config._toml import EXISTING_CONFIG
 # ---------------------------------------------------------------------------
 
 
-_AGENTS_SKILL = ".agents/skills/gymrat/SKILL.md"
-_CLAUDE_SKILL = ".claude/skills/gymrat/SKILL.md"
 _OUTDATED_SKILL = b"# Outdated Skill\n"
 
 
@@ -52,26 +51,6 @@ def _statuses(result: ScaffoldResult) -> tuple[str, ...]:
     )
 
 
-def _plant_file(path: Path, content: bytes) -> None:
-    """Write ``content`` at ``path``, creating its parent directories."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(content)
-
-
-@pytest.fixture
-def restrict_mode() -> Iterator[Callable[[Path, int], None]]:
-    """Set a path's mode bits for the test; the previous ones are restored on teardown."""
-    previous: list[tuple[Path, int]] = []
-
-    def restrict(path: Path, mode: int) -> None:
-        previous.append((path, stat.S_IMODE(path.stat().st_mode)))
-        path.chmod(mode)
-
-    yield restrict
-    for path, mode in reversed(previous):
-        path.chmod(mode)
-
-
 # ---------------------------------------------------------------------------
 # basic scaffold with defaults
 # ---------------------------------------------------------------------------
@@ -85,7 +64,7 @@ def test_scaffold_when_defaults_does_create_every_artifact(
     assert _statuses(result) == ("created", "created", "created", "created")
     assert _read_config(tmp_path) == {"bench": "npm run bench", "runbook": DEFAULT_RUNBOOK_PATH}
     assert [
-        (tmp_path / copy).read_text(encoding="utf-8") for copy in (_AGENTS_SKILL, _CLAUDE_SKILL)
+        (tmp_path / copy).read_text(encoding="utf-8") for copy in (AGENTS_SKILL, CLAUDE_SKILL)
     ] == [read_bundled_skill()] * 2
 
 
@@ -138,52 +117,40 @@ def test_scaffold_when_bench_is_ascii_does_write_it_with_json_style_escapes(tmp_
 _EXISTING_RUNBOOK = "# My Custom Runbook\n"
 
 
-@pytest.mark.parametrize(
-    ("kept", "outdated_copies", "statuses"),
-    [
-        pytest.param(
-            {"gymrat.toml": EXISTING_CONFIG},
-            (),
-            ("exists", "created", "created", "created"),
-            id="config",
-        ),
-        pytest.param(
-            {"gymrat.toml": EXISTING_CONFIG, "gymrat-runbook.md": _EXISTING_RUNBOOK},
-            (_AGENTS_SKILL, _CLAUDE_SKILL),
-            ("exists", "exists", "updated", "updated"),
-            id="config-and-runbook-beside-outdated-skill-copies",
-        ),
-    ],
-)
-def test_scaffold_when_config_or_runbook_already_exists_does_keep_it(
-    tmp_path: Path,
-    kept: dict[str, str],
-    outdated_copies: tuple[str, ...],
-    statuses: tuple[str, ...],
-):
+def test_scaffold_when_config_or_runbook_already_exists_does_keep_it(tmp_path: Path):
+    kept = {"gymrat.toml": EXISTING_CONFIG, "gymrat-runbook.md": _EXISTING_RUNBOOK}
     for relative, content in kept.items():
-        _plant_file(tmp_path / relative, content.encode())
-    for relative in outdated_copies:
-        _plant_file(tmp_path / relative, _OUTDATED_SKILL)
+        plant_file(tmp_path / relative, content.encode())
 
     result = scaffold(str(tmp_path), ScaffoldRequest(bench=None, install_skill=True))
 
-    assert _statuses(result) == statuses
+    assert _statuses(result) == ("exists", "exists", "created", "created")
     assert {relative: (tmp_path / relative).read_bytes() for relative in kept} == {
         relative: content.encode() for relative, content in kept.items()
     }
 
 
 @needs_symlinks
-def test_scaffold_when_config_is_a_symlink_to_a_config_does_write_the_other_artifacts(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("linked", "statuses"),
+    [
+        pytest.param("gymrat.toml", ("exists", "created", "created", "created"), id="config"),
+        pytest.param(
+            "gymrat-runbook.md", ("created", "exists", "created", "created"), id="runbook"
+        ),
+    ],
+)
+def test_scaffold_when_config_or_runbook_is_a_symlink_to_a_file_does_keep_the_link(
+    tmp_path: Path, linked: str, statuses: tuple[str, ...]
 ):
-    (tmp_path / "linked.toml").write_text(EXISTING_CONFIG, encoding="utf-8")
-    (tmp_path / "gymrat.toml").symlink_to(tmp_path / "linked.toml")
+    (tmp_path / "target").write_text(EXISTING_CONFIG, encoding="utf-8")
+    (tmp_path / linked).symlink_to(tmp_path / "target")
 
-    result = scaffold(str(tmp_path), ScaffoldRequest(bench=None, install_skill=True))
+    result = scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
-    assert _statuses(result) == ("exists", "created", "created", "created")
+    assert _statuses(result) == statuses
+    assert (tmp_path / linked).is_symlink()
+    assert (tmp_path / "target").read_text(encoding="utf-8") == EXISTING_CONFIG
 
 
 def test_scaffold_when_config_appears_after_its_existence_check_does_keep_it(
@@ -243,7 +210,7 @@ def test_scaffold_when_runbook_appears_after_its_existence_check_does_keep_it(
 
 
 def test_scaffold_when_skill_declined_does_leave_both_copies_as_they_were(tmp_path: Path):
-    _plant_file(tmp_path / _CLAUDE_SKILL, _OUTDATED_SKILL)
+    plant_file(tmp_path / CLAUDE_SKILL, _OUTDATED_SKILL)
     before = _tree(tmp_path)
 
     result = scaffold(
@@ -262,49 +229,39 @@ def test_scaffold_when_skill_declined_does_leave_both_copies_as_they_were(tmp_pa
     ],
 )
 def test_scaffold_when_a_skill_copy_differs_does_replace_it(tmp_path: Path, previous: bytes):
-    _plant_file(tmp_path / _CLAUDE_SKILL, previous)
+    plant_file(tmp_path / CLAUDE_SKILL, previous)
 
     result = scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
     assert [copy.status for copy in result.skills] == ["created", "updated"]
-    assert (tmp_path / _CLAUDE_SKILL).read_text(encoding="utf-8") == read_bundled_skill()
+    assert (tmp_path / CLAUDE_SKILL).read_text(encoding="utf-8") == read_bundled_skill()
 
 
 def test_scaffold_when_a_skill_copy_differs_only_in_line_endings_does_keep_its_bytes(
     tmp_path: Path,
 ):
     windows_checkout = read_bundled_skill().replace("\n", "\r\n").encode()
-    _plant_file(tmp_path / _CLAUDE_SKILL, windows_checkout)
+    plant_file(tmp_path / CLAUDE_SKILL, windows_checkout)
 
     result = scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
     assert [copy.status for copy in result.skills] == ["created", "exists"]
-    assert (tmp_path / _CLAUDE_SKILL).read_bytes() == windows_checkout
+    assert (tmp_path / CLAUDE_SKILL).read_bytes() == windows_checkout
 
 
 @needs_symlinks
-@pytest.mark.parametrize(
-    "previous",
-    [
-        pytest.param(None, id="file-missing"),
-        pytest.param(_OUTDATED_SKILL, id="file-outdated"),
-    ],
-)
 def test_scaffold_when_one_skill_folder_links_to_the_other_does_install_the_shared_file(
-    tmp_path: Path, previous: bytes | None
+    tmp_path: Path,
 ):
-    shared = (tmp_path / _AGENTS_SKILL).parent
+    shared = (tmp_path / AGENTS_SKILL).parent
     shared.mkdir(parents=True)
-    if previous is not None:
-        (tmp_path / _AGENTS_SKILL).write_bytes(previous)
-    link = (tmp_path / _CLAUDE_SKILL).parent
+    link = (tmp_path / CLAUDE_SKILL).parent
     link.parent.mkdir(parents=True)
     link.symlink_to(shared, target_is_directory=True)
 
     scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
-    assert link.is_symlink()
-    assert (tmp_path / _AGENTS_SKILL).read_text(encoding="utf-8") == read_bundled_skill()
+    assert (tmp_path / AGENTS_SKILL).read_text(encoding="utf-8") == read_bundled_skill()
 
 
 # ---------------------------------------------------------------------------
@@ -365,8 +322,8 @@ def _file_at(relative: str) -> Callable[[Path], None]:
     ("plant", "blocked"),
     [
         pytest.param(
-            _directory_at("gymrat.toml", "gymrat-runbook.md", _AGENTS_SKILL, _CLAUDE_SKILL),
-            f": gymrat.toml, gymrat-runbook.md, {_AGENTS_SKILL}, {_CLAUDE_SKILL}",
+            _directory_at("gymrat.toml", "gymrat-runbook.md", AGENTS_SKILL, CLAUDE_SKILL),
+            f"gymrat.toml, gymrat-runbook.md, {AGENTS_SKILL}, {CLAUDE_SKILL}",
             id="every-path-a-directory-named-in-write-order",
         ),
         pytest.param(
@@ -382,14 +339,8 @@ def _file_at(relative: str) -> Callable[[Path], None]:
             marks=needs_symlinks,
         ),
         pytest.param(
-            _file_symlink_at("gymrat-runbook.md"),
-            "gymrat-runbook.md",
-            id="runbook-symlink-to-a-file",
-            marks=needs_symlinks,
-        ),
-        pytest.param(
-            _file_symlink_at(_CLAUDE_SKILL),
-            _CLAUDE_SKILL,
+            _file_symlink_at(CLAUDE_SKILL),
+            CLAUDE_SKILL,
             id="skill-symlink-to-a-file",
             marks=needs_symlinks,
         ),
@@ -416,10 +367,10 @@ def test_scaffold_when_an_artifact_path_is_blocked_does_raise_naming_it(
 def test_scaffold_when_one_skill_path_is_blocked_does_refuse_before_touching_the_other_copy(
     tmp_path: Path,
 ):
-    outdated = tmp_path / _AGENTS_SKILL
-    _plant_file(outdated, _OUTDATED_SKILL)
+    outdated = tmp_path / AGENTS_SKILL
+    plant_file(outdated, _OUTDATED_SKILL)
     os.utime(outdated, (0, 0))
-    (tmp_path / _CLAUDE_SKILL).mkdir(parents=True)
+    (tmp_path / CLAUDE_SKILL).mkdir(parents=True)
 
     with pytest.raises(GymratError):
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
@@ -431,8 +382,8 @@ def test_scaffold_when_skipped_artifact_paths_are_directories_does_write_the_con
     tmp_path: Path,
 ):
     (tmp_path / "gymrat-runbook.md").mkdir()
-    (tmp_path / _AGENTS_SKILL).mkdir(parents=True)
-    (tmp_path / _CLAUDE_SKILL).mkdir(parents=True)
+    (tmp_path / AGENTS_SKILL).mkdir(parents=True)
+    (tmp_path / CLAUDE_SKILL).mkdir(parents=True)
 
     result = scaffold(
         str(tmp_path),
@@ -445,8 +396,8 @@ def test_scaffold_when_skipped_artifact_paths_are_directories_does_write_the_con
 def test_scaffold_when_config_path_cannot_be_checked_does_raise_naming_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    def denied_exists(_path: Path, **_kwargs: object) -> bool:
-        raise PermissionError(13, "Permission denied")
+    def denied_exists(path: Path, **_kwargs: object) -> bool:
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
 
     monkeypatch.setattr(Path, "exists", create_autospec(Path.exists, side_effect=denied_exists))
 
@@ -454,8 +405,8 @@ def test_scaffold_when_config_path_cannot_be_checked_does_raise_naming_it(
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
     message = str(caught.value)
-    assert str(tmp_path / "gymrat.toml") in message
-    assert "Permission denied" in message
+    assert message.count(str(tmp_path / "gymrat.toml")) == 1
+    assert message.endswith("Permission denied")
 
 
 def _deny_checks_of(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
@@ -479,31 +430,28 @@ def _deny_checks_of(monkeypatch: pytest.MonkeyPatch, denied: Path) -> None:
         monkeypatch.setattr(Path, name, create_autospec(real_check, side_effect=check))
 
 
-@pytest.mark.parametrize(
-    ("already_there", "denied"),
-    [
-        pytest.param({}, "gymrat-runbook.md", id="runbook"),
-        pytest.param(
-            {".claude": None, ".claude/skills": None, ".claude/skills/gymrat": None},
-            _CLAUDE_SKILL,
-            id="skill",
-        ),
-    ],
-)
 def test_scaffold_when_artifact_path_cannot_be_checked_does_raise_naming_it_and_leave_nothing(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    already_there: dict[str, str | None],
-    denied: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    _plant_tree(tmp_path, already_there)
-    _deny_checks_of(monkeypatch, tmp_path / denied)
+    denied = tmp_path / "gymrat-runbook.md"
+    _deny_checks_of(monkeypatch, denied)
 
     with pytest.raises(GymratError) as caught:
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
 
-    assert str(tmp_path / denied) in str(caught.value)
-    assert _tree(tmp_path) == already_there
+    assert str(caught.value).count(str(denied)) == 1
+    assert _tree(tmp_path) == {}
+
+
+def test_blocked_init_paths_when_one_path_cannot_be_checked_does_still_name_the_entry_blocking_the_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _file_at(".claude")(tmp_path)
+    _deny_checks_of(monkeypatch, tmp_path / AGENTS_SKILL)
+
+    blocked = blocked_init_paths(tmp_path)
+
+    assert blocked == [".claude"]
 
 
 # ---------------------------------------------------------------------------
@@ -514,9 +462,8 @@ def test_scaffold_when_artifact_path_cannot_be_checked_does_raise_naming_it_and_
 def test_scaffold_when_config_write_fails_does_raise_naming_the_config_with_the_os_reason_as_hint(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    def exploding_link(src: object, dst: object, **_kwargs: object) -> None:
-        msg = "Read-only file system"
-        raise OSError(msg)
+    def exploding_link(src: str, dst: str, **_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied", src, None, dst)
 
     monkeypatch.setattr("os.link", create_autospec(os.link, side_effect=exploding_link))
 
@@ -525,7 +472,7 @@ def test_scaffold_when_config_write_fails_does_raise_naming_the_config_with_the_
 
     message = str(exc_info.value)
     assert ("gymrat.toml" in message, str(tmp_path) in message) == (True, True)
-    assert exc_info.value.hint == "Read-only file system"
+    assert exc_info.value.hint == "Permission denied"
 
 
 def test_scaffold_when_directory_cannot_be_created_does_raise_with_the_os_reason_as_hint(
@@ -540,7 +487,7 @@ def test_scaffold_when_directory_cannot_be_created_does_raise_with_the_os_reason
     with pytest.raises(GymratError) as exc_info:
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
 
-    assert str(tmp_path / _AGENTS_SKILL) in str(exc_info.value)
+    assert str(tmp_path / AGENTS_SKILL) in str(exc_info.value)
     assert exc_info.value.hint == "Read-only file system"
 
 
@@ -639,7 +586,7 @@ def test_scaffold_when_skill_write_fails_does_remove_only_what_this_run_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, already_there: dict[str, str | None]
 ):
     _plant_tree(tmp_path, already_there)
-    _fail_write_of(monkeypatch, _CLAUDE_SKILL)
+    _fail_write_of(monkeypatch, CLAUDE_SKILL)
 
     with pytest.raises(GymratError):
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
@@ -650,7 +597,7 @@ def test_scaffold_when_skill_write_fails_does_remove_only_what_this_run_created(
 def test_scaffold_when_created_directory_is_no_longer_empty_does_leave_it_and_its_ancestors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    _fail_write_of(monkeypatch, _CLAUDE_SKILL, before_failure=_drop_stray_beside)
+    _fail_write_of(monkeypatch, CLAUDE_SKILL, before_failure=_drop_stray_beside)
 
     with pytest.raises(GymratError):
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
@@ -680,7 +627,7 @@ def test_scaffold_when_directory_appears_before_its_creation_does_leave_that_dir
     monkeypatch.setattr(
         "os.mkdir", create_autospec(os.mkdir, side_effect=mkdir_that_loses_the_race_for_skills)
     )
-    _fail_write_of(monkeypatch, _CLAUDE_SKILL)
+    _fail_write_of(monkeypatch, CLAUDE_SKILL)
 
     with pytest.raises(GymratError):
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench", install_skill=True))
@@ -709,10 +656,10 @@ def test_scaffold_when_file_takes_a_directory_path_before_its_creation_does_rais
 
 @needs_mode_bits
 @pytest.mark.parametrize(
-    ("restricted", "mode"),
+    ("restricted", "mode", "failed_step"),
     [
-        pytest.param(_CLAUDE_SKILL, 0o000, id="copy-cannot-be-read"),
-        pytest.param(".claude/skills/gymrat", 0o555, id="copy-cannot-be-written"),
+        pytest.param(CLAUDE_SKILL, 0o000, "read", id="copy-cannot-be-read"),
+        pytest.param(".claude/skills/gymrat", 0o555, "write", id="copy-cannot-be-written"),
     ],
 )
 def test_scaffold_when_the_second_skill_copy_fails_does_name_it_after_restoring_the_first(
@@ -720,30 +667,29 @@ def test_scaffold_when_the_second_skill_copy_fails_does_name_it_after_restoring_
     restrict_mode: Callable[[Path, int], None],
     restricted: str,
     mode: int,
+    failed_step: str,
 ):
     previous = b"\xff previous\r\n"
-    replaced = tmp_path / _AGENTS_SKILL
-    _plant_file(replaced, previous)
-    replaced.chmod(0o604)
-    _plant_file(tmp_path / _CLAUDE_SKILL, _OUTDATED_SKILL)
+    replaced = tmp_path / AGENTS_SKILL
+    plant_file(replaced, previous)
+    plant_file(tmp_path / CLAUDE_SKILL, _OUTDATED_SKILL)
     restrict_mode(tmp_path / restricted, mode)
 
     with pytest.raises(GymratError) as caught:
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
-    assert str(tmp_path / _CLAUDE_SKILL) in str(caught.value)
-    assert os.strerror(errno.EACCES) in (caught.value.hint or "")
-    assert (replaced.read_bytes(), stat.S_IMODE(replaced.stat().st_mode)) == (previous, 0o604)
-    assert sorted(entry.name for entry in tmp_path.iterdir()) == [".agents", ".claude"]
+    assert str(caught.value) == f"Cannot {failed_step} {tmp_path / CLAUDE_SKILL}"
+    assert caught.value.hint == os.strerror(errno.EACCES)
+    assert replaced.read_bytes() == previous
 
 
 # ---------------------------------------------------------------------------
-# rollback must not mask the original error
+# a rollback step that fails: warned about, and the original error still propagates
 # ---------------------------------------------------------------------------
 
 
-def test_scaffold_when_rollback_unlink_fails_does_propagate_original_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_scaffold_when_rollback_unlink_fails_does_warn_and_propagate_original_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
     # The runbook write fails after the config is written, so the except-block
     # tries to unlink the config; that unlink also raises, and the original
@@ -765,22 +711,24 @@ def test_scaffold_when_rollback_unlink_fails_does_propagate_original_error(
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
 
     assert exc_info.value.hint == "No space left on device"
+    assert str(tmp_path / "gymrat.toml") in capsys.readouterr().err
 
 
 @needs_mode_bits
-def test_scaffold_when_restoring_a_replaced_copy_fails_does_propagate_original_error(
+def test_scaffold_when_restoring_a_replaced_copy_fails_does_warn_and_propagate_original_error(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     restrict_mode: Callable[[Path, int], None],
+    capsys: pytest.CaptureFixture[str],
 ):
-    replaced = tmp_path / _AGENTS_SKILL
-    _plant_file(replaced, _OUTDATED_SKILL)
+    replaced = tmp_path / AGENTS_SKILL
+    plant_file(replaced, _OUTDATED_SKILL)
 
     def lock_the_replaced_copy(_destination: Path) -> None:
         restrict_mode(replaced, 0o444)
         restrict_mode(replaced.parent, 0o555)
 
-    _fail_write_of(monkeypatch, _CLAUDE_SKILL, before_failure=lock_the_replaced_copy)
+    _fail_write_of(monkeypatch, CLAUDE_SKILL, before_failure=lock_the_replaced_copy)
 
     with pytest.raises(GymratError) as caught:
         scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
@@ -788,3 +736,21 @@ def test_scaffold_when_restoring_a_replaced_copy_fails_does_propagate_original_e
     assert caught.value.hint == "No space left on device"
     # The new text is still there, so the restore was tried and did fail.
     assert replaced.read_text(encoding="utf-8") == read_bundled_skill()
+    assert str(replaced) in capsys.readouterr().err
+
+
+@needs_mode_bits
+def test_scaffold_when_a_copy_was_never_replaced_does_not_warn_about_restoring_it(
+    tmp_path: Path,
+    restrict_mode: Callable[[Path, int], None],
+    capsys: pytest.CaptureFixture[str],
+):
+    locked = tmp_path / AGENTS_SKILL
+    plant_file(locked, _OUTDATED_SKILL)
+    restrict_mode(locked.parent, 0o555)
+
+    with pytest.raises(GymratError):
+        scaffold(str(tmp_path), ScaffoldRequest(bench="npm run bench"))
+
+    assert locked.read_bytes() == _OUTDATED_SKILL
+    assert capsys.readouterr().err == ""

@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking:** Replace an installed skill file that differs from the shipped one when `gymrat init`
-  runs; pass `--no-skill` to keep yours, and move your own instructions to the runbook.
+  runs; move your own instructions to the runbook first.
 - **Breaking:** Exit `gymrat doctor` with 1, and refuse to launch `gymrat supervise`, while an
   installed skill file differs from the shipped one; after an upgrade, run
   `gymrat init --no-runbook` in each project, with `--bench "<command>"` if it has no `gymrat.toml`,
@@ -59,8 +59,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `doctor`, instead of refusing it as blank or crashing when a report names it.
 - Take the median of very large whole-number readings instead of failing.
 - Stop `gymrat doctor` from crashing on a bench directory it cannot search, from reporting as missing
-  a bench that a shell builtin or a Windows file extension resolves, and from suggesting
-  `gymrat init` for a config it would not reach.
+  a bench that a shell builtin or a Windows file extension resolves, and from suggesting a
+  `gymrat init` command that would not run or not reach the config.
+- Keep a runbook that is a symlink to a file when `gymrat init` runs, instead of refusing it.
+- Warn when a failed `gymrat init` could not restore a skill file it had replaced or remove a file it
+  had created, and say when a skill file could not be read rather than written.
+- Refuse to launch `gymrat supervise` without a usable runbook before it opens a session and measures
+  the baseline, instead of after.
 - Say in the progress of `iterate` that a regressed metric was not measured on the confirmation
   rerun, instead of that its regression was not reproduced.
 

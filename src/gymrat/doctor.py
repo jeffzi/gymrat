@@ -11,9 +11,10 @@ probe, config inspection, and section builders into an assembled report. It take
 the working directory as ``cwd``; do not read ``Path.cwd()`` inside it. Its bench
 section, built by :func:`build_bench_section`, validates bench configuration
 without executing the bench command: the adapter name resolves, a bench command
-is set, and the command's executable is on PATH or, when given as a path, present
-on disk. That section looks the executable up on ``PATH`` or on disk, so it is
-the one builder that is not pure.
+is set, and the command's executable can be found the way the platform's shell
+looks it up: a bare name on ``PATH`` (on Windows, in the bench's directory
+first), a path on disk. That lookup reads the environment and the disk, so the
+section's builder is the one that is not pure.
 
 The text renderer styles each check with a status glyph, indents continuation
 lines and hints under it, and closes with a caveat note and a status summary.
@@ -58,7 +59,7 @@ from gymrat.scaffold import (
     CLAUDE_SKILL_PATH,
     DEFAULT_RUNBOOK_PATH,
     SKILL_RELATIVE_PATHS,
-    blocked_skill_paths,
+    blocked_init_paths,
     skill_copy_matches,
 )
 from gymrat.session.paths import NotAGitRepositoryError, repo_root
@@ -159,8 +160,10 @@ class SkillFiles:
     Attributes:
         copies: The state of each copy, keyed by its path relative to the
             project root, in report order.
-        blocked_paths: The entries ``gymrat init`` refuses to write over, which
-            have to be removed before it can install a copy.
+        blocked_paths: The entries that make ``gymrat init`` refuse to run, at
+            the path of the config, the runbook or a copy; each has to be
+            removed first. One at the runbook's path does not stop
+            ``gymrat init --no-runbook``.
         config_at_root: Whether the project root has a ``gymrat.toml``; without
             one, ``gymrat init`` requires ``--bench``.
     """
@@ -277,20 +280,27 @@ def _skill_file_check(
     return Check(name=name, status="ok", detail=f"Skill file is installed: {path}")
 
 
+def _init_instruction(skill_files: SkillFiles, *, with_runbook: bool) -> str:
+    """The init command that runs in this project, after the entries to remove first."""
+    blocked = [
+        path for path in skill_files.blocked_paths if with_runbook or path != DEFAULT_RUNBOOK_PATH
+    ]
+    run_prefix = f"Remove {' and '.join(blocked)}, then run" if blocked else "Run"
+    runbook_option = "" if with_runbook else " --no-runbook"
+    bench_option = "" if skill_files.config_at_root else ' --bench "<command>"'
+    return f"{run_prefix} `gymrat init{runbook_option}{bench_option}`"
+
+
 def _skill_file_checks(skill_files: SkillFiles) -> list[Check]:
-    """One check per copy, each init command preceded by the entries to remove for it to run."""
-    run = "Run"
-    if skill_files.blocked_paths:
-        run = f"Remove {' and '.join(skill_files.blocked_paths)}, then run"
-    bench = "" if skill_files.config_at_root else ' --bench "<command>"'
-    refresh = f"{run} `gymrat init --no-runbook{bench}`"
+    """One check per copy, each hint naming an init command that runs in this project."""
+    refresh_instruction = _init_instruction(skill_files, with_runbook=False)
     none_installed = all(state == "missing" for state in skill_files.copies.values())
     install_hint = (
-        f"{run} `gymrat init` to scaffold the project."
+        f"{_init_instruction(skill_files, with_runbook=True)} to scaffold the project."
         if none_installed
-        else f"{refresh} to install it."
+        else f"{refresh_instruction} to install it."
     )
-    replace_hint = f"{refresh}. It replaces the file, edits included."
+    replace_hint = f"{refresh_instruction}. It replaces the file, edits included."
     return [
         _skill_file_check(path, state, install_hint=install_hint, replace_hint=replace_hint)
         for path, state in skill_files.copies.items()
@@ -333,11 +343,12 @@ def build_workflow_section(
     if config is None:
         return _skipped_section(_WORKFLOW_SECTION_TITLE, _WORKFLOW_SKIP_CHECK_NAME)
 
+    init_instruction = _init_instruction(skill_files, with_runbook=True)
     if config_path is None:
-        runbook_fix = "Run `gymrat init` to create a runbook, or add `runbook` to gymrat.toml."
+        runbook_fix = f"{init_instruction} to create a runbook, or add `runbook` to gymrat.toml."
     elif init_reaches_config:
         runbook_fix = (
-            "Run `gymrat init` to create the runbook stub, then add "
+            f"{init_instruction} to create the runbook stub, then add "
             f'`runbook = "{DEFAULT_RUNBOOK_PATH}"` to {config_path}.'
         )
     else:
@@ -573,8 +584,9 @@ def build_bench_section(*, bench: str | None, adapter: str | None, base_dir: str
         bench: The configured bench command, or ``None`` if none is set.
         adapter: The settled adapter's name, or ``None`` when config inspection
             found problems.
-        base_dir: The directory a bench executable given as a path is resolved
-            against.
+        base_dir: The directory the bench runs in. An executable given as a path
+            and relative PATH entries are resolved against it; on Windows a bare
+            name is searched for there first.
 
     Returns:
         The assembled bench check section.
@@ -657,7 +669,7 @@ def _read_skill_files(base_dir: Path) -> SkillFiles:
         copies={
             path: _skill_copy_state(base_dir / path, packaged) for path in SKILL_RELATIVE_PATHS
         },
-        blocked_paths=blocked_skill_paths(base_dir),
+        blocked_paths=blocked_init_paths(base_dir),
         config_at_root=is_regular_file(base_dir / CONFIG_FILENAME) is True,
     )
 

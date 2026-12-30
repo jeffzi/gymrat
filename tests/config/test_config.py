@@ -404,7 +404,11 @@ def test_inspect_config_when_target_value_with_geomean_primary_does_report(
 
 @pytest.mark.parametrize(
     "runbook",
-    [pytest.param("missing.md", id="missing"), pytest.param("docs", id="directory")],
+    [
+        pytest.param("missing.md", id="missing"),
+        pytest.param("docs", id="directory"),
+        pytest.param("gymrat.toml/x.md", id="below-a-file"),
+    ],
 )
 def test_inspect_config_when_runbook_not_an_existing_file_does_report_naming_field_and_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runbook: str
@@ -452,7 +456,8 @@ def test_inspect_config_when_runbook_embeds_nul_does_report_problem_not_raise(
     result = inspect_config(CliFlags())
 
     assert len(result.problems) == 1
-    assert '"a\\u0000b"' in result.problems[0]
+    assert "runbook" in result.problems[0]
+    assert result.problems[0].endswith('"a\\u0000b"')
 
 
 def test_inspect_config_when_flag_holds_blank_string_does_report_the_flag(

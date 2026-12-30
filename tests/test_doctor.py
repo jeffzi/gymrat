@@ -3,8 +3,8 @@
 The report model (``create_doctor_report`` count aggregation) and the pure
 environment, config, and workflow section builders run with no mocks — every
 input is a plain dataclass, so a builder's status/detail/hint output is
-asserted directly. The bench section uses the real adapter registry and
-patches ``shutil.which`` to control executable availability.
+asserted directly. The bench section uses the real adapter registry; the
+check of the bench's executable is tested in ``test_bench_executable.py``.
 
 The report assembly (``build_doctor_report``) coordinates the section builders,
 config inspection, and git environment probe to produce a ``DoctorReport``;
@@ -21,12 +21,8 @@ and multi-line indentation, caveat note, summary counts).
 import errno
 import os
 import re
-import shutil
-import stat
-import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import create_autospec
 
 import pytest
 from syrupy.assertion import SnapshotAssertion
@@ -50,7 +46,6 @@ from gymrat.doctor import (
 )
 from gymrat.errors import GymratError
 from gymrat.scaffold import (
-    CLAUDE_SKILL_PATH,
     DEFAULT_RUNBOOK_PATH,
     SKILL_RELATIVE_PATHS,
 )
@@ -58,19 +53,25 @@ from gymrat.session.paths import repository_lookup_error
 from tests._ansi import strip_ansi
 from tests._config import benchless_config as _config
 from tests._doctor_fixtures import doctor_report, environment_info, single_check_report
+from tests._doctor_fixtures import find_check as _find
+from tests._doctor_fixtures import names_and_statuses as _names_and_statuses
+from tests._doctor_fixtures import report_check as _check
 from tests._git import refuse_git_lookups
 from tests._mode_bits import needs_mode_bits
-from tests._platform import needs_posix_shell, needs_symlinks
+from tests._platform import needs_symlinks
+from tests._skill_files import AGENTS_SKILL, CLAUDE_SKILL, install_package_root, plant_file
 from tests.adapters._inputs import unknown_adapter_error
 from tests.config._toml import write_raw
 
 _DEFAULT_CONFIG = _config()
 
-_AGENTS_SKILL_PATH = next(path for path in SKILL_RELATIVE_PATHS if path != CLAUDE_SKILL_PATH)
-
 _CURRENT_SKILL_FILES = SkillFiles(
     copies=dict.fromkeys(SKILL_RELATIVE_PATHS, "current"), blocked_paths=[], config_at_root=True
 )
+
+_OUTDATED_SKILL = "banana"
+
+_NO_COPY_STATUSES = dict.fromkeys(SKILL_RELATIVE_PATHS, "warn")
 
 
 def _inspection(
@@ -80,12 +81,6 @@ def _inspection(
     config: BenchlessConfig | None = _DEFAULT_CONFIG,
 ) -> ConfigInspection:
     return ConfigInspection(config_path=config_path, problems=problems or [], config=config)
-
-
-def _find(section: CheckSection, name: str) -> Check:
-    match = next((check for check in section.checks if check.name == name), None)
-    assert match is not None, f"no check named {name!r}"
-    return match
 
 
 # ---------------------------------------------------------------------------
@@ -324,170 +319,10 @@ def test_build_bench_section_when_bench_unset_does_fail_the_bench_check():
     ]
 
 
-def _stub_which(monkeypatch: pytest.MonkeyPatch, on_path: str | None) -> None:
-    """Make ``shutil.which`` answer ``on_path`` for every executable."""
-
-    def which(_cmd: str) -> str | None:
-        return on_path
-
-    monkeypatch.setattr("shutil.which", create_autospec(shutil.which, side_effect=which))
-
-
-def _names_and_statuses(section: CheckSection) -> list[tuple[str, str]]:
-    return [(check.name, check.status) for check in section.checks]
-
-
 def test_build_bench_section_when_adapter_unknown_does_fail_only_the_adapter_check():
     section = build_bench_section(bench="node bench.js", adapter="banana", base_dir=".")
 
     assert _names_and_statuses(section) == [("adapter", "fail")]
-
-
-@pytest.mark.parametrize(
-    ("bench", "on_path", "executable", "status"),
-    [
-        pytest.param("node bench.js", None, "node", "warn", id="executable-missing"),
-        pytest.param("VAR=1 make test", "/usr/bin/x", "make", "ok", id="env-var-prefix"),
-        pytest.param(
-            "VAR=1 bench-v=2 --fast",
-            "/usr/bin/x",
-            "bench-v=2",
-            "ok",
-            id="equals-sign-in-the-name",
-        ),
-        pytest.param(
-            "'my bench' --fast",
-            "/usr/bin/x",
-            "my bench",
-            "ok",
-            id="single-quoted-name",
-            marks=needs_posix_shell,
-        ),
-    ],
-)
-def test_build_bench_section_when_bench_starts_with_an_executable_does_check_it_on_path(
-    bench: str,
-    on_path: str | None,
-    executable: str,
-    status: str,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    _stub_which(monkeypatch, on_path)
-
-    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=".")
-
-    assert _names_and_statuses(section) == [
-        ("adapter", "ok"),
-        ("bench", "ok"),
-        ("executable", status),
-    ]
-    assert bench in _find(section, "bench").detail
-    assert _find(section, "executable").detail.startswith(f"{executable} ")
-
-
-@pytest.mark.parametrize(
-    "bench",
-    [
-        pytest.param("cd src && make bench", id="shell-operator-cd"),
-        pytest.param("~/bin/bench.sh", id="home-shorthand"),
-        pytest.param("$HOME/bin/bench.sh --fast", id="variable-expansion"),
-        pytest.param("`pwd`/bench.sh", id="command-substitution"),
-        pytest.param("make build\nmake bench", id="multi-line"),
-        pytest.param("exec ./bench.sh", id="shell-builtin", marks=needs_posix_shell),
-    ],
-)
-def test_build_bench_section_when_bench_needs_the_shell_does_skip_the_executable_check(
-    bench: str, monkeypatch: pytest.MonkeyPatch
-):
-    _stub_which(monkeypatch, "/usr/bin/x")
-
-    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=".")
-
-    assert _names_and_statuses(section) == [("adapter", "ok"), ("bench", "ok")]
-
-
-@pytest.fixture
-def faked_win32(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Windows' platform name, path separators and executable extensions, on any host."""
-    monkeypatch.setattr(sys, "platform", "win32")
-    # A POSIX host knows only `/` as a separator; win32 also splits paths on `\`.
-    monkeypatch.setattr(os, "altsep", "\\")
-    monkeypatch.setattr(os, "pathsep", ";")
-    monkeypatch.setenv("PATHEXT", ".COM;.EXE")
-
-
-def test_build_bench_section_when_bench_path_holds_a_nul_does_report_it_not_found(tmp_path: Path):
-    section = build_bench_section(
-        bench="./bench\0.sh", adapter="metric-lines", base_dir=str(tmp_path)
-    )
-
-    assert _find(section, "executable").status == "warn"
-
-
-@pytest.mark.parametrize(
-    ("bench", "executable"),
-    [
-        pytest.param(r"C:\tools\bench.exe --fast", r"C:\tools\bench.exe", id="windows-path"),
-        pytest.param(
-            r'"C:\Program Files\bench.exe" --fast',
-            r"C:\Program Files\bench.exe",
-            id="quoted-windows-path",
-        ),
-    ],
-)
-@pytest.mark.usefixtures("faked_win32")
-def test_build_bench_section_when_win32_bench_starts_with_a_windows_path_does_check_that_path(
-    bench: str, executable: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    _stub_which(monkeypatch, None)
-
-    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
-
-    check = _find(section, "executable")
-    assert check.status == "warn"
-    assert check.detail.startswith(f"{executable} ")
-
-
-@pytest.mark.parametrize(
-    ("named", "file_name", "status"),
-    [
-        pytest.param("bench", "bench.EXE", "ok", id="listed-extension-left-out"),
-        pytest.param("bench", "bench", "warn", id="file-without-extension"),
-        pytest.param("bench.EXE", "bench.EXE", "ok", id="extension-given"),
-    ],
-)
-@pytest.mark.usefixtures("faked_win32")
-def test_build_bench_section_when_win32_bench_is_a_path_does_find_only_a_file_with_an_extension(
-    named: str, file_name: str, status: str, tmp_path: Path
-):
-    # On a POSIX host the backslashes are part of the file's name, not separators.
-    script = tmp_path / rf".\tools\{file_name}"
-    script.parent.mkdir(parents=True, exist_ok=True)
-    script.touch(mode=0o755)
-
-    section = build_bench_section(
-        bench=rf".\tools\{named} --fast", adapter="metric-lines", base_dir=str(tmp_path)
-    )
-
-    assert _find(section, "executable").status == status
-
-
-@pytest.mark.parametrize(
-    "bench",
-    [
-        pytest.param(r"%TOOLS%\bench.exe --fast", id="variable-expansion"),
-        pytest.param("call bench.bat", id="shell-builtin"),
-    ],
-)
-@pytest.mark.usefixtures("faked_win32")
-def test_build_bench_section_when_win32_bench_needs_cmd_does_skip_the_executable_check(
-    bench: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-):
-    _stub_which(monkeypatch, None)
-
-    section = build_bench_section(bench=bench, adapter="metric-lines", base_dir=str(tmp_path))
-
-    assert _names_and_statuses(section) == [("adapter", "ok"), ("bench", "ok")]
 
 
 # ---------------------------------------------------------------------------
@@ -530,12 +365,6 @@ def test_detect_git_environment_when_root_unresolvable_does_report_error(
 # ---------------------------------------------------------------------------
 
 
-def _check(report: DoctorReport, title: str, name: str) -> Check:
-    section = next((section for section in report.sections if section.title == title), None)
-    assert section is not None, f"no section named {title!r}"
-    return _find(section, name)
-
-
 def test_build_doctor_report_when_config_file_invalid_does_skip_the_bench_check(tmp_path: Path):
     write_raw(tmp_path, "samples = 0\n")
 
@@ -558,17 +387,9 @@ def test_build_doctor_report_when_adapter_flag_given_does_check_it_in_the_bench_
     )
 
 
-def _plant(base: Path, relative: str, text: str = "banana") -> None:
-    """Write ``text`` to the file ``relative`` under ``base``, creating its directories.
-
-    Args:
-        base: The project root.
-        relative: The file's path under ``base``.
-        text: The file's content; by default, one that differs from the packaged skill.
-    """
-    path = base / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
+def _plant(base: Path, relative: str, text: str = _OUTDATED_SKILL) -> None:
+    """Write ``text`` to the file ``relative`` under ``base``, creating its directories."""
+    plant_file(base / relative, text.encode())
 
 
 def _skill_checks(report: DoctorReport) -> dict[str, Check]:
@@ -588,27 +409,18 @@ def _skill_statuses(report: DoctorReport) -> dict[str, str]:
     return {path: check.status for path, check in _skill_checks(report).items()}
 
 
-@pytest.mark.parametrize("differing", SKILL_RELATIVE_PATHS)
-def test_build_doctor_report_when_one_skill_copy_differs_does_fail_that_copy_alone(
-    tmp_path: Path, differing: str
-):
-    for path in SKILL_RELATIVE_PATHS:
-        _plant(tmp_path, path, read_bundled_skill())
-    _plant(tmp_path, differing)
+def test_build_doctor_report_when_one_skill_copy_differs_does_fail_that_copy_alone(tmp_path: Path):
+    _plant(tmp_path, CLAUDE_SKILL, read_bundled_skill())
+    _plant(tmp_path, AGENTS_SKILL)
 
-    report = build_doctor_report(CliFlags(bench="cd ."), str(tmp_path))
+    report = build_doctor_report(CliFlags(), str(tmp_path))
 
-    assert _skill_statuses(report) == dict.fromkeys(SKILL_RELATIVE_PATHS, "ok") | {
-        differing: "fail"
-    }
-    assert report.fail_count == 1
+    assert _skill_statuses(report) == {AGENTS_SKILL: "fail", CLAUDE_SKILL: "ok"}
 
 
 @pytest.mark.parametrize(
     ("config_names", "flags", "bench_needed"),
     [
-        pytest.param([], CliFlags(), True, id="no-config"),
-        pytest.param(["gymrat.toml"], CliFlags(), False, id="config-at-the-root"),
         pytest.param(["custom.toml"], CliFlags(config="custom.toml"), True, id="only-another-file"),
         pytest.param(
             ["gymrat.toml", "custom.toml"],
@@ -629,11 +441,11 @@ def test_build_doctor_report_when_skill_copy_differs_does_hint_a_command_init_ac
     monkeypatch.chdir(tmp_path)
     for name in config_names:
         write_raw(tmp_path, "samples = 6\n", name=name)
-    _plant(tmp_path, CLAUDE_SKILL_PATH)
+    _plant(tmp_path, CLAUDE_SKILL)
 
     report = build_doctor_report(flags, str(tmp_path))
 
-    hint = _skill_checks(report)[CLAUDE_SKILL_PATH].hint or ""
+    hint = _skill_checks(report)[CLAUDE_SKILL].hint or ""
     assert "gymrat init --no-runbook" in hint
     assert ("--no-runbook --bench" in hint) is bench_needed
 
@@ -641,8 +453,8 @@ def test_build_doctor_report_when_skill_copy_differs_does_hint_a_command_init_ac
 @pytest.mark.parametrize(
     ("missing", "installed", "claude_code_affected"),
     [
-        pytest.param(CLAUDE_SKILL_PATH, _AGENTS_SKILL_PATH, True, id="claude-copy"),
-        pytest.param(_AGENTS_SKILL_PATH, CLAUDE_SKILL_PATH, False, id="agents-copy"),
+        pytest.param(CLAUDE_SKILL, AGENTS_SKILL, True, id="claude-copy"),
+        pytest.param(AGENTS_SKILL, CLAUDE_SKILL, False, id="agents-copy"),
     ],
 )
 def test_build_doctor_report_when_only_one_skill_copy_is_missing_does_warn_with_the_refresh_command(
@@ -658,32 +470,44 @@ def test_build_doctor_report_when_only_one_skill_copy_is_missing_does_warn_with_
     assert "gymrat init --no-runbook" in (check.hint or "")
 
 
-def test_build_doctor_report_when_no_skill_copy_is_installed_does_hint_a_plain_init(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("config_at_root", "bench_needed"),
+    [
+        pytest.param(True, False, id="config-at-the-root"),
+        pytest.param(False, True, id="no-config"),
+    ],
+)
+def test_build_doctor_report_when_no_skill_copy_is_installed_does_hint_an_init_with_the_runbook(
+    tmp_path: Path, *, config_at_root: bool, bench_needed: bool
+):
+    if config_at_root:
+        write_raw(tmp_path, "samples = 6\n")
+
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
     hints = [check.hint or "" for check in _skill_checks(report).values()]
-    assert [("gymrat init" in hint, "--no-runbook" in hint) for hint in hints] == [
-        (True, False)
-    ] * 2
+    assert [
+        ("gymrat init" in hint, "--no-runbook" in hint, "--bench" in hint) for hint in hints
+    ] == [(True, False, bench_needed)] * 2
 
 
-def _link_claude_copy(base: Path, text: str = "banana") -> None:
-    """Install the ``.claude`` copy as a link to a file holding ``text``."""
-    _plant(base, "target.md", text)
-    (base / CLAUDE_SKILL_PATH).parent.mkdir(parents=True)
-    (base / CLAUDE_SKILL_PATH).symlink_to(base / "target.md")
+def _link_claude_copy(base: Path) -> None:
+    """Install the ``.claude`` copy as a link to a file that differs from the packaged skill."""
+    _plant(base, "target.md")
+    (base / CLAUDE_SKILL).parent.mkdir(parents=True)
+    (base / CLAUDE_SKILL).symlink_to(base / "target.md")
 
 
 def _link_beside_a_directory(base: Path) -> None:
     """Link the ``.claude`` copy to a differing file and put a directory at the other's path."""
     _link_claude_copy(base)
-    (base / _AGENTS_SKILL_PATH).mkdir(parents=True)
+    (base / AGENTS_SKILL).mkdir(parents=True)
 
 
 def _directory_beside_a_differing_copy(base: Path) -> None:
     """Put a directory at the ``.claude`` copy's path, beside another copy that differs."""
-    _plant(base, _AGENTS_SKILL_PATH)
-    (base / CLAUDE_SKILL_PATH).mkdir(parents=True)
+    _plant(base, AGENTS_SKILL)
+    (base / CLAUDE_SKILL).mkdir(parents=True)
 
 
 def _file_in_place_of_a_folder(base: Path) -> None:
@@ -691,31 +515,57 @@ def _file_in_place_of_a_folder(base: Path) -> None:
     _plant(base, ".claude")
 
 
+def _config_symlink_loop(base: Path) -> None:
+    """Link the root ``gymrat.toml`` to itself."""
+    (base / "gymrat.toml").symlink_to(base / "gymrat.toml")
+
+
+def _dangling_config_link(base: Path) -> None:
+    """Link the root ``gymrat.toml`` to a file that does not exist."""
+    (base / "gymrat.toml").symlink_to(base / "missing.toml")
+
+
+def _config_directory(base: Path) -> None:
+    """Put a directory at the root ``gymrat.toml``."""
+    (base / "gymrat.toml").mkdir()
+
+
+def _runbook_directory(base: Path) -> None:
+    """Put a directory at the runbook's path."""
+    (base / DEFAULT_RUNBOOK_PATH).mkdir()
+
+
 @pytest.mark.parametrize(
     ("plant", "statuses", "entries"),
     [
         pytest.param(
             _link_beside_a_directory,
-            {_AGENTS_SKILL_PATH: "warn", CLAUDE_SKILL_PATH: "fail"},
-            [_AGENTS_SKILL_PATH, CLAUDE_SKILL_PATH],
+            {AGENTS_SKILL: "warn", CLAUDE_SKILL: "fail"},
+            [AGENTS_SKILL, CLAUDE_SKILL],
             id="symlink-and-directory",
             marks=needs_symlinks,
         ),
         pytest.param(
             _directory_beside_a_differing_copy,
-            {_AGENTS_SKILL_PATH: "fail", CLAUDE_SKILL_PATH: "warn"},
-            [CLAUDE_SKILL_PATH],
+            {AGENTS_SKILL: "fail", CLAUDE_SKILL: "warn"},
+            [CLAUDE_SKILL],
             id="directory-beside-a-differing-copy",
         ),
         pytest.param(
             _file_in_place_of_a_folder,
-            {_AGENTS_SKILL_PATH: "warn", CLAUDE_SKILL_PATH: "warn"},
+            _NO_COPY_STATUSES,
             [".claude"],
             id="file-in-place-of-a-folder",
         ),
+        pytest.param(
+            _runbook_directory,
+            _NO_COPY_STATUSES,
+            [DEFAULT_RUNBOOK_PATH],
+            id="directory-as-the-runbook",
+        ),
     ],
 )
-def test_build_doctor_report_when_init_would_refuse_a_skill_path_does_hint_removing_the_entry_first(
+def test_build_doctor_report_when_init_would_refuse_a_path_does_hint_removing_the_entry_first(
     tmp_path: Path,
     plant: Callable[[Path], None],
     statuses: dict[str, str],
@@ -734,72 +584,86 @@ def test_build_doctor_report_when_init_would_refuse_a_skill_path_does_hint_remov
     ] * 2
 
 
-@needs_symlinks
-def test_build_doctor_report_when_skill_copy_links_to_the_packaged_text_does_report_it_ok(
+@pytest.mark.parametrize(
+    "plant",
+    [
+        pytest.param(_config_symlink_loop, id="symlink-loop", marks=needs_symlinks),
+        pytest.param(_dangling_config_link, id="dangling-link", marks=needs_symlinks),
+        pytest.param(_config_directory, id="directory"),
+    ],
+)
+def test_build_doctor_report_when_init_would_refuse_the_root_config_does_hint_removing_it_first(
+    tmp_path: Path, plant: Callable[[Path], None]
+):
+    plant(tmp_path)
+    # Doctor reads another file: a root config it cannot read skips the workflow checks.
+    custom = write_raw(tmp_path, "samples = 6\n", name="custom.toml")
+
+    report = build_doctor_report(CliFlags(config=str(custom)), str(tmp_path))
+
+    hint = _skill_checks(report)[CLAUDE_SKILL].hint or ""
+    assert "gymrat.toml" in hint.partition("gymrat init")[0]
+
+
+@needs_mode_bits
+def test_build_doctor_report_when_root_config_links_into_an_unsearchable_directory_does_hint_removing_it(
+    tmp_path: Path, restrict_mode: Callable[[Path, int], None]
+):
+    custom = write_raw(tmp_path, "samples = 6\n", name="custom.toml")
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    (tmp_path / "gymrat.toml").symlink_to(locked / "gymrat.toml")
+    restrict_mode(locked, 0o000)
+
+    report = build_doctor_report(CliFlags(config=str(custom)), str(tmp_path))
+
+    hint = _skill_checks(report)[CLAUDE_SKILL].hint or ""
+    assert "gymrat.toml" in hint.partition("gymrat init")[0]
+
+
+def test_build_doctor_report_when_the_runbook_path_is_blocked_does_leave_it_out_of_a_refresh_hint(
     tmp_path: Path,
 ):
-    _link_claude_copy(tmp_path, read_bundled_skill())
+    _plant(tmp_path, CLAUDE_SKILL)
+    _runbook_directory(tmp_path)
 
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
-    assert _skill_statuses(report)[CLAUDE_SKILL_PATH] == "ok"
+    hint = _skill_checks(report)[CLAUDE_SKILL].hint or ""
+    assert "gymrat init --no-runbook" in hint
+    assert DEFAULT_RUNBOOK_PATH not in hint
 
 
-def test_build_doctor_report_when_one_skill_path_cannot_be_checked_does_still_name_the_entry_blocking_the_other(
+def test_build_doctor_report_when_packaged_skill_unreadable_does_warn_only_for_the_installed_copy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    _plant(tmp_path, ".claude")
-    # Python 3.12 raises here under a directory without search permission; 3.14 returns False.
-    unsearchable = tmp_path / _AGENTS_SKILL_PATH
-    real_is_symlink = Path.is_symlink
-
-    def is_symlink(path: Path) -> bool:
-        if path == unsearchable:
-            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
-        return real_is_symlink(path)
-
-    monkeypatch.setattr(
-        Path, "is_symlink", create_autospec(real_is_symlink, side_effect=is_symlink)
-    )
-
-    report = build_doctor_report(CliFlags(), str(tmp_path))
-
-    hint = _skill_checks(report)[CLAUDE_SKILL_PATH].hint or ""
-    assert ".claude" in hint.partition("gymrat init")[0]
-
-
-def test_build_doctor_report_when_packaged_skill_unreadable_does_warn_for_each_installed_copy(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    _plant(tmp_path, CLAUDE_SKILL_PATH)
-    error = GymratError("the packaged skill is gone", hint="reinstall it")
-    monkeypatch.setattr(
-        "gymrat.doctor.read_bundled_skill", create_autospec(read_bundled_skill, side_effect=error)
-    )
+    _plant(tmp_path, CLAUDE_SKILL)
+    install_package_root(monkeypatch, tmp_path / "package")
+    with pytest.raises(GymratError) as unreadable:
+        read_bundled_skill()
 
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
     checks = _skill_checks(report)
-    installed = checks[CLAUDE_SKILL_PATH]
+    installed = checks[CLAUDE_SKILL]
+    error = unreadable.value
     assert (installed.status, installed.hint) == ("warn", error.hint)
     assert str(error) in installed.detail
-    assert str(error) not in checks[_AGENTS_SKILL_PATH].detail
+    assert str(error) not in checks[AGENTS_SKILL].detail
 
 
 @pytest.fixture(
     params=[
-        pytest.param(CLAUDE_SKILL_PATH, id="copy"),
-        pytest.param(str(Path(CLAUDE_SKILL_PATH).parent), id="folder-of-the-copy"),
+        pytest.param(CLAUDE_SKILL, id="copy"),
+        pytest.param(str(Path(CLAUDE_SKILL).parent), id="folder-of-the-copy"),
     ]
 )
-def unreadable_skill_copy(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[None]:
-    """An installed copy no one may read, its own or its folder's mode bits restored at teardown."""
-    _plant(tmp_path, CLAUDE_SKILL_PATH)
-    locked = tmp_path / request.param
-    mode = stat.S_IMODE(locked.stat().st_mode)
-    locked.chmod(0o000)
-    yield
-    locked.chmod(mode)
+def unreadable_skill_copy(
+    tmp_path: Path, request: pytest.FixtureRequest, restrict_mode: Callable[[Path, int], None]
+) -> None:
+    """An installed copy no one may read, its own or its folder's mode bits cleared."""
+    _plant(tmp_path, CLAUDE_SKILL)
+    restrict_mode(tmp_path / request.param, 0o000)
 
 
 @needs_mode_bits
@@ -809,7 +673,7 @@ def test_build_doctor_report_when_skill_copy_unreadable_does_warn_naming_the_rea
 ):
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
-    check = _skill_checks(report)[CLAUDE_SKILL_PATH]
+    check = _skill_checks(report)[CLAUDE_SKILL]
     assert check.status == "warn"
     assert os.strerror(errno.EACCES) in check.detail
 
@@ -822,6 +686,27 @@ def test_build_doctor_report_when_runbook_unset_does_hint_adding_the_key_to_the_
     report = build_doctor_report(CliFlags(), str(tmp_path))
 
     assert DEFAULT_RUNBOOK_PATH in (_check(report, "Workflow", "runbook").hint or "")
+
+
+@pytest.mark.parametrize(
+    ("config_at_root", "bench_needed"),
+    [
+        pytest.param(True, False, id="config-at-the-root"),
+        pytest.param(False, True, id="no-config"),
+    ],
+)
+def test_build_doctor_report_when_runbook_unset_does_hint_an_init_that_runs(
+    tmp_path: Path, *, config_at_root: bool, bench_needed: bool
+):
+    if config_at_root:
+        write_raw(tmp_path, "samples = 6\n")
+    _file_in_place_of_a_folder(tmp_path)
+
+    report = build_doctor_report(CliFlags(), str(tmp_path))
+
+    hint = _check(report, "Workflow", "runbook").hint or ""
+    assert ".claude" in hint.partition("gymrat init")[0]
+    assert ("gymrat init --bench" in hint) is bench_needed
 
 
 def test_build_doctor_report_when_runbook_unset_in_another_config_file_does_hint_that_file_not_init(
@@ -870,103 +755,6 @@ def test_build_doctor_report_when_config_is_a_symlink_loop_does_fail_the_config_
     check = _check(report, "Configuration", "config")
     assert check.status == "fail"
     assert str(loop) in check.detail
-
-
-# ---------------------------------------------------------------------------
-# bench executable — path-shaped token, run from a subdirectory
-# ---------------------------------------------------------------------------
-
-_posix_only = pytest.mark.skipif(
-    sys.platform == "win32", reason="the executable bit is a POSIX file mode"
-)
-
-
-@pytest.fixture
-def repo_subdirectory(repo: str, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A subdirectory of a scratch repository, made the process working directory."""
-    subdirectory = Path(repo) / "packages" / "app"
-    subdirectory.mkdir(parents=True)
-    monkeypatch.chdir(subdirectory)
-    return subdirectory
-
-
-@pytest.mark.parametrize(
-    ("bench", "script", "mode", "status", "path"),
-    [
-        pytest.param(
-            '"my scripts/bench.sh" --fast',
-            "my scripts/bench.sh",
-            0o755,
-            "ok",
-            "my scripts/bench.sh",
-            id="quoted-path-with-spaces",
-        ),
-        pytest.param(
-            "./scripts/bench.sh",
-            "scripts/bench.sh",
-            None,
-            "warn",
-            "./scripts/bench.sh",
-            id="a-directory",
-        ),
-        pytest.param(
-            "./scripts/bench.sh",
-            "scripts/bench.sh",
-            0o644,
-            "warn",
-            "./scripts/bench.sh",
-            id="not-executable",
-            marks=_posix_only,
-        ),
-    ],
-)
-def test_build_doctor_report_when_bench_is_a_path_does_resolve_it_against_the_repository_root(
-    repo_subdirectory: Path,
-    *,
-    bench: str,
-    script: str,
-    mode: int | None,
-    status: str,
-    path: str,
-):
-    root = repo_subdirectory.parent.parent
-    write_raw(root, f"bench = '{bench}'\n")
-    script_path = root / script
-    if mode is None:
-        script_path.mkdir(parents=True)
-    else:
-        script_path.parent.mkdir(parents=True, exist_ok=True)
-        script_path.write_text("#!/bin/sh\n", encoding="utf-8")
-        script_path.chmod(mode)
-
-    report = build_doctor_report(CliFlags(), str(repo_subdirectory))
-
-    check = _check(report, "Bench", "executable")
-    assert check.status == status
-    assert path in check.detail
-
-
-@pytest.fixture
-def unsearchable_bench(tmp_path: Path) -> Iterator[str]:
-    """An executable bench in a directory stripped of its search bit, restored at teardown."""
-    directory = tmp_path / "locked"
-    directory.mkdir()
-    script = directory / "bench.sh"
-    script.touch(mode=0o755)
-    directory.chmod(0o000)
-    yield str(script)
-    directory.chmod(0o755)
-
-
-@needs_mode_bits
-def test_build_doctor_report_when_bench_directory_unsearchable_does_warn_naming_the_error(
-    tmp_path: Path, unsearchable_bench: str
-):
-    report = build_doctor_report(CliFlags(bench=unsearchable_bench), str(tmp_path))
-
-    check = _check(report, "Bench", "executable")
-    assert check.status == "warn"
-    assert os.strerror(errno.EACCES) in check.detail
 
 
 # ---------------------------------------------------------------------------

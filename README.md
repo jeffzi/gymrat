@@ -83,29 +83,37 @@ uv tool install git+https://github.com/jeffzi/gymrat
 From the first PyPI release, `uv tool install gymrat`, `pipx install gymrat`, or
 `pip install gymrat` work too. Requires Python 3.12+ and git on your `PATH`.
 
-`gymrat init` sets up a project. Among other files, it installs a skill file that teaches AI agents
-the gymrat workflow, in two folders:
+`gymrat init --bench "<command>"` sets up a project (see [Configuration](#configuration)). Among
+other files, it installs a skill file that teaches AI agents the gymrat workflow, in two folders:
 
 - `.claude/skills/gymrat/` for Claude Code
 - `.agents/skills/gymrat/` for the agents that read that folder
 
 ### Upgrading
 
-After you upgrade gymrat, refresh the skill files in each project:
+Upgrade gymrat itself first:
+
+```console
+uv tool upgrade gymrat
+```
+
+After you upgrade gymrat, refresh the skill files in each project. The refresh discards any edits
+you made to them, so first move project-specific instructions to the runbook: the Markdown file that
+the [`runbook` key](#configuration) names, which `gymrat supervise` gives to the agent.
 
 ```console
 gymrat init --no-runbook
 ```
 
-If the project root has no `gymrat.toml`, add `--bench "<command>"`. Then commit the changed files,
-because `gymrat supervise` refuses to launch on uncommitted changes.
+If the project root has no `gymrat.toml`, add `--bench "<command>"`; `init` then also creates a
+`gymrat.toml` with that command. Commit the changed files, because `gymrat supervise` refuses to
+launch on uncommitted changes.
 
 While an installed skill file differs from the one gymrat ships, `gymrat doctor` exits 1 and
 `gymrat supervise` refuses to launch.
 
-The refresh discards any edits you made to the skill files. `gymrat init --no-skill` leaves the files
-alone, but `gymrat doctor` and `gymrat supervise` keep refusing an edited one. Put project-specific
-instructions in the runbook instead.
+`gymrat init --no-skill` leaves the files alone, but while a file differs, `gymrat doctor` still
+exits 1 and `gymrat supervise` still refuses to launch.
 
 ## Feeding it metrics
 
